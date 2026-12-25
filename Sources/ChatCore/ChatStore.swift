@@ -75,28 +75,48 @@ public struct Person: Identifiable, Equatable, Sendable {
     public func signedIn(token: String) async { vault.save(token); api.setToken(token); phase = .checking; await enter() }
     public func signOut() async { await api.logout(); drop(reason: nil) }
     /// 换数据源时停掉轮询（不动服务器上的会话）
-    public func stop() { loops.forEach { $0.cancel() }; loops = [] }
+    public func stop() { loops.forEach { $0.cancel() }; loops = []; warming?.cancel(); warming = nil }
 
     /// 进来以后先打开哪个会话（上次停在的那个）。没有、或者已经不在群列表里，就打开最上面的
     @ObservationIgnored public var startWith: String?
     private func enter() async {
         do {
+            // 群列表、上次那个会话的消息、自己的名字一起去取：排着队取的话，刚打开要等三个来回才看得到消息
+            let last = startWith, mine = login
+            async let head = firstPage(last)
+            async let name = try? api.displayName()
             let p = try await api.groups()
+            guard mine == login else { return }
             guard p.connected else { phase = .notice(title: "群聊接口未接入", detail: "服务器配好群聊接口后，这里显示所在的群"); return }
             guard p.mapped else { phase = .notice(title: "你的账号还没有对应的 App 账号", detail: "请找管理员把后台账号和 App 账号对应起来"); return }
             apply(p); phase = .ready
-            myName = (try? await api.displayName()) ?? ""
             startLoops()
-            if let id = startWith.flatMap({ group($0)?.id }) ?? visibleGroups.first?.id { await open(id) }
+            if let g = last.flatMap({ group($0) }) {
+                // 未读数要在选中之前算：选中以后就按「正在看」算成 0 了
+                let waiting = unread(g); selected = g.id
+                var fresh = false
+                if let page = await head, mine == login, conversations[g.id]?.loaded != true {
+                    adopt(page, in: g.id)
+                    // 两个请求同时发的：消息这页可能比群列表早一步，缺了最新的就照常再取一次
+                    fresh = (page.messages.last?.seq ?? 0) >= g.lastSeq
+                }
+                if mine == login, selected == g.id { await show(g.id, waiting: waiting, fresh: fresh) }
+            } else if let id = visibleGroups.first?.id { await open(id) }
+            let called = await name ?? ""
+            guard mine == login, phase == .ready else { return }
+            if !called.isEmpty { myName = called }
+            warmUp()
         } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") }
         catch let e as ChatError { phase = .notice(title: "没有连上", detail: e.text) }
         catch { phase = .notice(title: "没有连上", detail: "") }
     }
+    private func firstPage(_ id: String?) async -> MessagePage? { guard let id else { return nil }; return try? await api.messages(id, .latest(limit: Self.page)) }
     public func retryEnter() async { phase = .checking; await enter() }
 
     /// 退出、过期、停用：会话和手里的消息都清掉
     private func drop(reason: String?) {
-        stop()
+        // 还在路上的结果是上一个账号的，回来了也不要
+        stop(); login += 1; loading = [:]; warmed = [:]; owed = nil
         vault.clear(); api.setToken(nil)
         groups = []; conversations = [:]; selected = nil; me = ""; myName = ""; drafts = [:]; quotes = [:]; readSeq = [:]; failures = 0; disconnected = false; search = ""; members = [:]; people = [:]
         phase = .loggedOut(reason)
@@ -131,7 +151,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
     public func refreshGroups() async {
         guard phase == .ready else { return }
-        do { apply(try await api.groups()) } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") } catch {}
+        do { apply(try await api.groups()); if phase == .ready { warmUp() } } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") } catch {}
     }
     /// 标成看过。没开「同步已读」时只在这台电脑上算，不告诉服务器
     public func markRead(_ id: String) async {
@@ -144,32 +164,117 @@ public struct Person: Identifiable, Equatable, Sendable {
     // ---- 打开、轮询、往上翻 ----
     public func open(_ id: String) async {
         guard let g = group(id) else { return }
-        let waiting = unread(g)
+        await show(id, waiting: unread(g), fresh: false)
+    }
+    /// waiting：打开时有几条未读。fresh：手里的这页刚取来，不用马上再取一次
+    private func show(_ id: String, waiting: Int, fresh: Bool) async {
         selected = id
         // 真的留着上次的未读线才写：按下标写字典不管变没变都会通知，读它的界面（会话列表、分组栏、聊天区）会白白全部重算
         if conversations[id]?.unreadAfter != nil { conversations[id]?.unreadAfter = nil }
-        if conversations[id]?.loaded == true { await poll() } else { await loadLatest(id) }
-        guard selected == id, var now = conversations[id], now.loaded else { return }
-        if waiting > 0 {
-            // 从最新一条往回数 n 条别人发的；手里不够就从最早一条算
-            let others = now.messages.filter { $0.senderID != me && !$0.hidden }
-            if let first = others.suffix(waiting).first { now.unreadAfter = first.seq - 1; now.unreadUpTo = now.messages.last?.seq ?? 0; conversations[id] = now }
-        }
+        let upTo = group(id)?.lastSeq ?? 0
+        owed = waiting > 0 ? (id, waiting, upTo) : nil
+        var toMark: Int?
+        if conversations[id]?.loaded == true {
+            // 未读的都已经在手里：分界线和内容一起出来，也马上算看过（等请求回来再算的话，中途切走，看过的又会亮起未读）
+            if (conversations[id]?.messages.last?.seq ?? 0) >= upTo { settleLine(id); toMark = seen(id) }
+            // 正好在后台更新这一页：等它放好再接着取
+            if let t = loading[id] { await t.value }
+            if !fresh { await poll() }
+        } else { await loadLatest(id) }
+        if let toMark, canMarkRead { try? await api.markRead(id, seq: toMark) }
+        guard selected == id, conversations[id]?.loaded == true else { return }
         await noteRead(id)
     }
+    /// 还没画上的「以下是新消息」：哪个会话、打开时有几条未读、当时群列表里最新一条的序号。
+    /// 手里缺最新几条时先欠着，取到以后和消息一起放进去
+    @ObservationIgnored private var owed: (id: String, count: Int, upTo: Int)?
+    /// 从打开时的最新一条往回数 n 条别人发的；手里不够就从最早一条算
+    private func line(_ c: inout Conversation, _ id: String) {
+        guard let o = owed, o.id == id else { return }
+        owed = nil
+        guard let first = c.messages.filter({ $0.senderID != me && !$0.hidden && (o.upTo == 0 || $0.seq <= o.upTo) }).suffix(o.count).first else { return }
+        c.unreadAfter = first.seq - 1; c.unreadUpTo = c.messages.last?.seq ?? 0
+    }
+    private func settleLine(_ id: String) { if owed?.id == id, var c = conversations[id] { line(&c, id); conversations[id] = c } }
+
     /// 不看任何群（切到通讯录、设置时用不着调；窄窗口返回列表时用）
     public func close() { selected = nil }
 
+    static let page = 50
+    /// 正在取最新一页的会话。后台先取着的时候点进去，等的是同一次，不再发一遍
+    @ObservationIgnored private var loading: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var warming: Task<Void, Never>?
+
+    /// 第几次登录：换了账号就加一
+    @ObservationIgnored private var login = 0
+
+    private func adopt(_ p: MessagePage, in id: String) {
+        var c = conversations[id] ?? Conversation()
+        if c.loaded, let last = c.messages.last?.seq, (p.messages.first?.seq ?? 0) <= last + 1 {
+            // 和手里的接得上：合进去，往上翻出来的历史、已经撤回的都留着
+            if case let .merged(list, _) = Sync.merge(c.messages, MessagePage(messages: p.messages, hasMore: false), query: .latest(limit: Self.page)) { c.messages = list }
+        } else { c.messages = p.messages; c.hasOlder = p.hasMore }
+        c.error = nil; c.loaded = true; c.lastNewAt = Date()
+        c.outgoing = Sync.settle(c.outgoing, with: c.messages, me: me)
+        line(&c, id)
+        conversations[id] = c; note(p.messages, in: id)
+    }
     public func loadLatest(_ id: String) async {
-        do {
-            let p = try await api.messages(id, .latest(limit: 50))
-            var c = conversations[id] ?? Conversation()
-            c.messages = p.messages; c.hasOlder = p.hasMore; c.error = nil; c.loaded = true; c.lastNewAt = Date()
-            c.outgoing = Sync.settle(c.outgoing, with: c.messages, me: me)
-            conversations[id] = c; note(p.messages, in: id)
-        } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") }
-        catch let e as ChatError { conversations[id, default: Conversation()].error = e.text }
-        catch {}
+        if let t = loading[id] { await t.value; if conversations[id]?.loaded == true { return } }
+        await fetchLatest(id, quiet: false)
+    }
+    /// quiet：后台先取的。取不到不留错误，点进去时照常再取一次。回取到没有
+    @discardableResult private func fetchLatest(_ id: String, quiet: Bool) async -> Bool {
+        let mine = login
+        final class Box { var ok = false }
+        let box = Box()
+        let t = Task { [weak self] in
+            guard let self else { return }
+            do { let p = try await self.api.messages(id, .latest(limit: Self.page)); if self.login == mine { self.adopt(p, in: id); box.ok = true } }
+            catch _ where self.login != mine {}
+            catch ChatError.unauthorized { self.drop(reason: "登录已失效，请重新登录") }
+            catch { if !quiet { self.conversations[id, default: Conversation()].error = (error as? ChatError)?.text ?? "没有取到，请重试" } }
+        }
+        loading[id] = t; await t.value
+        if loading[id] == t { loading[id] = nil }
+        return box.ok
+    }
+
+    /// 一次最多先取几个会话；取不到的隔多久再试（秒）
+    static let warmLimit = 20, retryAfter: TimeInterval = 300
+    /// 后台取过的：当时群列表里最新一条的序号；没取到的记时间
+    @ObservationIgnored private var warmed: [String: (seq: Int, failedAt: Date?)] = [:]
+    private func needsWarm(_ id: String) -> Bool {
+        guard id != selected, loading[id] == nil, let g = group(id), g.lastSeq > 0 else { return false }
+        if let w = warmed[id] {
+            if let f = w.failedAt { if Date().timeIntervalSince(f) < Self.retryAfter { return false } }
+            // 群列表没有新消息就不重取：有的群取回来是空的，或者两边序号一直对不上，不能每次都去取
+            else if w.seq == g.lastSeq { return false }
+        }
+        guard let c = conversations[id], c.loaded else { return true }
+        // 取过的只有落下很多条时才重取：落得太多，点进去就接不上了
+        return g.lastSeq - (c.messages.last?.seq ?? 0) >= Sync.overlap / 2
+    }
+    /// 后台先把别的会话最近一页取好，点进去马上有内容。只是取，不标已读。一个接一个取，不挤占正在看的那个
+    func warmUp() {
+        guard warming == nil, window != .hidden else { return }
+        let ids = groups.filter { needsWarm($0.id) }.prefix(Self.warmLimit).map(\.id)
+        guard !ids.isEmpty else { return }
+        warming = Task { [weak self] in
+            var misses = 0
+            for id in ids {
+                // 每取一个之前再看一眼：这期间可能已经点进去取过了
+                guard let self, !Task.isCancelled else { return }
+                guard self.needsWarm(id), let seq = self.group(id)?.lastSeq else { continue }
+                let ok = await self.fetchLatest(id, quiet: true)
+                if Task.isCancelled { return }
+                self.warmed[id] = (seq, ok ? nil : Date())
+                misses = ok ? 0 : misses + 1
+                // 连着两个都取不到，多半是断网或服务器忙：先停手，等下次刷新群列表
+                if misses >= 2 { break }
+            }
+            self?.warming = nil
+        }
     }
 
     public func poll() async {
@@ -181,12 +286,13 @@ public struct Person: Identifiable, Equatable, Sendable {
             failures = 0; disconnected = false
             guard var now = conversations[id] else { return }
             switch Sync.merge(now.messages, p, query: q) {
-            case .unchanged: return
+            case .unchanged: settleLine(id); return
             case .gap: await loadLatest(id); toast = "离开期间新消息比较多，已经跳到最新"
             case let .merged(list, added):
                 now.messages = list
                 if added > 0 { now.lastNewAt = Date() }
                 now.outgoing = Sync.settle(now.outgoing, with: list, me: me)
+                line(&now, id)
                 conversations[id] = now; note(p.messages, in: id)
                 if added > 0 { noteLatest(id) }
             }
@@ -235,10 +341,11 @@ public struct Person: Identifiable, Equatable, Sendable {
 
     /// 消息列表是不是真的在屏幕上（界面停在通讯录、设置页时为假）。为假时不把新消息算成看过
     @ObservationIgnored public var viewing = true { didSet { if viewing, !oldValue, let id = selected { Task { await noteRead(id) } } } }
-    private func noteRead(_ id: String) async {
-        guard window == .active, viewing, id == selected, let last = conversations[id]?.messages.last?.seq, last > (readSeq[id] ?? 0) else { return }
-        readSeq[id] = last
-        if canMarkRead { try? await api.markRead(id, seq: last) }
+    private func noteRead(_ id: String) async { if let n = seen(id), canMarkRead { try? await api.markRead(id, seq: n) } }
+    /// 真的在看的话，把手里最新一条记成看过，回要告诉服务器的序号；没在看、已经记过，回空
+    private func seen(_ id: String) -> Int? {
+        guard window == .active, viewing, id == selected, let last = conversations[id]?.messages.last?.seq, last > (readSeq[id] ?? 0) else { return nil }
+        readSeq[id] = last; return last
     }
 
     // ---- 人和成员 ----

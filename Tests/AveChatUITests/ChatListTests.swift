@@ -97,9 +97,23 @@ private typealias L = ChatListLogic
         #expect(!hit(ms, read: 10))                       // 那一条已经读过了
         #expect(!hit(ms, read: 9, unread: 0))             // 正在看这个群、或者已经标了已读
         #expect(!hit([msg(10, "me", "@所有人", all: true)], read: 0))   // 自己发的不算
-        #expect(hit([msg(10, "u3", "大家注意", all: true)], read: 0))
+        #expect(hit([msg(10, "u3", "大家注意", all: true)], read: 0, group: chat("g", unread: 1, last: (10, "u3", "昵称", "大家注意"))))
         #expect(!hit([msg(10, "u3", nil, ats: ["me"])], read: 0))        // 撤回了的不算
         #expect(!L.mentioned(g, messages: ms, me: "", myName: "", readSeq: 0, unread: 2))
+    }
+
+    @Test func 后台先取好的群只看最新几条未读() {
+        // 没打开过：readSeq 是 0，手里却有一整页，多半早就读过了
+        let g = chat("g", unread: 2, last: (14, "u2", "小明", "@阿新 旧话"))
+        let ms = [msg(10, "u2", "@我 很久以前", ats: ["me"]), msg(11, "u2", "a"), msg(12, "me", "b"), msg(13, "u2", "c"), msg(14, "u3", "d")]
+        #expect(!L.mentioned(g, messages: ms, me: "me", myName: "阿新", readSeq: 0, unread: 2), "未读的只有 13、14")
+        #expect(L.mentioned(g, messages: ms, me: "me", myName: "阿新", readSeq: 0, unread: 4), "未读多到包含那一条")
+        // 群列表已经到 17、手里只到 14：没读的是还没取到的那三条，14 里的 @ 早读过了
+        let ahead = chat("g", unread: 3, last: (17, "u2", "小明", "好的")), old = [msg(13, "u2", "c"), msg(14, "u3", "@我", ats: ["me"])]
+        #expect(!L.mentioned(ahead, messages: old, me: "me", myName: "阿新", readSeq: 0, unread: 3))
+        // 反过来手里比群列表新一条：列表里那条没读的 @ 不能漏
+        let behind = chat("g", unread: 1, last: (14, "u3", "昵称", "@阿新"))
+        #expect(L.mentioned(behind, messages: old + [msg(15, "u2", "后来的")], me: "me", myName: "阿新", readSeq: 0, unread: 1))
     }
 
     @Test func 没打开过的群看最新一条的摘要() {

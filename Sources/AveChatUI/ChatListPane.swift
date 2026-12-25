@@ -64,7 +64,7 @@ struct ChatListPane: View {
 
     /// 「@我」只认得出一部分：常驻写明，不只在空的时候说
     private var mentionsNote: some View {
-        Text("只统计已经取到的消息和最新一条摘要里的 @").font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.9)
+        Text("只统计每个会话最近取到的消息里的 @").font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.9)
             .frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.bottom, 8)
     }
 

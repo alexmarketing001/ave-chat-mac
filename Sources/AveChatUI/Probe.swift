@@ -101,6 +101,19 @@ import ChatCore
         case "shot": await pause(0.3); shot(arg)
         case "state": print("PROBE tab=\(ui.tab.rawValue) 会话=\(store.group(store.selected)?.name ?? "-") 群=\(store.groups.count) 人=\(store.people.count) 菜单=\(ui.menu != nil) 侧栏=\(ui.inspector) 多选=\(ui.selection.sorted()) 群内搜索=\(ui.chatSearch == nil ? "关" : "开") 面板=\(ui.sheet.map { "\($0)".split(separator: "(")[0] } ?? "-") 跳转=\(ui.jump.map { "\($0.seq)" } ?? "-") 提示=\(ui.toast ?? "-")")
         case "perf": await perf(store)
+        // warm: → 等后台把各会话都取好，打印各自什么时候取到（从进程启动算起）、再取一页要多久
+        case "warm":
+            var kp = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+            sysctl(&mib, 4, &kp, &size, nil, 0)
+            let born = Double(kp.kp_proc.p_starttime.tv_sec) + Double(kp.kp_proc.p_starttime.tv_usec) / 1e6
+            print(String(format: "PROBE 界面出来、开始登录：启动后 %.2f 秒", Date().timeIntervalSince1970 - born))
+            var done: [String] = []
+            for _ in 0..<600 where done.count < store.groups.count || store.groups.isEmpty {
+                for g in store.groups where !done.contains(g.id) && store.conversations[g.id]?.loaded == true { done.append(g.id); print(String(format: "PROBE 第 %d 个会话取好：启动后 %.2f 秒", done.count, Date().timeIntervalSince1970 - born)) }
+                await pause(0.02)
+            }
+            for _ in 0..<3 { let t = Date(); await store.refreshGroups(); print(String(format: "PROBE 取一次群列表：%.2f 秒", Date().timeIntervalSince(t))) }
+            for g in store.groups.prefix(3) { let t = Date(); await store.loadLatest(g.id); print(String(format: "PROBE 单独取一页：%.2f 秒", Date().timeIntervalSince(t))) }
         // switchbench:群A,群B,次数 → 在两个会话之间来回切，量每切一次主线程要算多久（处理器时间，不受机器忙闲影响）
         case "switchbench":
             let p = arg.split(separator: ",").map(String.init)

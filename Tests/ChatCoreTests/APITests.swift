@@ -141,6 +141,102 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         #expect(!Stub.seen.contains { $0.httpMethod == "POST" }, "只读：已读只记在本机")
         await s.signOut()
     }
+    // 三个群：g1 是上次停的，g2、g3 各有未读
+    private static func threeGroups(_ r: URLRequest) -> (Int, String, [String: String]) {
+        let p = r.url!.path
+        if r.httpMethod == "POST" { return (200, #"{"ok":true}"#, [:]) }
+        if p.hasSuffix("/chat/groups") { return (200, #"{"ok":true,"connected":true,"mapped":true,"imUserId":"me","groups":["# + ["g1", "g2", "g3"].map { #"{"group_id":"\#($0)","name":"\#($0)","unread_count":2,"last_message":{"msg_seq":9,"sent_at":5}}"# }.joined(separator: ",") + "]}", [:]) }
+        if p.hasSuffix("messages") { return (200, #"{"messages":["# + (1...9).map { #"{"msg_seq":\#($0),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"# }.joined(separator: ",") + #"],"hasMore":false}"#, [:]) }
+        return (200, #"{"user":{"name":"示例"}}"#, [:])
+    }
+    private static func asked(_ g: String) -> Int { Stub.seen.filter { $0.httpMethod != "POST" && $0.url!.path.contains("/groups/\(g)/messages") }.count }
+    private static func posts() -> Int { Stub.seen.filter { $0.httpMethod == "POST" }.count }
+    @MainActor private func until(_ ok: () -> Bool) async { for _ in 0..<300 where !ok() { try? await Task.sleep(for: .milliseconds(10)) } }
+
+    @MainActor @Test func 进来以后别的群后台先取好点进去不用等() async {
+        let s = ChatStore(api: make { Self.threeGroups($0) }, vault: MemoryVault("tok"), canWrite: true)
+        s.startWith = "g1"; await s.start(); defer { s.stop() }
+        #expect(s.selected == "g1" && s.conversations["g1"]?.loaded == true && s.myName == "示例")
+        #expect(Self.asked("g1") == 1, "刚取来的那页不马上再取一次")
+        #expect(s.conversations["g1"]?.unreadAfter == 7, "未读线照样有")
+        let marked = Self.posts()
+        await until { s.conversations["g2"]?.loaded == true && s.conversations["g3"]?.loaded == true }
+        #expect(s.conversations["g2"]?.messages.count == 9 && s.conversations["g3"]?.messages.count == 9)
+        #expect(Self.posts() == marked && s.unread(s.group("g2")!) == 2, "只是取，不算看过")
+        // 点进去：第一时间就有内容和未读线，不用等请求
+        let t = Task { await s.open("g2") }; await Task.yield(); await until { s.selected == "g2" }
+        #expect(s.conversations["g2"]?.loaded == true && s.conversations["g2"]?.unreadAfter == 7)
+        await t.value
+        // 都取过了，再刷新群列表不重复取
+        let before = Self.asked("g3"); await s.refreshGroups(); try? await Task.sleep(for: .milliseconds(60))
+        #expect(Self.asked("g3") == before)
+    }
+    @MainActor @Test func 后台取不到不留错误也不挡后面的群() async {
+        nonisolated(unsafe) var broken = true
+        let s = ChatStore(api: make { r in broken && r.url!.path.contains("/groups/g2/messages") ? (502, "x", [:]) : Self.threeGroups(r) }, vault: MemoryVault("tok"), canWrite: true)
+        s.startWith = "g1"; await s.start(); defer { s.stop() }
+        await until { s.conversations["g3"]?.loaded == true }
+        #expect(s.conversations["g3"]?.loaded == true && s.conversations["g2"]?.error == nil && Self.asked("g2") == 1)
+        await s.refreshGroups(); try? await Task.sleep(for: .milliseconds(60))
+        #expect(Self.asked("g2") == 1, "刚失败过，先不反复试")
+        broken = false; await s.open("g2")
+        #expect(s.conversations["g2"]?.loaded == true, "点进去马上再取")
+    }
+    /// 可以改「群列表到第几条」「消息接口到第几条」的假服务器
+    private final class Feed: @unchecked Sendable {
+        var listed = 60, have = 60, unread = 2, fail = false
+        func reply(_ r: URLRequest) -> (Int, String, [String: String]) {
+            let p = r.url!.path, q = r.url!.query ?? ""
+            if r.httpMethod == "POST" { return (200, #"{"ok":true}"#, [:]) }
+            if p.hasSuffix("/chat/groups") { return (200, #"{"ok":true,"connected":true,"mapped":true,"imUserId":"me","groups":["# + ["g1", "g2"].map { #"{"group_id":"\#($0)","name":"\#($0)","unread_count":\#($0 == "g2" ? unread : 0),"last_message":{"msg_seq":\#($0 == "g2" ? listed : 60),"sent_at":5}}"# }.joined(separator: ",") + "]}", [:]) }
+            guard p.hasSuffix("messages") else { return (200, #"{"user":{"name":"示例"}}"#, [:]) }
+            if fail { return (502, "x", [:]) }
+            let top = p.contains("/g2/") ? have : 60
+            func num(_ k: String) -> Int? { q.split(separator: "&").first { $0.hasPrefix(k + "=") }.flatMap { Int($0.dropFirst(k.count + 1)) } }
+            let hi = num("before").map { $0 - 1 } ?? top, lo = num("after").map { $0 + 1 } ?? max(1, hi - 49)
+            return (200, #"{"messages":["# + (lo...max(lo, hi)).filter { $0 <= hi }.map { #"{"msg_seq":\#($0),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"# }.joined(separator: ",") + #"],"hasMore":\#(num("after") == nil && lo > 1)}"#, [:])
+        }
+    }
+    @MainActor private func ready(_ f: Feed) async -> ChatStore {
+        let s = ChatStore(api: make { f.reply($0) }, vault: MemoryVault("tok"), canWrite: true)
+        s.startWith = "g1"; await s.start(); await until { s.conversations["g2"]?.loaded == true }; try? await Task.sleep(for: .milliseconds(30)); return s
+    }
+    @MainActor @Test func 后台更新不丢往上翻出来的历史() async {
+        let f = Feed(), s = await ready(f); defer { s.stop() }
+        await s.open("g2"); await s.loadOlder("g2"); #expect(s.conversations["g2"]?.messages.first?.seq == 1)
+        await s.open("g1")
+        f.listed = 90; f.have = 90; await s.refreshGroups(); await until { s.conversations["g2"]?.messages.last?.seq == 90 }
+        #expect(s.conversations["g2"]?.messages.map(\.seq) == Array(1...90), "接得上就合进去")
+        // 群列表没有更新的就不再取；一直对不上也不反复取
+        f.listed = 200; await s.refreshGroups(); try? await Task.sleep(for: .milliseconds(80)); let n = Self.asked("g2")
+        await s.refreshGroups(); try? await Task.sleep(for: .milliseconds(80)); #expect(Self.asked("g2") == n)
+    }
+    @MainActor @Test func 手里缺最新几条时未读线等取到再画() async {
+        let f = Feed(), s = await ready(f); defer { s.stop() }
+        f.listed = 63; f.have = 63; f.unread = 3; await s.refreshGroups()
+        f.fail = true; await s.open("g2")
+        #expect(s.conversations["g2"]?.unreadAfter == nil, "没取到：先不画，免得画在看过的上面")
+        f.fail = false; await s.poll()
+        #expect(s.conversations["g2"]?.unreadAfter == 60 && s.conversations["g2"]?.messages.last?.seq == 63)
+    }
+    @MainActor @Test func 看到了就算看过不等请求回来() async {
+        let f = Feed(), s = await ready(f); defer { s.stop() }
+        let t = Task { await s.open("g2") }; await until { s.selected == "g2" }
+        #expect(s.readSeq["g2"] == 60 && s.conversations["g2"]?.unreadAfter == 58)
+        await s.open("g1"); await t.value
+        #expect(s.unread(s.group("g2")!) == 0)
+    }
+    @MainActor @Test func 点进去正好在后台取着时不发两遍退出后回来的结果不要() async {
+        let s = ChatStore(api: make { r in if r.url!.path.contains("/groups/g2/messages") { Thread.sleep(forTimeInterval: 0.25) }; return Self.threeGroups(r) }, vault: MemoryVault("tok"), canWrite: true)
+        s.startWith = "g1"; await s.start(); defer { s.stop() }
+        await until { Self.asked("g2") == 1 }
+        await s.open("g2")
+        #expect(s.conversations["g2"]?.loaded == true && Self.asked("g2") == 1)
+        let u = ChatStore(api: make { r in if r.url!.path.contains("/groups/g2/messages") { Thread.sleep(forTimeInterval: 0.25) }; return Self.threeGroups(r) }, vault: MemoryVault("tok"), canWrite: true)
+        u.startWith = "g1"; await u.start(); await until { Self.asked("g2") == 1 }
+        await u.signOut(); try? await Task.sleep(for: .milliseconds(400))
+        #expect(u.conversations.isEmpty && u.phase == .loggedOut(nil))
+    }
     @MainActor @Test func 内容没变时再打开不惊动界面() async {
         let a = make { r in
             let p = r.url!.path

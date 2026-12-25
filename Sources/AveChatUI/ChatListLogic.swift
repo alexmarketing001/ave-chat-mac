@@ -78,18 +78,22 @@ enum ChatListLogic {
         groups.filter { unread($0) > 0 || marks.contains($0.id) }.count
     }
 
-    /// 有没有人 @我 且还没读。只看手里已经取到的消息；没打开过的群看不到消息，就看最新一条的摘要里有没有 @我的名字。
-    /// 所以没打开过的群里、不在最新一条上的 @ 认不出来（列表上「@我」分组的标题下面写着这句话）。
-    /// 有意不为这个标记去给别的群预取消息：那是给服务器多出来的请求；而且预取到的群 readSeq 还是 0，
-    /// 下面这个循环会把整页都当成没读的，到时候得先加上「只看最新 unread 条别人发的」才行。
-    /// 现在手里有、序号又比 readSeq 大的消息，只可能是这个群选中着、但人没在看（窗口在后台、停在别的页）时收到的，确实没读
+    /// 有没有人 @我 且还没读。看手里已经取到的消息（每个会话的最近一页会在后台先取好）；还没取到的，看最新一条的摘要里有没有 @我的名字。
+    /// 没打开过的群 readSeq 是 0，手里却有一整页、多半早就读过了：所以只看最新的 unread 条别人发的
     static func mentioned(_ g: ChatGroup, messages: [ChatMessage], me: String, myName: String, readSeq: Int, unread: Int) -> Bool {
         guard unread > 0, !me.isEmpty else { return false }
-        // 消息按序号从小到大：从最新的往回看，看到读过的就停（大群手里可能有几千条）
+        // 消息按序号从小到大：从最新的往回看，看到读过的、或者数够了就停（大群手里可能有几千条）
+        // 群列表里已经有、手里还没取到的那几条先扣掉；反过来手里比群列表还新的，照样看，但不算在 unread 里
+        let last = messages.last?.seq ?? 0, limit = max(0, unread - max(0, g.lastSeq - last))
+        var seen = 0
         for m in messages.reversed() {
-            if m.seq <= readSeq { break }
-            if m.senderID != me, !m.recalled, m.atAll || m.atIDs.contains(me) { return true }
+            if m.seq <= readSeq || seen >= limit { break }
+            guard m.senderID != me, !m.hidden else { continue }
+            if m.seq <= g.lastSeq { seen += 1 }
+            if !m.recalled, m.atAll || m.atIDs.contains(me) { return true }
         }
+        // 最新一条已经在手里：上面看过了，不用再猜摘要
+        if last >= g.lastSeq, last > 0 { return false }
         guard g.lastSeq > readSeq else { return false }
         let p = preview(g.lastText, direct: false)
         if p.who == "我" { return false }
