@@ -1,0 +1,175 @@
+import SwiftUI
+import AppKit
+import ChatCore
+
+/// 列表栏自己要记的东西：搜索词、结果里的光标、滚到哪了。
+/// 列表在切到通讯录 / 设置时会被整个换掉，所以放在页面外面；只放内存，不存盘
+@MainActor @Observable final class ChatListState {
+    static let shared = ChatListState()
+    /// 已经敲定的搜索词（输入法拼到一半的不算）
+    var query = "" { didSet { if query != oldValue { cursor = 0; expanded = [] } } }
+    /// 搜索结果里点了「显示全部」的那几段（chats / people）
+    var expanded: Set<String> = []
+    /// 搜索结果里上下键走到第几个
+    var cursor = 0
+    /// 加一次，搜索框丢一次焦点
+    var blurTick = 0
+    /// 会话列表滚到的位置：换页回来接着用（ChatListPane 量出来交过来）；是在哪个分组里量的也记着，换了分组就不算数
+    @ObservationIgnored var offset: CGFloat = 0
+    @ObservationIgnored var offsetFolder = "all"
+    /// 已经处理过的 app.ui.searchTick：页面重建以后靠它知道「⌘K 是不是刚按的」
+    @ObservationIgnored var seenSearchTick = 0
+    /// 打开「编辑分组」时先停在哪个分组上（从右键「新建分组…」、空分组的按钮进来时用）
+    @ObservationIgnored var editing: String?
+    /// 上面这些是跟着哪个数据源、哪个账号记的（见 adopt）
+    @ObservationIgnored private weak var owner: ChatStore?
+    @ObservationIgnored private var ownerMe = ""
+    /// 上一次的搜索结果（见 AppModel.chatSearchResults）
+    @ObservationIgnored var cache: (key: Int, value: ChatListLogic.Results)?
+    var searching: Bool { !ChatListLogic.normalized(query).isEmpty }
+
+    /// 换了数据源（演示 ↔ 正式）或换了账号登录：搜索词、滚动位置、搜索结果都从头来，不把上一边的带过去
+    func adopt(_ store: ChatStore) {
+        guard owner !== store || ownerMe != store.me else { return }
+        owner = store; ownerMe = store.me
+        clear(); offset = 0; cache = nil
+    }
+    func clear() { query = ""; cursor = 0; expanded = [] }
+    /// 上下键在搜索结果里走一步
+    func move(_ d: Int, count n: Int) { if n > 0 { cursor = min(max(cursor + d, 0), n - 1) } }
+}
+
+/// 把 store / local 里的状态交给 ChatListLogic，别的页面（比如菜单里的「上一个 / 下一个会话」）也可以直接用
+extension AppModel {
+    var chatListInput: ChatListLogic.Input {
+        var x = ChatListLogic.Input(data: local.data)
+        for g in store.groups {
+            let n = store.unread(g)
+            x.unread[g.id] = n
+            if ChatListLogic.mentioned(g, messages: store.conversations[g.id]?.messages ?? [], me: store.me, myName: store.myName, readSeq: store.readSeq[g.id] ?? 0, unread: n) { x.mentions.insert(g.id) }
+        }
+        // 截图检查时硬摆出来的 @我；平时是空的。演示数据里有「有人 @我 且未读」的群，但没打开过的群只看得到最新一条的摘要，
+        // 那几条 @ 不在最新一条上，所以不摆就看不到这个标记。这是有意的：不为了它去给每个群多取一遍消息
+        x.mentions.formUnion(ChatListSeed.mentions.filter { (x.unread[$0] ?? 0) > 0 })
+        return x
+    }
+    /// 当前分组里的会话，顺序和列表里看到的一样
+    var listedChats: [ChatGroup] { ChatListLogic.arrange(store.groups, folder: ui.folder, chatListInput) }
+
+    /// 打开会话：手动标的「未读」顺手去掉
+    func openFromList(_ id: String) {
+        if local.data.unreadMarks.contains(id) { local.data.unreadMarks.remove(id) }
+        open(id)
+    }
+    /// 上下键：在当前分组里换会话
+    func stepChat(_ d: Int) {
+        if let id = ChatListLogic.step(listedChats.map(\.id), from: store.selected, by: d) { openFromList(id) }
+    }
+    func chatSearchResults(_ query: String) -> ChatListLogic.Results {
+        // 画一次、按一次上下键都要用到结果：数据没变就用上一次的，不重搜（手里的消息多的时候搜一遍要几十毫秒）
+        var h = Hasher()
+        h.combine(ChatListLogic.normalized(query)); h.combine(store.me); h.combine(local.data.pinnedChats); h.combine(local.data.remarks); h.combine(local.data.hiddenMessages)
+        for g in store.groups { h.combine(g.id); h.combine(g.name); let c = store.conversations[g.id]; h.combine(c?.messages.count ?? 0); h.combine(c?.messages.first?.seq ?? 0); h.combine(c?.messages.last?.seq ?? 0); h.combine(c?.messages.reduce(0) { $0 + ($1.recalled ? 1 : 0) } ?? 0) }
+        for p in store.people.values { h.combine(p.id); h.combine(p.name); h.combine(p.lastSeenAt) }
+        let key = h.finalize(), state = ChatListState.shared
+        if let c = state.cache, c.key == key { return c.value }
+        let r = ChatListLogic.search(query, groups: ChatListLogic.sort(store.groups, pinned: local.data.pinnedChats), people: Array(store.people.values),
+                                     conversations: store.conversations.mapValues(\.messages), me: store.me, name: { [local] uid, nick in local.name(uid, nick) }, hidden: local.data.hiddenMessages)
+        state.cache = (key, r)
+        return r
+    }
+    /// 屏幕上实际显示的那些（没点「显示全部」的段只有前几个）：上下键、回车按这个走
+    func chatSearchShown(_ query: String) -> ChatListLogic.Results { chatSearchResults(query).capped(expanded: ChatListState.shared.expanded) }
+    /// 点了一条搜索结果
+    func activate(_ item: ChatListLogic.Item) {
+        switch item {
+        case let .chat(id): ChatListState.shared.clear(); ChatListState.shared.blurTick += 1; openFromList(id)
+        case let .person(uid): ui.profile = uid
+        case let .message(chat, seq): if local.isHidden(chat, seq) { toast("这条消息已在本机删除，看不到了") } else { ui.tab = .chats; jump(to: seq, in: chat) }
+        }
+    }
+    /// 有未读的会话数，手动标了「未读」的也算。标签栏红点、程序坞角标想和分组栏「未读」的角标对上，就用这个
+    var unreadChatCount: Int { ChatListLogic.unreadChats(store.groups, unread: store.unread, marks: local.data.unreadMarks) }
+    func markAllReadFromList() {
+        let marks = !local.data.unreadMarks.isEmpty
+        let n = store.groups.filter { store.unread($0) > 0 }.count
+        guard n > 0 || marks else { toast("没有未读的会话"); return }
+        if marks { local.data.unreadMarks = [] }
+        Task {
+            await store.markAllRead()
+            // 没开「同步已读」时只在这台电脑上算：说清楚，免得以为 App 里也清掉了
+            toast(store.canMarkRead ? "已全部标为已读" : "已在这台电脑上全部标为已读（没开「同步已读」，App 里的未读数不变）")
+        }
+    }
+}
+
+/// 上下键换会话。不靠焦点：列表是一排按钮，点完焦点不在它身上。
+/// 只在「没有在打字、没有弹层」的时候接手，别的情况原样放行
+@MainActor final class ChatListKeys {
+    private var token: Any?
+    func start(_ app: AppModel) {
+        stop()
+        token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak app] e in
+            guard let app, Self.wants(e, app) else { return e }
+            let d = e.keyCode == 125 ? 1 : -1
+            let state = ChatListState.shared
+            if state.searching { state.move(d, count: app.chatSearchShown(state.query).items.count) }
+            else { app.stepChat(d) }
+            return nil
+        }
+    }
+    func stop() { if let token { NSEvent.removeMonitor(token) }; token = nil }
+
+    static func wants(_ e: NSEvent, _ app: AppModel) -> Bool {
+        guard e.keyCode == 125 || e.keyCode == 126, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+        guard quiet(app), app.store.phase == .ready else { return false }
+        guard let w = e.window, w.canBecomeMain, w.attachedSheet == nil else { return false }
+        return free(w.firstResponder)
+    }
+    /// 上面没有盖着别的东西、也没在多选，上下键才归会话列表。
+    /// 合并转发 / 刷屏折叠的面板、确认框、置顶列表开着时人是在看它们；多选时把会话切走，选中的消息就全丢了
+    /// 后三个不传就用各自全应用共用的那一份（测试里传自己建的，不去动共用的）
+    static func quiet(_ app: AppModel, panel: RowPanelState? = nil, confirm: ConfirmCenter? = nil, menu: MenuCenter? = nil) -> Bool {
+        let ui = app.ui
+        return ui.tab == .chats && ui.menu == nil && ui.viewer == nil && ui.profile == nil && ui.sheet == nil && !ui.selecting
+            && (panel ?? .shared).stack.isEmpty && (confirm ?? .shared).current == nil && (menu ?? .shared).pinList == nil
+    }
+    /// 焦点在输入框、别的表格、滑块这类自己要用上下键的东西上时不接手
+    static func free(_ r: NSResponder?) -> Bool {
+        guard let r else { return true }
+        // 焦点平时几乎都在右边的输入框里。框是空的（也没在拼字）时上下键在里面没有用处，拿来换会话；
+        // 有字时是在移光标，不接手。搜索框这类单行框（field editor）有自己的上下键
+        if let t = r as? NSTextView { return !t.isFieldEditor && t.string.isEmpty && !t.hasMarkedText() }
+        if r is NSText { return false }
+        if r is NSTableView { return r is MessageTableView }
+        if r is NSControl || r is NSCollectionView { return false }
+        return true
+    }
+}
+
+/// 截图检查时摆「仅本机」状态用（置顶、免打扰、归档、分组没有别的办法从脚本里摆出来）。
+/// 只在截图检查（app.probing：演示数据、状态只放内存）时读环境变量 AVE_CHAT_LIST，平时什么都不做。
+/// 例：AVE_CHAT_LIST='pin=活动通知,新人问答;mute=交易讨论;archive=空群;mark=产品反馈;mention=交易讨论;folder=重点:star:交易讨论,新人问答'（名字写群名里的几个字）
+@MainActor enum ChatListSeed {
+    private static var done = false
+    static var mentions: Set<String> = []
+    static func run(_ app: AppModel) {
+        guard app.probing, !done, let script = ProcessInfo.processInfo.environment["AVE_CHAT_LIST"], !app.store.groups.isEmpty else { return }
+        done = true
+        func ids(_ s: Substring) -> [String] { s.split(separator: ",").compactMap { n in app.store.groups.first { $0.name.contains(n.trimmingCharacters(in: .whitespaces)) }?.id } }
+        for step in script.split(separator: ";") {
+            let kv = step.split(separator: "=", maxSplits: 1); guard kv.count == 2 else { continue }
+            switch kv[0].trimmingCharacters(in: .whitespaces) {
+            case "pin": app.local.data.pinnedChats = ids(kv[1])
+            case "mute": app.local.data.mutedChats = Set(ids(kv[1]))
+            case "archive": app.local.data.archivedChats = Set(ids(kv[1]))
+            case "mark": app.local.data.unreadMarks = Set(ids(kv[1]))
+            case "mention": mentions = Set(ids(kv[1]))
+            case "folder":
+                let p = kv[1].split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false); guard p.count == 3 else { continue }
+                app.local.data.folders.append(LocalData.Folder(id: "seed-\(app.local.data.folders.count + 1)", name: String(p[0]), icon: String(p[1]), chats: ids(p[2])))
+            default: break
+            }
+        }
+    }
+}

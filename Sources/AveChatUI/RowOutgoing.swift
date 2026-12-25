@@ -1,0 +1,91 @@
+import SwiftUI
+import AppKit
+import ChatCore
+
+/// 我发出去、还没从群里镜像回来的一条。四种状态：发送中、已发送、明确失败、不确定
+struct OutgoingRow: View {
+    let item: Outgoing, joined: Bool, time: String, chat: String
+    @Environment(AppModel.self) private var app
+    private var store: ChatStore { app.store }
+
+    var body: some View {
+        let end = RowGroups.shared.isEnd("o\(item.id)", chat: chat, app: app)
+        RowAlign(trailing: true) {
+            VStack(alignment: .trailing, spacing: 5) {
+                bubble(end)
+                switch item.state {
+                case let .failed(why):
+                    note(why.hasPrefix("没有发出去") ? why : "没有发出去：\(why)", Theme.crit)
+                    HStack(spacing: 6) { resend; act("不发了") { store.discard(item.id) } }
+                case .unknown:
+                    note("不确定是否已发出。先看看群里有没有，再决定要不要重发", Theme.warn)
+                    HStack(spacing: 6) { resend; act("群里已经有了，删掉") { store.discard(item.id) } }
+                default: EmptyView()
+                }
+            }
+        }
+        .padding(.top, joined ? 2 : 9)
+        .accessibilityElement(children: .contain).accessibilityLabel("我，\(time)，\(item.image == nil ? item.text : "[图片]")，\(stateName)")
+    }
+
+    /// 截图检查时用 setting:probe.readonly=1 摆出只读的样子（和输入区同一个开关；演示数据本身永远能写）
+    private var canWrite: Bool { store.canWrite && !(app.probing && app.settings.flag("probe.readonly")) }
+    /// 只读时「重发」发不出去（数据层会拦下）：换成一句说明加去设置的入口，不让人白点
+    @ViewBuilder private var resend: some View {
+        if canWrite { act("重发", strong: true) { Task { await store.retry(item.id) } } }
+        else { act("现在是只读，去设置里打开「允许发送」才能重发") { app.ui.tab = .settings; app.ui.settingsPage = "privacy" } }
+    }
+    private var stateName: String { switch item.state { case .sending: return "发送中"; case .sent: return "已发送"; case .failed: return "没有发出去"; case .unknown: return "不确定是否已发出" } }
+    private var stamp: Stamp {
+        switch item.state {
+        case .sending: return Stamp(time: time, mine: true, icon: "clock")
+        case .sent: return Stamp(time: time, mine: true)
+        case .failed: return Stamp(time: time, mine: true, icon: "exclamationmark.circle.fill", tint: Theme.crit)
+        case .unknown: return Stamp(time: time, mine: true, icon: "questionmark.circle.fill", tint: Theme.warn)
+        }
+    }
+    private var edge: Color? { switch item.state { case .failed: return Theme.crit; case .unknown: return Theme.warn; default: return nil } }
+
+    @ViewBuilder private func bubble(_ end: Bool) -> some View {
+        let shape = BubbleShape(mine: true, joined: joined, end: end)
+        if let data = item.image {
+            // 待发的图片：缩略图上压着状态
+            let img = OutgoingThumb.image(item.id, data), size = img.map { RowStyle.fit($0.size.width, $0.size.height, maxWidth: 220, maxHeight: 240) } ?? CGSize(width: 180, height: 120)
+            ZStack { if let img { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill) } else { Theme.chip } }
+                .frame(width: size.width, height: size.height).clipShape(.rect(cornerRadius: 14))
+                .overlay { if item.state == .sending { ZStack { Color.black.opacity(0.25); ProgressView().controlSize(.small).colorScheme(.dark) }.clipShape(.rect(cornerRadius: 14)) } }
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(edge ?? Color.black.opacity(0.06), lineWidth: edge == nil ? 0.5 : 1.5))
+                .overlay(alignment: .bottomTrailing) { Stamp(time: time, mine: true, onMedia: true, icon: stamp.icon).padding(6) }
+                .accessibilityLabel("待发的图片")
+        } else {
+            VStack(alignment: .leading, spacing: 5) {
+                if let q = item.quote { QuoteBlock(quote: q, chat: chat) }
+                RichTextView(text: item.text, atAll: item.atAll, trailing: Stamp.room(time, mine: true))
+            }
+            .padding(.horizontal, 11).padding(.vertical, 8)
+            .overlay(alignment: .bottomTrailing) { stamp.padding(.trailing, 10).padding(.bottom, 7) }
+            .background { shape.fill(RowStyle.mineFill).overlay(shape.strokeBorder(edge ?? Theme.accent.opacity(0.4), lineWidth: edge == nil ? 0.5 : 1)) }
+            .opacity(item.state == .sending ? 0.72 : 1)
+        }
+    }
+    private func note(_ s: String, _ color: Color) -> some View {
+        Text(s).font(.system(size: 12)).foregroundStyle(color).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 9).padding(.vertical, 4).glass(RoundedRectangle(cornerRadius: 9), shadow: false)
+    }
+    private func act(_ title: String, strong: Bool = false, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(strong ? Color.white : Theme.text2).padding(.horizontal, 10).frame(height: 24)
+                .background(strong ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.regularMaterial), in: .capsule).contentShape(.capsule)
+        }.buttonStyle(.plain)
+    }
+}
+
+/// 待发图片的缩略图：按发送编号记住解好的图，行重画时不重新解
+@MainActor enum OutgoingThumb {
+    private static let cache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 40; return c }()
+    static func image(_ id: String, _ data: Data) -> NSImage? {
+        if let hit = cache.object(forKey: id as NSString) { return hit }
+        guard let img = NSImage(data: data), img.size.width > 0 else { return nil }
+        cache.setObject(img, forKey: id as NSString); return img
+    }
+}

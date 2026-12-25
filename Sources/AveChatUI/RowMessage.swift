@@ -1,0 +1,211 @@
+import SwiftUI
+import AppKit
+import ChatCore
+
+/// 画一段内容时要知道的周围情况
+struct PieceContext {
+    var chat: String
+    var mine = false
+    /// 看大图时上面写的那行字
+    var title = ""
+    /// 这条消息 @ 了所有人
+    var atAll = false
+    /// 画在合并转发的面板里：图片小一点
+    var inPanel = false
+    /// 外面已经是红包的红底
+    var onRed = false
+}
+
+/// 别人和我的一条消息：头像、气泡（或者不套气泡的图片 / 大表情）、时间、表情回应、多选的勾。
+/// 几千条的群滚动时每一行都要现画，所以这里故意写得很平：最常见的「一段字」不绕任何中间层，
+/// 用不上的装饰（选中的底、置顶的标记、勾）不用就不挂
+struct MessageRow: View {
+    let m: ChatMessage, mine: Bool, joined: Bool, time: String, atMe: Bool, chat: String
+    @Environment(AppModel.self) private var app
+    @Environment(\.imageLoader) private var loader
+
+    private enum Look { case emoji(String, Int), media, packet, bubble }
+    private var look: Look {
+        if m.pieces.count == 1 {
+            if m.quote == nil, case let .text(s) = m.pieces[0], s.utf8.count <= 64, app.settings.largeEmoji, let n = BigEmoji.count(s) { return .emoji(s.trimmingCharacters(in: .whitespacesAndNewlines), n) }
+            if case .redPacket = m.pieces[0] { return .packet }
+        }
+        if m.quote == nil, !m.pieces.isEmpty, m.pieces.allSatisfy(\.isMedia) { return .media }
+        return .bubble
+    }
+
+    var body: some View {
+        let ui = app.ui, end = RowGroups.shared.isEnd("m\(m.seq)", chat: chat, app: app)
+        let selecting = ui.selecting, picked = selecting && ui.selection.contains(m.seq), flash = ui.flash == m.seq
+        let pinned = app.local.isPinned(chat, m.seq), saved = app.local.isSaved(chat, m.seq)
+        let row = RowAlign(trailing: mine, lead: selecting ? 30 : 0, inset: mine ? 0 : RowStyle.avatar + RowStyle.gap) {
+            if pinned || saved { content(end).overlay(alignment: mine ? .bottomLeading : .bottomTrailing) { marks(pinned, saved) } } else { content(end) }
+            if !mine, end { avatar }
+        }
+        .padding(.top, joined ? 2 : 9)
+        // 平时什么都不多挂。多选、跳过来闪一下时才加：浅底铺满整行（两边的留白也盖住）；多选时整行可点，里面的链接、按钮都不响应
+        if selecting { row.background(RowBack(picked: picked)).overlay { SelectCover(on: picked) { ui.toggle(m.seq) } } }
+        else if flash { row.background(RowFlash()) }
+        else { row }
+    }
+
+    @ViewBuilder private func content(_ end: Bool) -> some View {
+        switch look {
+        case .bubble: bubble(end, red: false)
+        case .packet: bubble(end, red: true)
+        case let .emoji(s, n):
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                if showName { namePill }
+                Text(s).font(.system(size: BigEmoji.size(n))).fixedSize()
+                HStack(alignment: .bottom, spacing: 6) { let r = reactions; if !r.isEmpty { ReactionBar(items: r, chat: chat, seq: m.seq, style: .floating) }; Stamp(time: time, mine: mine, onMedia: true) }
+            }
+        case .media:
+            VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+                if showName { namePill }
+                ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in
+                    MediaPiece(piece: p, ctx: ctx(), stamp: i == m.pieces.count - 1 ? Stamp(time: time, mine: mine, onMedia: true) : nil)
+                }
+                let r = reactions
+                if !r.isEmpty { ReactionBar(items: r, chat: chat, seq: m.seq, style: .floating) }
+            }
+        }
+    }
+
+    private func ctx(red: Bool = false) -> PieceContext { PieceContext(chat: chat, mine: mine, title: "\(m.name) · \(time)", atAll: m.atAll, onRed: red) }
+    private var showName: Bool { !mine && !joined }
+    private var reactions: [(emoji: String, count: Int, mine: Bool)] { app.local.reactions(chat, m.seq) }
+    private var name: String { app.name(of: m.senderID, fallback: m.name) }
+
+    /// 头像只画在一组的最后一条旁边。滚动时每一屏要画十来个，所以挑最省的画法：
+    /// 取到过的图用事先裁好的小圆图；没有头像的直接写名字的第一个字；只有头一回见、图还没到的才走「先占位、取到了再换」
+    private var avatar: some View {
+        let path = app.store.mediaPath(m.avatarURL)
+        return Button { app.ui.profile = m.senderID } label: {
+            if let path {
+                if let round = loader?.cached(path).flatMap({ RowAvatar.round($0, key: path) }) { Image(decorative: round, scale: RowAvatar.scale) }
+                else { Avatar(name: m.name, key: m.senderID, path: path, size: RowStyle.avatar) }
+            } else {
+                let c = RowAvatar.colors(m.senderID)
+                Text(RowAvatar.letter(m.name)).font(.system(size: RowStyle.avatar * 0.38, weight: .semibold)).foregroundStyle(c.ink).frame(width: RowStyle.avatar, height: RowStyle.avatar).background(c.bg, in: .circle)
+            }
+        }.buttonStyle(.plain).help("看 \(m.name) 的资料").accessibilityLabel("\(m.name) 的头像")
+    }
+    /// 置顶、收藏的小标记：挂在气泡外面，不占气泡里的位置（加上、去掉都不会让文字重新折行）
+    private func marks(_ pinned: Bool, _ saved: Bool) -> some View {
+        HStack(spacing: 3) {
+            if pinned { Image(systemName: "pin.fill").rotationEffect(.degrees(45)).help("置顶的消息（仅本机）") }
+            if saved { Image(systemName: "star.fill").help("收藏的消息（仅本机）") }
+        }
+        .font(.system(size: 10)).foregroundStyle(Theme.accentInk).padding(.horizontal, 5).frame(height: 18).glass(Capsule(), shadow: false).padding(.bottom, 3).fixedSize()
+        .alignmentGuide(.trailing) { mine ? $0[.trailing] : $0[.leading] - 10 }.alignmentGuide(.leading) { mine ? $0[.trailing] + 10 : $0[.leading] }
+    }
+    private func nameLine(_ ink: Color) -> some View {
+        HStack(spacing: 5) { Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1); Tag.role(m.role) }.contentShape(.rect)
+    }
+    /// 不套气泡的内容上面，名字放在一个小胶囊里（直接写在聊天背景上看不清）
+    private var namePill: some View {
+        Button { app.ui.profile = m.senderID } label: { nameLine(NameColor.of(m.senderID)).padding(.horizontal, 8).frame(height: 22).glass(Capsule(), shadow: false) }.buttonStyle(.plain)
+    }
+
+    // ---- 气泡 ----
+    private func bubble(_ end: Bool, red: Bool) -> some View {
+        let shape = BubbleShape(mine: mine, joined: joined, end: end), r = reactions
+        // 最后一段是字（认不出的消息也是一行字）：时间跟在最后一行后面，放得下就同一行
+        let inline: Bool = { guard r.isEmpty, !red else { return false }; switch m.pieces.last { case .text, .unknown: return true; default: return false } }()
+        let ink = red ? Color.white.opacity(0.85) : mine ? Theme.accentInk.opacity(0.72) : Theme.faint
+        return VStack(alignment: .leading, spacing: 5) {
+            if showName { Button { app.ui.profile = m.senderID } label: { nameLine(red ? .white : NameColor.of(m.senderID)) }.buttonStyle(.plain) }
+            if let q = m.quote { QuoteBlock(quote: q, chat: chat, onDark: red) }
+            if m.pieces.count == 1 { piece(m.pieces[0], inline, red) }
+            else if m.pieces.isEmpty { Text("[空消息]").font(.system(size: Theme.textSize)).foregroundStyle(Theme.muted) }
+            else { ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in piece(p, inline && i == m.pieces.count - 1, red) } }
+            // 给右下角的时间留位置：有表情回应时和它们排一行；最后一段不是文字时单占一小行
+            if !r.isEmpty { HStack(alignment: .bottom, spacing: 8) { ReactionBar(items: r, chat: chat, seq: m.seq, style: mine ? .mine : .other); Stamp.text(time, mine: mine && !red).hidden() } }
+            else if !inline { Stamp.text(time, mine: mine && !red).hidden().frame(height: 8) }
+        }
+        // 行高只按气泡算（RowAlign 不看头像）：一条消息是不是一组的最后一条、画不画头像，都不影响行高
+        .padding(EdgeInsets(top: 8, leading: 11, bottom: 8, trailing: 11))
+        .overlay(alignment: .bottomTrailing) { Stamp.text(time, mine: mine && !red).foregroundStyle(ink).padding(EdgeInsets(top: 0, leading: 0, bottom: 7, trailing: 10)) }
+        .background { fill(shape, red: red) }
+    }
+    @ViewBuilder private func fill(_ shape: BubbleShape, red: Bool) -> some View {
+        if red { shape.fill(LinearGradient(colors: [RowStyle.packet, RowStyle.packetDeep], startPoint: .top, endPoint: .bottom)) }
+        // 被 @ 到的消息：左边一道主色，外面一圈细线
+        else if atMe { shape.fill(Theme.other).overlay(alignment: .leading) { Theme.accent.frame(width: 3).clipShape(shape) }.overlay(shape.strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1)) }
+        // 自己的：卡片底色里掺主色，换主色跟着变；和聊天背景颜色接近，所以多描一圈细边
+        else if mine { shape.fill(RowStyle.mineFill).overlay(shape.strokeBorder(Theme.accent.opacity(0.4), lineWidth: 0.5)) }
+        else { shape.fill(Theme.other) }
+    }
+    @ViewBuilder private func piece(_ p: Piece, _ inline: Bool, _ red: Bool) -> some View {
+        switch p {
+        case let .text(s):
+            // 绝大多数消息就是一段没有网址、没有 @ 的字：直接画，不绕别的
+            if RichText.isPlain(s) { (inline ? Text(verbatim: s) + Stamp.room(time, mine: mine) : Text(verbatim: s)).richBody() }
+            else { RichTextView(text: s, atAll: m.atAll, trailing: inline ? Stamp.room(time, mine: mine) : nil) }
+        default: PieceView(piece: p, ctx: ctx(red: red), trailing: inline ? Stamp.room(time, mine: mine) : nil)
+        }
+    }
+}
+
+/// 多选时选中的行的浅底
+private struct RowBack: View {
+    let picked: Bool
+    var body: some View { Theme.accent.opacity(picked ? 0.14 : 0).padding(.horizontal, -MessageTableDriver.side) }
+}
+
+/// 跳到这条消息时整行闪一下主色浅底，再自己淡出（不等外面什么时候把「正在闪」清掉）
+private struct RowFlash: View {
+    @State private var on = true
+    var body: some View {
+        Theme.accent.opacity(on ? 0.24 : 0).padding(.horizontal, -MessageTableDriver.side)
+            .onAppear { if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }; withAnimation(.easeOut(duration: 0.6).delay(1.0)) { on = false } }
+    }
+}
+
+/// 多选时盖在一行上面：整行都能点，左边是圆形的勾
+private struct SelectCover: View {
+    let on: Bool, tap: () -> Void
+    var body: some View {
+        Button(action: tap) { Color.clear.contentShape(.rect) }.buttonStyle(.plain).padding(.horizontal, -MessageTableDriver.side)
+            .overlay(alignment: .bottomLeading) { CheckMark(on: on).padding(.bottom, 6).allowsHitTesting(false) }
+            .accessibilityLabel(on ? "取消选中" : "选中这条")
+    }
+}
+
+/// 多选时每行左边的圆形勾选框
+struct CheckMark: View {
+    let on: Bool
+    var body: some View {
+        ZStack {
+            Circle().fill(on ? Theme.accent : Theme.card)
+            Circle().strokeBorder(on ? Theme.accent : Theme.line2, lineWidth: 1.5)
+            if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white) }
+        }.frame(width: 22, height: 22)
+    }
+}
+
+/// 表情回应的小标签：表情 + 人数，我点过的用主色底。点一下加上 / 取消（只存在这台电脑上）
+struct ReactionBar: View {
+    enum Style { case mine, other, floating }
+    let items: [(emoji: String, count: Int, mine: Bool)]
+    let chat: String, seq: Int
+    var style = Style.other
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        Flow(spacing: 5) {
+            ForEach(items, id: \.emoji) { r in
+                Button { app.local.toggleReaction(chat, seq, r.emoji) } label: {
+                    HStack(spacing: 3) {
+                        Text(r.emoji).font(.system(size: 13))
+                        Text("\(r.count)").font(.system(size: 11.5, weight: .semibold).monospacedDigit()).foregroundStyle(r.mine ? Color.white : style == .floating ? Theme.text2 : Theme.accentInk)
+                    }
+                    .padding(.leading, 6).padding(.trailing, 8).frame(height: 24)
+                    .background(r.mine ? AnyShapeStyle(Theme.accent) : style == .floating ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Theme.accent.opacity(0.13)), in: .capsule)
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain).help(r.mine ? "取消我点的这个表情（仅本机）" : "我也点一个（仅本机）")
+                .accessibilityLabel("\(r.emoji) \(r.count) 人" + (r.mine ? "，我点过" : ""))
+            }
+        }
+    }
+}
