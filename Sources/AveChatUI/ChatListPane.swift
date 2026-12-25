@@ -89,14 +89,14 @@ struct ChatListPane: View {
     }
 
     private func list(_ chats: [ChatGroup], _ x: ChatListLogic.Input) -> some View {
-        let selected = app.store.selected, folder = app.ui.folder
+        let selected = app.store.selected, drafts = app.store.drafts, folder = app.ui.folder
         // 滚动、记位置全用 SwiftUI 自己的接口：从外面去改系统滚动区的位置，在现在的系统上不生效
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(chats.enumerated()), id: \.element.id) { i, g in
                         // 选中的那一行是实底：它自己和它上面那一行不画分隔线
-                        ChatListRow(group: g, unread: x.unread[g.id] ?? 0, mention: x.mentions.contains(g.id),
+                        ChatListRow(group: g, unread: x.unread[g.id] ?? 0, mention: x.mentions.contains(g.id), on: g.id == selected, draft: g.id == selected ? "" : (drafts[g.id] ?? ""),
                                     divider: i < chats.count - 1 && g.id != selected && chats[i + 1].id != selected).id(g.id)
                     }
                 }
@@ -152,15 +152,17 @@ struct ChatListRow: View {
     @Environment(AppModel.self) private var app
     let group: ChatGroup
     let unread: Int, mention: Bool
+    /// 选没选中、草稿都由列表传进来：行自己去读的话，每切一次会话、每打一个字，看得见的行会全部重算
+    let on: Bool, draft: String
     var divider = true
     @State private var hover = false
 
     var body: some View {
         let store = app.store, local = app.local, id = group.id
-        let on = store.selected == id, compact = app.settings.compactList
+        let compact = app.settings.compactList
         let muted = local.isMuted(id), pinned = local.isPinned(id), marked = local.data.unreadMarks.contains(id)
         // 正在看的会话不显示草稿：字就在右边的输入框里，列表跟着每个字跳没有意义
-        let draft = on ? "" : (store.drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        let draft = on ? "" : draft.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
         let size: CGFloat = compact ? 42 : 48
         Button { app.openFromList(id) } label: {
             HStack(spacing: 11) {

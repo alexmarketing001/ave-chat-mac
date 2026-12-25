@@ -146,9 +146,9 @@ public struct Person: Identifiable, Equatable, Sendable {
         guard let g = group(id) else { return }
         let waiting = unread(g)
         selected = id
-        var c = conversations[id] ?? Conversation()
-        c.unreadAfter = nil; conversations[id] = c
-        if c.loaded { await poll() } else { await loadLatest(id) }
+        // 真的留着上次的未读线才写：按下标写字典不管变没变都会通知，读它的界面（会话列表、分组栏、聊天区）会白白全部重算
+        if conversations[id]?.unreadAfter != nil { conversations[id]?.unreadAfter = nil }
+        if conversations[id]?.loaded == true { await poll() } else { await loadLatest(id) }
         guard selected == id, var now = conversations[id], now.loaded else { return }
         if waiting > 0 {
             // 从最新一条往回数 n 条别人发的；手里不够就从最早一条算

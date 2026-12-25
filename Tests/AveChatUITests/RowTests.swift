@@ -304,3 +304,19 @@ private func wav(seconds: Double = 0.6, rate: Int = 8000) -> Data {
         app.ui.stopSelecting()
     }
 }
+
+/// 行内容没变、但行外的东西变了：高度要跟着重新量
+@MainActor @Suite(.serialized) struct 高度还看行外 {
+    @Test func 正文带艾特看昵称本卡片看有效期() async {
+        setenv("AVE_CHAT_DO", "wait:0", 1); setenv("AVE_CHAT_LIVE", "0", 1)
+        let app = AppModel(); await app.store.start(); app.store.stop()
+        let id = app.store.selected!, g = RowGroups.shared
+        let (rows, ends) = g.rows(id, app: app)
+        #expect(!rows.isEmpty && ends == Timeline.groupEnds(rows))
+        let ms = rows.compactMap { r -> ChatMessage? in if case let .message(m, _, _, _, _) = r { return m }; return nil }
+        let named = ms.first { $0.plainText.contains("@") }, plain = ms.first { !$0.plainText.contains("@") && $0.atIDs.isEmpty && !$0.atAll }
+        #expect(named != nil && plain != nil && g.hasOutside)
+        #expect(g.outside(named!.seq, names: 1, now: 0) != g.outside(named!.seq, names: 2, now: 0), "认得的昵称多了，要重新量")
+        #expect(g.outside(plain!.seq, names: 1, now: 0) == 0 && g.outside(plain!.seq, names: 2, now: 0) == 0, "没有 @ 的不受影响")
+    }
+}

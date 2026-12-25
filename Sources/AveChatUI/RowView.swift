@@ -15,6 +15,8 @@ struct QuoteLine: View {
 struct RowView: View {
     let row: Row
     let chat: String
+    /// 是不是同一个人连着说的最后一条。从外面传进来：行自己去查的话，每一行都会订阅整个会话的数据，别的会话一动它也跟着重算
+    var end = true
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -24,8 +26,8 @@ struct RowView: View {
             Text("以下是新消息").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accentInk)
                 .frame(maxWidth: .infinity).frame(height: 24).glass(Capsule(), shadow: false).padding(.top, 10).padding(.bottom, 2)
         case let .tip(_, text, time): Pill(text: text, time: time).padding(.top, 6).padding(.bottom, 1)
-        case let .message(m, mine, joined, time, atMe): MessageRow(m: m, mine: mine, joined: joined, time: time, atMe: atMe, chat: chat)
-        case let .outgoing(o, joined, time): OutgoingRow(item: o, joined: joined, time: time, chat: chat)
+        case let .message(m, mine, joined, time, atMe): MessageRow(m: m, mine: mine, joined: joined, time: time, atMe: atMe, chat: chat, end: end)
+        case let .outgoing(o, joined, time): OutgoingRow(item: o, joined: joined, time: time, chat: chat, end: end)
         case let .folded(_, messages, _): FoldedRow(messages: messages, chat: chat)
         }
     }

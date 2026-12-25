@@ -58,7 +58,7 @@ public struct RootView: View {
     static func look(_ a: String) { NSApp.appearance = a == "dark" ? NSAppearance(named: .darkAqua) : a == "light" ? NSAppearance(named: .aqua) : nil }
     private func entered(_ p: ChatStore.Phase) {
         // 登录状态没了：界面回到刚进来的样子，免得下次登录还停在上次的页、带着上次的搜索词和面板
-        if case .loggedOut = p { app.ui.reset(); RowPanelState.shared.close(); MenuCenter.shared.pinList = nil }
+        if case .loggedOut = p { app.ui.reset(); RowPanelState.shared.close(); MenuCenter.shared.pinList = nil; RowHeightCache.clear() }
         // 已经进来了：「登录页一出来就打开登录网页」的标记不再作数，免得以后退出登录、会话过期时网页自己弹出来
         if case .loggedOut = p {} else if p != .checking { LoginView.openWebNext = false }   // 进来了，或停在「没有连上」页：都算已经离开登录页
     }

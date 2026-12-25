@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Observation
 @testable import ChatCore
 
 /// 假网络：按路径回内容，记下收到的请求
@@ -139,6 +140,19 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         #expect(s.unread(s.group("ga")!) == 0)
         #expect(!Stub.seen.contains { $0.httpMethod == "POST" }, "只读：已读只记在本机")
         await s.signOut()
+    }
+    @MainActor @Test func 内容没变时再打开不惊动界面() async {
+        let a = make { r in
+            let p = r.url!.path
+            if r.httpMethod == "POST" { return (200, #"{"ok":true}"#, [:]) }
+            return (200, p.hasSuffix("/chat/groups") ? GROUPS : p.hasSuffix("messages") ? #"{"messages":[{"msg_seq":3,"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}],"hasMore":false}"# : #"{"user":{"name":"示例"}}"#, [:])
+        }
+        let s = ChatStore(api: a, vault: MemoryVault("tok"), canWrite: true); await s.start(); s.stop()
+        let g = s.selected!; await s.open(g)
+        final class Flag: @unchecked Sendable { var hit = false }
+        let f = Flag(); withObservationTracking { _ = s.conversations } onChange: { f.hit = true }
+        await s.open(g)
+        #expect(!f.hit)
     }
     @MainActor @Test func 没在看的时候不标已读回来再补() async {
         var last = 3

@@ -12,11 +12,17 @@ struct ConversationPane: View {
     @State private var fresh = 0
     @State private var toEnd = 0
     /// 上下两头被浮层盖住多高（量出来的）
-    @State private var topInset: CGFloat = 72
-    @State private var bottomInset: CGFloat = 58
+    @State private var topInset: CGFloat
+    @State private var bottomInset: CGFloat
     @State private var moreOpen = false
     @State private var dropping = false
     @State private var width: CGFloat = 700
+    init(group: ChatGroup) {
+        self.group = group
+        // 用这个会话上次量到的高度起步：从固定的数起步的话，量出真值后列表头尾要再改一次
+        let last = ConversationLayout.insets[group.id]
+        _topInset = State(initialValue: last?.top ?? 72); _bottomInset = State(initialValue: last?.bottom ?? 58)
+    }
     private var store: ChatStore { app.store }
     private var conv: Conversation { store.conversations[group.id] ?? Conversation() }
     /// 截图检查时摆出平时摆不出来的样子（setting:probe.offline=1 断线条、setting:probe.error=1 取不到消息）；平时不起作用
@@ -25,10 +31,10 @@ struct ConversationPane: View {
     var body: some View {
         let c = conv
         let draft = ComposerMemory.draft(group.id, store: store)
-        let rows = Timeline().rows(c.messages.filter { !app.local.isHidden(group.id, $0.seq) }, outgoing: c.outgoing, me: store.me, unread: c.unreadAfter.map { ($0, c.unreadUpTo) })
+        let (rows, ends) = RowGroups.shared.rows(group.id, app: app)
         ZStack {
             ChatWallpaper(style: app.settings.wallpaper).equatable()
-            content(rows, c)
+            content(rows, ends, c)
             top.frame(maxHeight: .infinity, alignment: .top)
             // 输入区的面板（附件、表情、话术）开着时，点别处收起
             if draft.panel != nil { Color.black.opacity(0.001).onTapGesture { draft.panel = nil } }
@@ -60,17 +66,17 @@ struct ConversationPane: View {
             }
         }
         .padding(.horizontal, 12).padding(.top, AppShell.topInset)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { topInset = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { topInset = $0; ConversationLayout.insets[group.id] = (topInset, bottomInset) }
         .animation(.easeOut(duration: 0.14), value: app.ui.chatSearch != nil)
     }
 
     @ViewBuilder private func bottom(_ draft: ComposerDraft) -> some View {
         Group { if app.ui.selecting { SelectionBar(chat: group.id) } else { ComposerBar(group: group, draft: draft) } }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { bottomInset = $0; if app.ui.composerHeight != $0 { app.ui.composerHeight = $0 } }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { bottomInset = $0; ConversationLayout.insets[group.id] = (topInset, bottomInset); if app.ui.composerHeight != $0 { app.ui.composerHeight = $0 } }
     }
 
     // ---- 中间 ----
-    @ViewBuilder private func content(_ rows: [Row], _ c: Conversation) -> some View {
+    @ViewBuilder private func content(_ rows: [Row], _ ends: Set<String>, _ c: Conversation) -> some View {
         if let e = c.error ?? (probe("probe.error") ? "服务器暂时没有回应（示例）" : nil) {
             note {
                 Image(systemName: "exclamationmark.icloud").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.warn)
@@ -89,7 +95,7 @@ struct ConversationPane: View {
         } else {
             // 列表不伸进窗口最上面的标题栏那一条：伸进去的话系统会给滚动区加它自己的标题栏效果（macOS 26），窗口截图也会整张变空。
             // 顶栏本身比这一条高，消息照样是从顶栏下面滚过去的
-            list(rows, c).padding(.top, ConversationLayout.titleBar)
+            list(rows, ends, c).padding(.top, ConversationLayout.titleBar)
         }
     }
     /// 中间的一小块说明（取不到、空群）
@@ -98,19 +104,27 @@ struct ConversationPane: View {
             .padding(.top, topInset).padding(.bottom, bottomInset).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func list(_ rows: [Row], _ c: Conversation) -> some View {
+    private func list(_ rows: [Row], _ ends: Set<String>, _ c: Conversation) -> some View {
         let jump = app.ui.jump.flatMap { $0.chat == group.id ? (id: "m\($0.seq)", tick: $0.tick) : nil }
         let padded = [ConversationLayout.gap(.top, max(0, topInset - ConversationLayout.titleBar) + 4)] + rows + [ConversationLayout.gap(.bottom, max(0, bottomInset - 4))]
         // 这个会话一个表情回应都没有时（大多数会话）不用逐行去算：每行一次排序，消息多了每次刷新都要花时间
         let plain = (app.local.othersReactions[group.id]?.isEmpty ?? true) && (app.local.data.reactions[group.id]?.isEmpty ?? true)
-        return MessageTable(rows: padded, toEnd: toEnd, jump: jump, extra: { r in if !plain, case let .message(m, _, _, _, _) = r { return app.local.reactions(group.id, m.seq).reduce(0) { $0 &* 31 &+ $1.count &+ $1.emoji.hashValue } }; return 0 },
+        // 高度还看行外东西的消息：正文里 @ 了人（认得的昵称会加粗，可能多折一行）、有有效期的卡片（过期后多一行）
+        let groups = RowGroups.shared, outside = groups.hasOutside, now = Date().timeIntervalSince1970 * 1000
+        let names = outside ? NickBook.shared.version(app) &* 31 &+ NickBook.shared.mine(app).hashValue : 0
+        let extra: (Row) -> Int = { r in
+            guard outside || !plain, case let .message(m, _, _, _, _) = r else { return 0 }
+            let x = outside ? groups.outside(m.seq, names: names, now: now) : 0
+            return plain ? x : app.local.reactions(group.id, m.seq).reduce(x) { $0 &* 31 &+ $1.count &+ $1.emoji.hashValue }
+        }
+        return MessageTable(rows: padded, toEnd: toEnd, jump: jump, extra: extra,
                             reach: c.messages.first?.seq ?? 0, atBottom: Binding(get: { atBottom }, set: { atBottom = $0; if $0 { fresh = 0 } }), onNearTop: { Task { await store.loadOlder(group.id) } },
                             onMenu: { r, p in if case let .message(m, mine, _, _, _) = r { app.ui.menu = MenuTarget(chat: group.id, message: m, mine: mine, point: p) } },
                             onDouble: { r in if case let .message(m, _, _, _, _) = r, !app.ui.selecting { app.reply(to: m, in: group.id) } },
                             // 行高和字号、大表情、是否在多选（左边多一个选择圈）有关：这些变了就当成另一份
                             cache: "\(group.id)|\(app.settings.textSize)|\(app.settings.largeEmoji)|\(app.ui.selecting)") { r in
             if let h = ConversationLayout.gapHeight(r) { Color.clear.frame(height: h) }
-            else { RowView(row: r, chat: group.id).environment(app).environment(\.imageLoader, app.loader) }
+            else { RowView(row: r, chat: group.id, end: ends.contains(r.id)).environment(app).environment(\.imageLoader, app.loader) }
         }
         .overlay(alignment: .top) { if c.loadingOlder { ProgressView().controlSize(.small).padding(8).glass(Circle()).padding(.top, max(0, topInset - ConversationLayout.titleBar) + 8) } }
         .overlay(alignment: .bottomTrailing) {
@@ -166,6 +180,8 @@ struct ConversationPane: View {
 
 enum ConversationLayout {
     enum Edge { case top, bottom }
+    /// 每个会话上次量到的顶栏、输入区高度
+    @MainActor static var insets: [String: (top: CGFloat, bottom: CGFloat)] = [:]
     /// 窗口最上面属于标题栏的高度（窗口没有标题栏，但系统仍然把这一条当标题栏区域）
     static let titleBar: CGFloat = 32
     /// 聊天区窄到这个数以下（窗口最小、又开着群资料）时，顶栏只留头像和名字

@@ -5,11 +5,11 @@ import ChatCore
 /// 我发出去、还没从群里镜像回来的一条。四种状态：发送中、已发送、明确失败、不确定
 struct OutgoingRow: View {
     let item: Outgoing, joined: Bool, time: String, chat: String
+    var end = true
     @Environment(AppModel.self) private var app
     private var store: ChatStore { app.store }
 
     var body: some View {
-        let end = RowGroups.shared.isEnd("o\(item.id)", chat: chat, app: app)
         RowAlign(trailing: true) {
             VStack(alignment: .trailing, spacing: 5) {
                 bubble(end)

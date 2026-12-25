@@ -214,6 +214,13 @@ struct Stamp: View {
     private var unread: [Int] = []
     private var me = ""
     private var ends: Set<String> = []
+    private var list: [Row] = []
+    /// 算的时候是哪天：过了零点，日期行的「今天 / 昨天」要重算
+    private var day = 0
+    /// 正文里有 @ 的消息：认不认得出昵称会影响折行
+    private var naming: Set<Int> = []
+    /// 有有效期的卡片（序号 → 到期时刻，毫秒）：过期后会多出「已失效」
+    private var expiring: [Int: Double] = [:]
     /// 被刷屏折叠收起来的消息 → 它前面还画着的那一条（同一段话的第一条）
     private var stand: [Int: Int] = [:]
 
@@ -221,17 +228,29 @@ struct Stamp: View {
     private static func same(_ a: [ChatMessage], _ b: [ChatMessage]) -> Bool {
         a.count == b.count && a.withUnsafeBufferPointer { x in b.withUnsafeBufferPointer { y in x.baseAddress == y.baseAddress } }
     }
-    func isEnd(_ id: String, chat: String, app: AppModel) -> Bool { refresh(chat, app); return ends.contains(id) }
+    /// 聊天区要画的行，和每一组的最后一条（头像、气泡的小尾巴只画在它上面）
+    func rows(_ chat: String, app: AppModel) -> (rows: [Row], ends: Set<String>) { refresh(chat, app); return (list, ends) }
+    /// 这个会话里有没有「高度还看行外东西」的消息；没有的话 outside 一律是 0，不用逐行问
+    var hasOutside: Bool { !naming.isEmpty || !expiring.isEmpty }
+    /// 不在行内容里、却会让这一行变高变矮的东西，合成一个数：变了就要重新量。先调过 rows 再用
+    func outside(_ seq: Int, names: Int, now: Double) -> Int {
+        (naming.contains(seq) ? names &* 2 &+ 1 : 0) &* 2 &+ (expiring[seq].map { $0 < now } == true ? 1 : 0)
+    }
     /// 要跳到某条消息时用：它要是被折叠收起来了，列表里没有它那一行，就跳到同一段话还画着的那一条
     func shown(_ seq: Int, chat: String, app: AppModel) -> Int { refresh(chat, app); return stand[seq] ?? seq }
     private func refresh(_ chat: String, _ app: AppModel) {
         let c = app.store.conversations[chat] ?? Conversation(), hide = app.local.data.hiddenMessages[chat] ?? [], me = app.store.me
         let mark = c.unreadAfter.map { [$0, c.unreadUpTo] } ?? []
-        if chat != self.chat || me != self.me || hide != hidden || mark != unread || c.outgoing != outgoing || !Self.same(c.messages, messages) {
-            self.chat = chat; self.me = me; hidden = hide; unread = mark; outgoing = c.outgoing; messages = c.messages
+        let today = Int(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)
+        if chat != self.chat || today != day || me != self.me || hide != hidden || mark != unread || c.outgoing != outgoing || !Self.same(c.messages, messages) {
+            day = today; self.chat = chat; self.me = me; hidden = hide; unread = mark; outgoing = c.outgoing; messages = c.messages
             let shown = hide.isEmpty ? c.messages : c.messages.filter { !hide.contains($0.seq) }
             let rows = Timeline().rows(shown, outgoing: c.outgoing, me: me, unread: c.unreadAfter.map { ($0, c.unreadUpTo) })
-            ends = Timeline.groupEnds(rows); stand = [:]
+            list = rows; ends = Timeline.groupEnds(rows); stand = [:]; naming = []; expiring = [:]
+            for m in shown {
+                if m.atAll || !m.atIDs.isEmpty || m.plainText.contains("@") { naming.insert(m.seq) }
+                for case let .template(t) in m.pieces where t.expiresAt > 0 { expiring[m.seq] = t.expiresAt }
+            }
             var last = 0
             for r in rows {
                 if case let .message(m, _, _, _, _) = r { last = m.seq } else if case let .folded(_, ms, _) = r, last > 0 { for m in ms { stand[m.seq] = last } }

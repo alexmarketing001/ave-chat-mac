@@ -21,6 +21,7 @@ struct PieceContext {
 /// 用不上的装饰（选中的底、置顶的标记、勾）不用就不挂
 struct MessageRow: View {
     let m: ChatMessage, mine: Bool, joined: Bool, time: String, atMe: Bool, chat: String
+    var end = true
     @Environment(AppModel.self) private var app
     @Environment(\.imageLoader) private var loader
 
@@ -35,7 +36,7 @@ struct MessageRow: View {
     }
 
     var body: some View {
-        let ui = app.ui, end = RowGroups.shared.isEnd("m\(m.seq)", chat: chat, app: app)
+        let ui = app.ui
         let selecting = ui.selecting, picked = selecting && ui.selection.contains(m.seq), flash = ui.flash == m.seq
         let pinned = app.local.isPinned(chat, m.seq), saved = app.local.isSaved(chat, m.seq)
         let row = RowAlign(trailing: mine, lead: selecting ? 30 : 0, inset: mine ? 0 : RowStyle.avatar + RowStyle.gap) {

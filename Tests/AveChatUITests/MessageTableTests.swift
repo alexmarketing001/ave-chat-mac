@@ -160,3 +160,29 @@ import ChatCore
         _ = (wa, wb)
     }
 }
+
+/// 只有头尾留白变了：别的行不动
+@MainActor @Suite struct 局部更新 {
+    private func rows(_ n: Int, top: CGFloat = 60) -> [Row] {
+        [ConversationLayout.gap(.top, top)] + (1...n).map { i in
+            let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(i),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8)))
+            return .message(m, mine: false, joined: false, time: String(repeating: "字", count: 5 + i * 9 % 60), atMe: false)
+        } + [ConversationLayout.gap(.bottom, 58)]
+    }
+    private func window() -> NSWindow { NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.borderless], backing: .buffered, defer: false) }
+    private func mount(_ d: MessageTableDriver, _ w: NSWindow) {
+        d.view = { r in if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }; if case let .message(_, _, _, t, _) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
+        d.scroll.frame = w.contentView!.bounds; d.scroll.autoresizingMask = [.width, .height]; w.contentView!.addSubview(d.scroll); w.contentView!.layoutSubtreeIfNeeded()
+    }
+    @Test func 只有头尾留白变了不拆别的行() {
+        let d = MessageTableDriver(), w = window(); mount(d, w)
+        d.update(rows(40), toEnd: 0); w.contentView!.layoutSubtreeIfNeeded()
+        d.scroll.contentView.scroll(to: NSPoint(x: 0, y: 200)); d.scroll.reflectScrolledClipView(d.scroll.contentView); d.table.layoutSubtreeIfNeeded()
+        let i = d.table.row(at: NSPoint(x: 1, y: d.scroll.contentView.bounds.midY)), v = d.table.view(atColumn: 0, row: i, makeIfNecessary: true)
+        let before = d.table.rect(ofRow: i).minY - d.scroll.contentView.bounds.minY
+        d.update(rows(40, top: 110), toEnd: 0)
+        #expect(v != nil && d.table.view(atColumn: 0, row: i, makeIfNecessary: false) === v, "中间那行还是原来那个")
+        #expect(d.table.rect(ofRow: 0).height == 110, "留白变高了")
+        #expect(abs(d.table.rect(ofRow: i).minY - d.scroll.contentView.bounds.minY - before) < 1, "画面没有跳")
+    }
+}

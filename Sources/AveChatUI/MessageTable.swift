@@ -40,7 +40,7 @@ struct MessageTable<Content: View>: NSViewRepresentable {
 /// 只有这一行的内容、附带的数（表情回应）、宽度都和量的时候一样才用；字号等设置算在名字里。最多留最近 12 个会话
 @MainActor enum RowHeightCache {
     struct Entry { let row: Row; let extra: Int; let height: CGFloat }
-    static let keep = 12, perChat = 1500
+    static let keep = 12, perChat = 6000, total = 12000
     private static var chats: [String: (width: CGFloat, rows: [String: Entry])] = [:]
     private static var recent: [String] = []
     static func height(_ key: String, width: CGFloat, row: Row, extra: Int) -> CGFloat? {
@@ -55,6 +55,8 @@ struct MessageTable<Content: View>: NSViewRepresentable {
             recent.removeAll { $0 == key }; recent.append(key)
             while recent.count > keep { chats[recent.removeFirst()] = nil }
         }
+        // 合起来太多了：从最久没看的会话开始整个丢
+        while recent.count > 1, chats.values.reduce(0, { $0 + $1.rows.count }) >= total { chats[recent.removeFirst()] = nil }
         guard chats[key]!.rows.count < perChat || chats[key]!.rows[row.id] != nil else { return }
         chats[key]!.rows[row.id] = Entry(row: row, extra: extra, height: height)
     }
@@ -130,8 +132,17 @@ struct MessageTable<Content: View>: NSViewRepresentable {
             // 内容变了的行重新量，没变的用量过的
             let old = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for r in new where old[r.id] != r || extras[r.id] != now[r.id] { heights[r.id] = nil }
+            // 只是头尾的留白、日期变了（顶栏多一条、输入框变高）：只动那几行，别的行不拆
+            let diff = now == extras && new.count == rows.count ? new.indices.filter { new[$0] != rows[$0] } : nil
             extras = now
-            keepPlace { rows = new; table.reloadData() }
+            if let diff, width > 0, diff.allSatisfy({ if case .day = new[$0] { return new[$0].id == rows[$0].id }; return false }) {
+                let set = IndexSet(diff)
+                keepPlace {
+                    rows = new
+                    NSAnimationContext.runAnimationGroup { $0.duration = 0; table.noteHeightOfRows(withIndexesChanged: set) }
+                    table.reloadData(forRowIndexes: set, columnIndexes: IndexSet(integer: 0))
+                }
+            } else { keepPlace { rows = new; table.reloadData() } }
         }
         if jump { toBottom(animated: true) }
         self.reach = reach; fillIfShort()
