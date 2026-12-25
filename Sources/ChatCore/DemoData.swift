@@ -343,6 +343,12 @@ enum DemoData {
             大熊: 新人问一句，这种图去哪里看
             ^1 Kiki: 行情页点进任意一个币，右上角可以全屏
             大熊: 谢谢！
+            +2m Kiki: 这条说得挺清楚的 https://x.com/demo_nova_fake/status/1000000000000000001
+            Nova: 看完了，回踩确认那一段值得多看两遍 «👍3»
+            +1m Rin: 想系统学的可以看这篇 https://example.com/demo/kline-basics
+            七七: 收藏了
+            山竹: 不爱看字的有视频版 https://video.example.com/watch?v=demo-kline
+            饭团: 这个好，讲得慢 «❤️2»
             +4m 老王说链: 提醒一下，今晚 20:30 有数据公布，杠杆高的注意 «👍12»
             W_w: 收到
             Tom: noted, thx

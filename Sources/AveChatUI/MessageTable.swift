@@ -64,6 +64,12 @@ struct MessageTable<Content: View>: NSViewRepresentable {
     static var chatCount: Int { chats.count }
 }
 
+/// 这一行附带的数（MessageTable.extra），给「画什么要现看时间、现查别处」的内容用，比如卡片过没过期：行没变、只是这个数变了时，
+/// 行里别的输入都一样，SwiftUI 不会重算它，行高按新的量了、画的还是旧的。读一下这个数，它变了就会重算。
+/// 不拿它当行的身份：那样整行会重建，正在播的动图从头来、跳转的高亮重新闪一次（点个表情回应也会变）
+private struct RowExtraKey: EnvironmentKey { static let defaultValue = 0 }
+extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] } set { self[RowExtraKey.self] = newValue } } }
+
 @MainActor final class MessageTableDriver: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     static let side: CGFloat = 20, foot: CGFloat = 14
     /// 行数不超过这么多时，宽度一变马上重新量；再多就等宽度稳定下来（见 resized）
@@ -76,6 +82,12 @@ struct MessageTable<Content: View>: NSViewRepresentable {
     private var jumped = 0
     /// 表格还没量出宽度时来的跳转：先记着，量出宽度再跳
     private var pending: (id: String, tick: Int)?
+    /// 刚跳到的那一行，和记到什么时候为止。跳过来以后它上面的预览卡片还会陆续取到、变高，照平时的规矩（最上面那行不动、贴底的贴底）会把它挤出屏幕。
+    /// 用户自己滚动、回到最新就不记了
+    private var aim: (id: String, until: CFTimeInterval)?
+    static let aimFor = 15.0
+    /// 现在守着哪一行（测试用）
+    var aimedAt: String? { aim?.id }
     /// 内容不满一屏时已经为哪个开头问过更早的消息了
     private var askedFor = ""
     private var settle: DispatchWorkItem?
@@ -109,9 +121,12 @@ struct MessageTable<Content: View>: NSViewRepresentable {
         let clip = scroll.contentView; clip.postsBoundsChangedNotifications = true; clip.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: clip)
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: clip)
+        // 用户自己滚的（触控板、滚轮、拖滚动条）。普通滚轮没有「开始滚」这个通知，只有「滚了」，所以两个都听；程序自己滚的两个都不发
+        for n in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] { NotificationCenter.default.addObserver(self, selector: #selector(scrolledByHand), name: n, object: scroll) }
     }
 
     @objc private func overlayScroller() { DispatchQueue.main.async { self.scroll.scrollerStyle = .overlay } }
+    @objc private func scrolledByHand() { aim = nil }
     @objc private func doubled() { let i = table.clickedRow; if rows.indices.contains(i) { onDouble(rows[i]) } }
     /// 滚到某一行，放在中间
     func jump(to id: String, tick: Int) {
@@ -119,34 +134,161 @@ struct MessageTable<Content: View>: NSViewRepresentable {
         // 表格刚建出来、还没量出宽度：行都还没有位置，这时记掉这次跳转等于白用，随后又会滚到底
         guard width > 0 else { pending = (id, tick); return }
         // 找不到这一行也算处理过：免得之后这一行出现时突然跳过去
-        pending = nil; jumped = tick
+        pending = nil; jumped = tick; aim = nil
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
-        let r = table.rect(ofRow: i); go(r.midY - scroll.contentView.bounds.height / 2); moved()
+        let r = table.rect(ofRow: i); go(r.midY - scroll.contentView.bounds.height / 2); aim = (id, clock() + Self.aimFor); moved()
     }
     /// 外面把跳转清掉了：下一次跳转的次数可能又从 1 数起，不能被上一次的记号挡住。还没来得及跳的那一次留着
     func jumpCleared() { jumped = 0 }
     func update(_ new: [Row], toEnd: Int, extra: (Row) -> Int = { _ in 0 }, reach: Int = 0) {
         let jump = toEnd != end; end = toEnd
+        if jump { aim = nil }
         let now = Dictionary(new.map { ($0.id, extra($0)) }, uniquingKeysWith: { a, _ in a })
         if new != rows || now != extras {
+            let change = RowMotion.change(from: rows, to: new), before = motionBefore(new, change)
+            // 自己刚发了一条：马上就要回到最新，不再守着刚跳到的那一行
+            if aim != nil, let f = change?.fresh, new.suffix(f.count + 8).contains(where: { f.contains($0.id) && RowMotion.isMine($0) }) { aim = nil }
+            defer { if let before { move(before) } }
             // 内容变了的行重新量，没变的用量过的
             let old = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for r in new where old[r.id] != r || extras[r.id] != now[r.id] { heights[r.id] = nil }
-            // 只是头尾的留白、日期变了（顶栏多一条、输入框变高）：只动那几行，别的行不拆
-            let diff = now == extras && new.count == rows.count ? new.indices.filter { new[$0] != rows[$0] } : nil
+            // 头尾的留白、日期变了（顶栏多一条、输入框变高），末尾多了几条，某几条自己变了（发送中变成已发送）：只动那几行，别的行不拆。
+            // 整个重画要把看得见的十几行都重建一遍（实测七八十毫秒），发一条就卡一下
+            let few = width > 0 ? change.flatMap { patch(to: new, $0, extras: now) } : nil
             extras = now
-            if let diff, width > 0, diff.allSatisfy({ if case .day = new[$0] { return new[$0].id == rows[$0].id }; return false }) {
-                let set = IndexSet(diff)
-                keepPlace {
+            if let few {
+                keepPlace(outsideOnly: new == rows) {
                     rows = new
-                    NSAnimationContext.runAnimationGroup { $0.duration = 0; table.noteHeightOfRows(withIndexesChanged: set) }
-                    table.reloadData(forRowIndexes: set, columnIndexes: IndexSet(integer: 0))
+                    NSAnimationContext.runAnimationGroup {
+                        $0.duration = 0
+                        if !few.added.isEmpty { table.insertRows(at: few.added, withAnimation: []) }
+                        table.noteHeightOfRows(withIndexesChanged: few.changed)
+                    }
+                    table.reloadData(forRowIndexes: few.changed, columnIndexes: IndexSet(integer: 0))
                 }
-            } else { keepPlace { rows = new; table.reloadData() } }
+            } else { keepPlace(outsideOnly: new == rows) { rows = new; table.reloadData() } }
         }
         if jump { toBottom(animated: true) }
         self.reach = reach; fillIfShort()
     }
+    /// 从现在的行变成 new，要加哪几行、重画哪几行（都是 new 里的第几行）。回 nil：对不上，只能整个重画
+    private func patch(to new: [Row], _ c: RowMotion.Change, extras now: [String: Int]) -> (added: IndexSet, changed: IndexSet)? {
+        guard new.count == rows.count + c.fresh.count else { return nil }
+        var added = IndexSet(), changed = IndexSet(), i = 0
+        let fresh = Set(c.fresh), extrasMoved = now != extras
+        for (j, r) in new.enumerated() {
+            if i < rows.count, rows[i] == r {
+                if extrasMoved { let id = r.id; if extras[id] != now[id] { changed.insert(j) } }
+                i += 1; continue
+            }
+            let id = r.id
+            if fresh.contains(id) { added.insert(j) }
+            else { guard i < rows.count, rows[i].id == id || c.renamed[rows[i].id] == id else { return nil }; changed.insert(j); i += 1 }
+        }
+        guard i == rows.count else { return nil }
+        // 一条是不是「连着说的最后一条」（画不画小尾巴、头像）看的是它下面那条：下面变了，它也要重画
+        for j in added.union(changed) where j > 0 && !added.contains(j - 1) { if case .day = new[j - 1] { continue }; changed.insert(j - 1) }
+        // 一下变了很多行（改昵称、打开预览）：一行行重画反而比整个重画慢
+        return changed.count > Self.patchMost ? nil : (added, changed)
+    }
+    static let patchMost = 30
+
+    // ---- 末尾多了几条时的动画（为什么这么做见 RowMotion） ----
+    /// 整张表格的位移：旧消息一起让位。挂在表格上而不是每一行上：行视图随时会被重建、复用
+    private(set) var tableFlight: RowMotion.Flight?
+    /// 单独还要多走一段的行（新气泡）
+    private(set) var rowFlights: [String: RowMotion.Flight] = [:]
+    /// 测试里拨时间用
+    var clock: () -> CFTimeInterval = CACurrentMediaTime
+    /// 内容第一次摆出来的时间。刚打开的那一下，后台补到的几条直接放好，不当成「新来的」升上来
+    private var born: CFTimeInterval?
+    static let settleIn = 0.5
+    /// 改之前：看得见的每一行在屏幕上的位置（不含动画的位移），和当时正在走的动画
+    private struct Before { var change: RowMotion.Change, spots: [String: CGFloat], mine: Bool, table: RowMotion.Flight?, rows: [String: RowMotion.Flight] }
+
+    /// 改行之前：判断这次该不该动，记下看得见的行现在在哪
+    private func motionBefore(_ new: [Row], _ change: RowMotion.Change?) -> Before? {
+        let t = clock()
+        if tableFlight?.over(t) == true { tableFlight = nil }
+        rowFlights = rowFlights.filter { !$0.value.over(t) }
+        if born == nil, width > 0, !new.isEmpty { born = t }
+        let flying = tableFlight != nil || !rowFlights.isEmpty
+        guard width > 0, atBottom, !Motion.reduced, let c = change else { stopMotion(); return nil }
+        // 没有新的、也没有正在走的：不用管（换成正式消息、表情回应、输入框变高这些都直接到位）
+        guard flying || !c.fresh.isEmpty else { return nil }
+        let fresh = Set(c.fresh), mine = !fresh.isEmpty && new.contains { fresh.contains($0.id) && RowMotion.isMine($0) }
+        guard flying || mine || t - (born ?? t) > Self.settleIn else { return nil }
+        for (a, b) in c.renamed { rowFlights[b] = rowFlights.removeValue(forKey: a) }
+        var spots: [String: CGFloat] = [:]
+        // 正滑到一半时，屏幕上看得见的还有排在可见区上面、被位移带下来的那几行
+        let top = scroll.contentView.bounds.minY, seen = table.rows(in: above(table.ahead))
+        for i in seen.lowerBound..<min(seen.upperBound, rows.count) where ConversationLayout.gapHeight(rows[i]) == nil { spots[c.renamed[rows[i].id] ?? rows[i].id] = table.rect(ofRow: i).minY - top }
+        return Before(change: c, spots: spots, mine: mine, table: tableFlight, rows: rowFlights)
+    }
+    /// 改完行、已经滚到底之后：算出每一行该从哪走过来，挂上位移
+    private func move(_ b: Before) {
+        let fresh = Set(b.change.fresh), top = scroll.contentView.bounds.minY
+        var gaps: [String: CGFloat] = [:], anchor: String?
+        // 改之前看得见的行，现在最多上移了新加的那几行：往上多找一屏就够
+        let screen = scroll.contentView.bounds.height, near = table.rows(in: above(screen + table.ahead))
+        for i in near.lowerBound..<min(near.upperBound, rows.count) {
+            guard let y = b.spots[rows[i].id] else { continue }
+            gaps[rows[i].id] = y - (table.rect(ofRow: i).minY - top)
+            // 以「不在自己走一段」的最后一条旧消息为准，整张表格跟它一起让位
+            if b.rows[rows[i].id] == nil { anchor = rows[i].id }
+        }
+        let gap = anchor.flatMap { gaps[$0] } ?? gaps.values.max() ?? 0
+        // 位置没有变、也没有新的（状态从发送中变成已发送、换成正式消息）：正在走的接着走，重画的行挂上同一段
+        if fresh.isEmpty, gaps.values.allSatisfy({ abs($0) < 0.5 }) { attachRows(); return }
+        // 正在走的动画在图层上一直没停：从「起步那一刻」它走到的地方接
+        let start = clock() + 0.01, base = gap + (b.table?.shift(start) ?? 0)
+        let duration = b.mine || fresh.isEmpty ? RowMotion.mine : RowMotion.others
+        var next: [String: RowMotion.Flight] = [:]
+        for id in fresh { next[id] = .init(dy: 0, alpha: 0, start: start, duration: duration) }
+        for r in rows.suffix(fresh.count + b.change.renamed.count + 8) where fresh.contains(r.id) { next[r.id]!.dy = RowMotion.isMine(r) ? RowMotion.extraMine : RowMotion.extraOthers }
+        var show = max(0, base)
+        for (id, g) in gaps {
+            let f = b.rows[id], own = g - gap + (f?.shift(start) ?? 0), alpha = f?.opacity(start) ?? 1
+            if abs(own) >= 0.5 || alpha < 1 { next[id] = .init(dy: own, alpha: alpha, start: start, duration: duration) }
+            show = max(show, base + own)
+        }
+        // 插在旧的一条上面的（我那条还没发成，别人又说了话）：底下那条不动，上面的旧消息才刚开始让位。
+        // 原地等它们让开了再淡入，不然字压着字；从下面升上来也不行，会从底下那条身上滑过去
+        if let last = rows.lastIndex(where: { gaps[$0.id] != nil }) {
+            for r in rows[..<last].suffix(near.length) { if let f = next[r.id], f.alpha < 0.01 { next[r.id] = .init(dy: 0, alpha: 0, start: start + duration * RowMotion.wait, duration: duration * (1 - RowMotion.wait)) } }
+        }
+        // 表格已经滚到底，位移把可见区上面的行带下来：这几行要先建好，走完之前也不能当成滚出去了拆掉
+        reveal(min(screen, show), until: start + duration)
+        // 让出一整屏还多（很长的一条）：旧消息整个滑出去了，表格最多从一屏以下走上来
+        rowFlights = next; tableFlight = .init(dy: max(-screen, min(screen, base)), start: start, duration: duration)
+        RowMotion.attach(tableFlight!, to: table)
+        attachRows()
+    }
+    /// 可见区再往上 more 点
+    private func above(_ more: CGFloat) -> NSRect { let b = scroll.contentView.bounds, y = max(0, b.minY - more); return NSRect(x: b.minX, y: y, width: b.width, height: b.maxY - y) }
+    private var revealed = 0
+    private func reveal(_ more: CGFloat, until end: CFTimeInterval) {
+        revealed += 1; let now = revealed
+        table.ahead = more; table.needsLayout = true
+        table.prepareContent(in: scroll.contentView.bounds); table.layoutSubtreeIfNeeded()
+        // 连着来时只有最后一次收尾：前一次的到点了，后一次还在走
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, end - clock()) + 0.03) { [weak self] in MainActor.assumeIsolated { if let self, self.revealed == now { self.unreveal() } } }
+    }
+    private func unreveal() { revealed += 1; if table.ahead != 0 { table.ahead = 0; table.needsLayout = true } }
+    private func attachRows() { table.enumerateAvailableRowViews { v, i in self.dress(v, i) } }
+    /// 行视图会被复用：先清掉上一条留下的，再看这一条有没有正在走的
+    private func dress(_ v: NSView, _ i: Int) {
+        guard rows.indices.contains(i), let f = rowFlights[rows[i].id], !f.over(clock()) else { RowMotion.clear(v.layer); return }
+        RowMotion.attach(f, to: v)
+    }
+    private func stopMotion() {
+        unreveal()
+        guard tableFlight != nil || !rowFlights.isEmpty else { return }
+        tableFlight = nil; rowFlights = [:]; RowMotion.clear(table.layer); table.enumerateAvailableRowViews { v, _ in RowMotion.clear(v.layer) }
+    }
+    func tableView(_ t: NSTableView, didAdd v: NSTableRowView, forRow i: Int) { if !rowFlights.isEmpty { dress(v, i) } else { RowMotion.clear(v.layer) } }
+    func tableView(_ t: NSTableView, didRemove v: NSTableRowView, forRow i: Int) { RowMotion.clear(v.layer) }
+
     private var reach = 0
     /// 内容不满一屏时滚不动，moved() 里「快到顶了就往上取」永远轮不到，这里补问一次。
     /// 同一个开头只问一次：取失败时界面会重画、又走到这里，不记的话断网时会连着重试、连着弹提示
@@ -157,23 +299,37 @@ struct MessageTable<Content: View>: NSViewRepresentable {
         askedFor = mark; DispatchQueue.main.async { self.onNearTop() }
     }
 
-    /// 改动前记住最上面看得见的那条和它露出多少，改完放回同一个地方；本来贴着底的继续贴底
-    private func keepPlace(_ change: () -> Void) {
-        moving = true
-        let top = scroll.contentView.bounds.minY
-        var i = table.row(at: NSPoint(x: 1, y: max(top, 0) + 1))
+    /// 改动前后以哪一行为准（它留在原处）。平时是最上面看得见的那条。
+    /// 只有附带的数变了（多半是预览卡片到了）时是屏幕正中那条：往上翻时，顶上刚露头的那条最容易这时长出卡片，它往下长，以它为准会把正在看的整屏往下推
+    private func anchorRow(outsideOnly: Bool) -> Int? {
+        let b = scroll.contentView.bounds
+        var i = table.row(at: NSPoint(x: 1, y: outsideOnly ? b.midY : max(b.minY, 0) + 1))
         // 顶部空白行、日期行不能当锚点：更早的消息会插在它们后面，拿它们当锚点会一直停在顶上、不停往前取
         while rows.indices.contains(i), case .day = rows[i] { i += 1 }
-        let mark = rows.indices.contains(i) ? (rows[i].id, table.rect(ofRow: i).minY - top) : nil
+        return rows.indices.contains(i) ? i : nil
+    }
+    /// 改动前记住锚点那条和它露出多少，改完放回同一个地方；本来贴着底的继续贴底
+    private func keepPlace(outsideOnly: Bool = false, _ change: () -> Void) {
+        moving = true
+        // 刚跳到的那条最优先：它上面的卡片陆续到货、变高时，它要留在原处
+        let top = scroll.contentView.bounds.minY, held = aimed()
+        let mark = (held ?? anchorRow(outsideOnly: outsideOnly)).map { (rows[$0].id, table.rect(ofRow: $0).minY - top) }
         change()
-        if atBottom { toBottom(animated: false) }
+        if atBottom, held == nil { toBottom(animated: false) }
         else if let (id, gap) = mark, let j = rows.firstIndex(where: { $0.id == id }) { go(table.rect(ofRow: j).minY - gap) }
         moving = false; moved()
+    }
+    /// 刚跳到的那一行现在是第几行；过了时候、不在了、已经看不见了回 nil
+    private func aimed() -> Int? {
+        guard let a = aim else { return nil }
+        guard clock() < a.until, let i = rows.firstIndex(where: { $0.id == a.id }), table.rect(ofRow: i).intersects(scroll.contentView.bounds) else { aim = nil; return nil }
+        return i
     }
     private var lowest: CGFloat { max(0, (rows.isEmpty ? 0 : table.rect(ofRow: rows.count).maxY) - scroll.contentView.bounds.height) }
     private func go(_ y: CGFloat) { scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), lowest))); scroll.reflectScrolledClipView(scroll.contentView) }
     private func toBottom(animated: Bool) {
-        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { go(lowest); return }
+        // 已经在底部了（贴着底时自己发一条：上面已经到位，正在升上来）：不再叠一段滚动
+        guard animated, !Motion.reduced, abs(scroll.contentView.bounds.minY - lowest) >= 1 else { go(lowest); return }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; scroll.contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: lowest)) } completionHandler: { MainActor.assumeIsolated { self.go(self.lowest) } }
     }
 
@@ -203,11 +359,12 @@ struct MessageTable<Content: View>: NSViewRepresentable {
         let w = scroll.contentView.bounds.width
         guard w > 0, w != width else { return }
         keepPlace { width = w; heights = [:]; table.tableColumns[0].width = w; table.reloadData() }
+        if born == nil, !rows.isEmpty { born = clock() }
         if let p = pending { jump(to: p.id, tick: p.tick) }
         fillIfShort()
     }
 
-    private func cell(_ r: Row) -> AnyView { AnyView(view(r).frame(width: max(0, width - Self.side * 2)).padding(.horizontal, Self.side).id(r.id)) }
+    private func cell(_ r: Row) -> AnyView { AnyView(view(r).frame(width: max(0, width - Self.side * 2)).padding(.horizontal, Self.side).id(r.id).environment(\.rowExtra, extras[r.id] ?? 0)) }
     /// 最后多一行空白：底部留白是列表的一部分，系统自己校正位置时也不会把它吃掉
     func numberOfRows(in tableView: NSTableView) -> Int { width > 0 ? rows.count + 1 : 0 }
     func tableView(_ t: NSTableView, heightOfRow i: Int) -> CGFloat {
@@ -217,7 +374,8 @@ struct MessageTable<Content: View>: NSViewRepresentable {
         let x = extras[r.id] ?? 0
         // 上次打开这个会话时量过、内容和宽度都没变：直接用
         if let h = RowHeightCache.height(cacheKey, width: width, row: r, extra: x) { heights[r.id] = h; return h }
-        ruler.rootView = cell(r)
+        // 带上附带的数当身份：刚量过的就是这一行、行的内容没变只是附带的数变了（预览卡片取到了）时，不换身份量到的还是上一次的高度
+        ruler.rootView = AnyView(cell(r).id(x))
         let h = max(1, ruler.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up))
         heights[r.id] = h
         RowHeightCache.put(cacheKey, width: width, row: r, extra: x, height: h)
@@ -235,6 +393,12 @@ struct MessageTable<Content: View>: NSViewRepresentable {
 /// 右键不弹系统菜单，交给外面画自己的菜单
 final class MessageTableView: NSTableView {
     var onRightClick: ((Int, NSPoint) -> Void)?
+    /// 可见区往上多算多少点。来新消息的动画期间用：图层的位移把上面的行带进了屏幕，表格自己不知道，会当成滚出去了马上拆掉。
+    /// 单独调 prepareContent、单独把行建出来都没用，下一次排版照样拆，只有改可见区管用（实测过）。只影响建哪些行，滚动位置、贴不贴底都不看它
+    var ahead: CGFloat = 0
+    private func up(_ r: NSRect) -> NSRect { let d = min(ahead, r.minY); return d > 0 && !r.isEmpty ? NSRect(x: r.minX, y: r.minY - d, width: r.width, height: r.height + d) : r }
+    override var visibleRect: NSRect { up(super.visibleRect) }
+    override func prepareContent(in rect: NSRect) { super.prepareContent(in: up(rect)) }
     override func menu(for event: NSEvent) -> NSMenu? { report(event); return nil }
     override func rightMouseDown(with event: NSEvent) { report(event) }
     private func report(_ e: NSEvent) { let i = row(at: convert(e.locationInWindow, from: nil)); if i >= 0 { onRightClick?(i, e.locationInWindow) } }

@@ -116,11 +116,15 @@ struct NotificationsPage: View {
 // ---- 隐私与安全 ----
 struct PrivacyPage: View {
     @Environment(AppModel.self) private var app
+    static func tokenNote(keyMissing: Bool) -> String { "消息里有合约地址时，在下面显示这个代币的价格、市值、流动性。数据来自 Ave，代币图标从它所在的网站直接取。" + (keyMissing ? "本机没有配置数据 key，暂时不会显示。" : "") }
+    static let linkNote = "消息里有推文、网页链接时，在下面显示内容。推文内容经 FxTwitter 这个公开服务取，取不到时直接问 X；头像和图片直接从 X 取；网页由这台电脑直接去取。这些网站都会看到你的网络地址。"
     var body: some View {
         let set = app.settings, store = app.store
         // 打开要先确认，关掉马上生效
         let send = Binding(get: { set.allowSend }, set: { on in if on { SettingsActions.allowSend(app) } else { set.allowSend = false } })
         let read = Binding(get: { set.allowRead }, set: { on in if on { SettingsActions.allowRead(app) } else { set.allowRead = false } })
+        let tokens = Binding(get: { set.flag(PreviewStore.tokenFlag, true) }, set: { set.setFlag(PreviewStore.tokenFlag, $0) })
+        let links = Binding(get: { set.flag(PreviewStore.linkFlag, true) }, set: { set.setFlag(PreviewStore.linkFlag, $0) })
         SettingsScaffold(title: "隐私与安全") {
             if app.demo {
                 SettingsNote(icon: "sparkles.rectangle.stack", text: "现在用的是演示数据：发送、撤回、已读都不受下面两个开关限制，发出去的东西只在这台电脑上，不影响正式站。切到正式站时两个开关会自动关掉，要用得到正式站后再打开。", tone: Theme.warn, fill: Theme.warnSoft)
@@ -132,6 +136,10 @@ struct PrivacyPage: View {
                 SettingsToggle(title: "把已读同步到服务器", detail: "打开后，在这里看过的群会在服务器上标成已读，手机 App 里的未读数会跟着清掉。关着时，已读只记在这台电脑上。", isOn: read)
                 SettingsValue(title: "现在的状态", value: app.demo ? "演示数据不受限" : "\(store.canWrite ? "可以发送和撤回" : "只读") · \(store.canMarkRead ? "同步已读" : "已读只记在本机")")
             }
+            SettingsSection(title: "链接预览", footer: "关掉就不再去取，已经显示的卡片马上收起。") {
+                SettingsToggle(title: "代币卡片", detail: Self.tokenNote(keyMissing: app.previews.keyMissing), isOn: tokens)
+                SettingsToggle(title: "链接预览", detail: Self.linkNote, isOn: links)
+            }
             SettingsSection(title: "登录") {
                 SettingsValue(title: "登录状态", value: app.demo ? "演示数据，不用登录" : store.me.isEmpty ? "已登录" : "已登录 · \(store.me)")
                 SettingsRow(title: "登录保存在哪", detail: "保存在这台 Mac 的钥匙串里，不同步到 iCloud。账号密码只进 Lark 的登录页，本应用不经手、不保存。")
@@ -142,7 +150,7 @@ struct PrivacyPage: View {
                 SettingsRow(title: "保存的位置", detail: "~/Library/Application Support/AveChat") { SmallButton(title: "在访达里显示") { SettingsActions.revealLocalFolder(app) } }
                 SettingsValue(title: "里面有什么", detail: "置顶、免打扰、分组、表情回应、置顶消息、收藏、备注名、常用话术。这些功能接口里没有，只存在这台电脑上，别人看不到。", value: "去清理", chevron: true) { app.ui.settingsPage = "data" }
             }
-        }
+        }.onAppear { app.previews.checkKey() }
     }
 }
 

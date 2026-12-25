@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
-import ChatCore
+@testable import ChatCore
 @testable import AveChatUI
 
 /// 每条消息长短不一，量的是同一条在屏幕上的位置
@@ -184,5 +184,79 @@ import ChatCore
         #expect(v != nil && d.table.view(atColumn: 0, row: i, makeIfNecessary: false) === v, "中间那行还是原来那个")
         #expect(d.table.rect(ofRow: 0).height == 110, "留白变高了")
         #expect(abs(d.table.rect(ofRow: i).minY - d.scroll.contentView.bounds.minY - before) < 1, "画面没有跳")
+    }
+
+    // ---- 行没变，只是附带的数变了（预览卡片到了、卡片过期、表情回应） ----
+    /// 高度跟着附带的数走的行
+    private final class Tall { var of: [String: CGFloat] = [:] }
+    private func grown(_ d: MessageTableDriver, _ w: NSWindow, _ t: Tall) {
+        mount(d, w)
+        d.view = { r in if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }; return AnyView(Color.gray.frame(height: 40 + (t.of[r.id] ?? 0))) }
+    }
+    private func extra(_ t: Tall) -> (Row) -> Int { { Int(t.of[$0.id] ?? 0) } }
+    private func y(_ d: MessageTableDriver, _ seq: Int) -> CGFloat { d.table.rect(ofRow: seq).minY - d.scroll.contentView.bounds.minY }
+    @Test func 顶上刚露头的那条长出卡片_正在看的不动() {
+        let d = MessageTableDriver(), w = window(), t = Tall(); grown(d, w, t)
+        d.update(rows(60), toEnd: 0, extra: extra(t)); w.contentView!.layoutSubtreeIfNeeded()
+        // 第 20 条只露出最下面 12 点
+        d.scroll.contentView.scroll(to: NSPoint(x: 0, y: d.table.rect(ofRow: 20).maxY - 12)); d.scroll.reflectScrolledClipView(d.scroll.contentView)
+        let mid = d.table.row(at: NSPoint(x: 1, y: d.scroll.contentView.bounds.midY)), before = y(d, mid)
+        t.of = ["m20": 295]; d.update(rows(60), toEnd: 0, extra: extra(t))
+        #expect(d.table.rect(ofRow: 20).height == 335 && abs(y(d, mid) - before) < 1, "顶上那条变高")
+        // 正中那条上面、看得见的一条变高：正中那条也不动
+        t.of["m\(mid - 2)"] = 200; d.update(rows(60), toEnd: 0, extra: extra(t)); #expect(abs(y(d, mid) - before) < 1)
+        // 同时取到更早的（行变了）：还是以最上面看得见的那条为准
+        let top = d.table.row(at: NSPoint(x: 1, y: d.scroll.contentView.bounds.minY + 1)), was = y(d, top); t.of["m\(top + 1)"] = 90
+        d.update(rows(60, top: 80), toEnd: 0, extra: extra(t)); #expect(abs(y(d, top) - was) < 1)
+        _ = w
+    }
+    @Test func 贴着底时卡片到了还是贴底() {
+        let d = MessageTableDriver(), w = window(), t = Tall(); grown(d, w, t)
+        d.update(rows(60), toEnd: 0, extra: extra(t)); w.contentView!.layoutSubtreeIfNeeded(); #expect(d.atBottom)
+        t.of = ["m58": 295]; d.update(rows(60), toEnd: 0, extra: extra(t))
+        #expect(d.atBottom && abs(d.table.rect(ofRow: 61).maxY + MessageTableDriver.foot - d.scroll.contentView.bounds.maxY) < 1); _ = w
+    }
+    @Test func 一下变很多行时整个重画_少的只动那几行() {
+        let d = MessageTableDriver(), w = window(), t = Tall(); grown(d, w, t)
+        d.update(rows(200), toEnd: 0, extra: extra(t)); w.contentView!.layoutSubtreeIfNeeded(); d.table.layoutSubtreeIfNeeded()
+        // 整个重画会把看得见的行都换成新的视图：拿一条没变的看它换没换
+        let v = d.table.view(atColumn: 0, row: 198, makeIfNecessary: true)
+        t.of = ["m3": 9, "m190": 9]; d.update(rows(200), toEnd: 0, extra: extra(t)); #expect(v != nil && d.table.view(atColumn: 0, row: 198, makeIfNecessary: true) === v)
+        for i in 100...160 { t.of["m\(i)"] = 9 }; d.update(rows(200), toEnd: 0, extra: extra(t)); #expect(d.table.view(atColumn: 0, row: 198, makeIfNecessary: true) !== v)
+        let r = (0..<202).map { d.table.rect(ofRow: $0) }; #expect(r[120].height == 49 && r[3].height == 49 && r[90].height == 40); _ = w
+    }
+    private func image(_ d: MessageTableDriver, _ row: Int) -> Data? {
+        guard let v = d.table.view(atColumn: 0, row: row, makeIfNecessary: true) else { return nil }
+        v.layoutSubtreeIfNeeded(); guard let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        v.cacheDisplay(in: v.bounds, to: r); return r.tiffRepresentation
+    }
+    @Test func 看着卡片过期_画出来的跟着变() async throws {
+        setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1)
+        let app = AppModel(), until = (Date().timeIntervalSince1970 + 1.2) * 1000
+        var card = TemplateCard(); card.title = "示例"; card.body = "示例"; card.expiresAt = until
+        let shown = card
+        func table(_ x: Int) -> (MessageTableDriver, NSWindow) {
+            let d = MessageTableDriver(), w = window(); mount(d, w)
+            d.view = { r in if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }; return AnyView(TemplateCardView(card: shown).environment(app)) }
+            d.update(rows(2), toEnd: 0, extra: { $0.id == "m1" ? x : 0 }); w.contentView!.layoutSubtreeIfNeeded(); return (d, w)
+        }
+        let (d, w) = table(0), h = d.table.rect(ofRow: 1).height, before = image(d, 1)
+        try #require(Date().timeIntervalSince1970 * 1000 < until, "机器太忙，卡片还没量就过期了")
+        try await Task.sleep(for: .milliseconds(1300))
+        d.update(rows(2), toEnd: 0, extra: { $0.id == "m1" ? 1 : 0 }); w.contentView!.layoutSubtreeIfNeeded()
+        let (e, u) = table(1)
+        #expect(d.table.rect(ofRow: 1).height > h && image(d, 1) != before && image(d, 1) == image(e, 1), "和新打开时画的一样"); _ = u
+    }
+    /// 附带的数变了（比如点了个表情回应）只是让里面看它的那块重算：行要是整个重建，正在播的动图会从头来、高亮会重新闪一次
+    @Test func 附带的数变了_行里的东西不重建() {
+        final class Count { var born: [String: Int] = [:] }
+        struct Cell: View { let id: String, c: Count; @State private var x = 0; var body: some View { Color.gray.frame(height: 40).onAppear { c.born[id, default: 0] += 1 } } }
+        let d = MessageTableDriver(), w = window(), c = Count(); mount(d, w)
+        d.view = { r in if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }; return AnyView(Cell(id: r.id, c: c)) }
+        w.alphaValue = 0; w.ignoresMouseEvents = true; w.orderFrontRegardless(); defer { w.orderOut(nil) }
+        d.update(rows(8), toEnd: 0); w.contentView!.layoutSubtreeIfNeeded(); d.table.displayIfNeeded()
+        let first = c.born; #expect(first["m5"] == 1)
+        for x in 1...3 { d.update(rows(8), toEnd: 0, extra: { ["m4", "m5", "m7"].contains($0.id) ? x : 0 }); w.contentView!.layoutSubtreeIfNeeded(); d.table.displayIfNeeded() }
+        #expect(c.born == first)
     }
 }

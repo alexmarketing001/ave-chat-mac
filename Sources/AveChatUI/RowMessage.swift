@@ -111,8 +111,10 @@ struct MessageRow: View {
     // ---- 气泡 ----
     private func bubble(_ end: Bool, red: Bool) -> some View {
         let shape = BubbleShape(mine: mine, joined: joined, end: end), r = reactions
-        // 最后一段是字（认不出的消息也是一行字）：时间跟在最后一行后面，放得下就同一行
-        let inline: Bool = { guard r.isEmpty, !red else { return false }; switch m.pieces.last { case .text, .unknown: return true; default: return false } }()
+        // 正文里有合约地址、链接的才有（绝大多数消息一眼就排除）；取到了才有卡片
+        let targets = PreviewPick.targets(m), card = targets.isEmpty ? nil : app.previews.card(targets)
+        // 最后一段是字（认不出的消息也是一行字）：时间跟在最后一行后面，放得下就同一行。下面接了预览卡片时，时间排在卡片下面
+        let inline: Bool = { guard r.isEmpty, !red, card == nil else { return false }; switch m.pieces.last { case .text, .unknown: return true; default: return false } }()
         let ink = red ? Color.white.opacity(0.85) : mine ? Theme.accentInk.opacity(0.72) : Theme.faint
         return VStack(alignment: .leading, spacing: 5) {
             if showName { Button { app.ui.profile = m.senderID } label: { nameLine(red ? .white : NameColor.of(m.senderID)) }.buttonStyle(.plain) }
@@ -120,14 +122,17 @@ struct MessageRow: View {
             if m.pieces.count == 1 { piece(m.pieces[0], inline, red) }
             else if m.pieces.isEmpty { Text("[空消息]").font(.system(size: Theme.textSize)).foregroundStyle(Theme.muted) }
             else { ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in piece(p, inline && i == m.pieces.count - 1, red) } }
+            if let card { PreviewCard(preview: card.preview, at: card.at) { if !app.ui.selecting { app.reply(to: m, in: chat) } } }
             // 给右下角的时间留位置：有表情回应时和它们排一行；最后一段不是文字时单占一小行
             if !r.isEmpty { HStack(alignment: .bottom, spacing: 8) { ReactionBar(items: r, chat: chat, seq: m.seq, style: mine ? .mine : .other); Stamp.text(time, mine: mine && !red).hidden() } }
-            else if !inline { Stamp.text(time, mine: mine && !red).hidden().frame(height: 8) }
+            else if !inline { Stamp.text(time, mine: mine && !red).hidden().frame(height: card == nil ? 8 : PreviewCard.stampLine) }
         }
+        // 有卡片时正文跟卡片一样宽
+        .frame(maxWidth: card == nil ? nil : PreviewCard.width, alignment: .leading)
         // 行高只按气泡算（RowAlign 不看头像）：一条消息是不是一组的最后一条、画不画头像，都不影响行高
         .padding(EdgeInsets(top: 8, leading: 11, bottom: 8, trailing: 11))
         .overlay(alignment: .bottomTrailing) { Stamp.text(time, mine: mine && !red).foregroundStyle(ink).padding(EdgeInsets(top: 0, leading: 0, bottom: 7, trailing: 10)) }
-        .background { fill(shape, red: red) }
+        .background { fill(shape, red: red); if !targets.isEmpty, targets.contains(where: app.previews.on) { PreviewAsk(targets: targets) } }
     }
     @ViewBuilder private func fill(_ shape: BubbleShape, red: Bool) -> some View {
         if red { shape.fill(LinearGradient(colors: [RowStyle.packet, RowStyle.packetDeep], startPoint: .top, endPoint: .bottom)) }

@@ -58,13 +58,17 @@ struct OutgoingRow: View {
                 .overlay(alignment: .bottomTrailing) { Stamp(time: time, mine: true, onMedia: true, icon: stamp.icon).padding(6) }
                 .accessibilityLabel("待发的图片")
         } else {
+            // 预览卡片和 MessageRow 里排得一样：回来以后换成那一行，高度不变
+            let targets = PreviewPick.targets(text: item.text), card = targets.isEmpty ? nil : app.previews.card(targets)
             VStack(alignment: .leading, spacing: 5) {
                 if let q = item.quote { QuoteBlock(quote: q, chat: chat) }
-                RichTextView(text: item.text, atAll: item.atAll, trailing: Stamp.room(time, mine: true))
+                RichTextView(text: item.text, atAll: item.atAll, trailing: card == nil ? Stamp.room(time, mine: true) : nil)
+                if let card { PreviewCard(preview: card.preview, at: card.at); Stamp.text(time, mine: true).hidden().frame(height: PreviewCard.stampLine) }
             }
+            .frame(maxWidth: card == nil ? nil : PreviewCard.width, alignment: .leading)
             .padding(.horizontal, 11).padding(.vertical, 8)
             .overlay(alignment: .bottomTrailing) { stamp.padding(.trailing, 10).padding(.bottom, 7) }
-            .background { shape.fill(RowStyle.mineFill).overlay(shape.strokeBorder(edge ?? Theme.accent.opacity(0.4), lineWidth: edge == nil ? 0.5 : 1)) }
+            .background { shape.fill(RowStyle.mineFill).overlay(shape.strokeBorder(edge ?? Theme.accent.opacity(0.4), lineWidth: edge == nil ? 0.5 : 1)); if !targets.isEmpty, targets.contains(where: app.previews.on) { PreviewAsk(targets: targets) } }
             .opacity(item.state == .sending ? 0.72 : 1)
         }
     }

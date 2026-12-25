@@ -151,6 +151,11 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
     }
     private static func asked(_ g: String) -> Int { Stub.seen.filter { $0.httpMethod != "POST" && $0.url!.path.contains("/groups/\(g)/messages") }.count }
     private static func posts() -> Int { Stub.seen.filter { $0.httpMethod == "POST" }.count }
+    /// 等到 200 毫秒里没有新的请求（机器忙时请求会晚到，不能写死等多久）
+    @MainActor private func settled(_ g: String) async {
+        var n = -1
+        while n != Self.asked(g) { n = Self.asked(g); try? await Task.sleep(for: .milliseconds(200)) }
+    }
     @MainActor private func until(_ ok: () -> Bool) async { for _ in 0..<300 where !ok() { try? await Task.sleep(for: .milliseconds(10)) } }
 
     @MainActor @Test func 进来以后别的群后台先取好点进去不用等() async {
@@ -223,7 +228,7 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         f.listed = 90; f.have = 90; await s.refreshGroups(); await until { s.conversations["g2"]?.messages.last?.seq == 90 }
         #expect(s.conversations["g2"]?.messages.map(\.seq) == Array(1...90), "接得上就合进去")
         // 群列表没有更新的就不再取；一直对不上也不反复取
-        f.listed = 200; await s.refreshGroups(); try? await Task.sleep(for: .milliseconds(80)); let n = Self.asked("g2")
+        let had = Self.asked("g2"); f.listed = 200; await s.refreshGroups(); await until { Self.asked("g2") > had }; await settled("g2"); let n = Self.asked("g2")
         await s.refreshGroups(); try? await Task.sleep(for: .milliseconds(80)); #expect(Self.asked("g2") == n)
     }
     @MainActor @Test func 手里缺最新几条时未读线等取到再画() async {

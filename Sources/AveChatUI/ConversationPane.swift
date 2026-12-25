@@ -112,9 +112,13 @@ struct ConversationPane: View {
         // 高度还看行外东西的消息：正文里 @ 了人（认得的昵称会加粗，可能多折一行）、有有效期的卡片（过期后多一行）
         let groups = RowGroups.shared, outside = groups.hasOutside, now = Date().timeIntervalSince1970 * 1000
         let names = outside ? NickBook.shared.version(app) &* 31 &+ NickBook.shared.mine(app).hashValue : 0
+        // 预览卡片取到了，那一行会变高：把卡片的版面并进去。一张都没有时不逐行去问
+        let previews = app.previews, cards = previews.any
         let extra: (Row) -> Int = { r in
-            guard outside || !plain, case let .message(m, _, _, _, _) = r else { return 0 }
-            let x = outside ? groups.outside(m.seq, names: names, now: now) : 0
+            // 自己刚发、还没回来的那条也可能有卡片
+            if cards, case let .outgoing(o, _, _) = r { return o.image == nil ? previews.layout(PreviewPick.targets(text: o.text)) : 0 }
+            guard outside || !plain || cards, case let .message(m, _, _, _, _) = r else { return 0 }
+            let x = (outside ? groups.outside(m.seq, names: names, now: now) : 0) &+ (cards ? previews.layout(groups.targets(m.seq)) : 0)
             return plain ? x : app.local.reactions(group.id, m.seq).reduce(x) { $0 &* 31 &+ $1.count &+ $1.emoji.hashValue }
         }
         return MessageTable(rows: padded, toEnd: toEnd, jump: jump, extra: extra,

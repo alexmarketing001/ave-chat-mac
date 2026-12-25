@@ -76,6 +76,13 @@ import ChatCore
             default: print("PROBE 最近的消息：" + ms.suffix(12).map { "\($0.seq)=\($0.plainText.prefix(14))" }.joined(separator: " ｜ "))
             }
             await pause(0.6)
+        // preview:名字 或 preview:名字,第几条 → 给最近第几条带链接 / 合约地址的消息（自己的也算）挂上一张编好的预览。名字见 PreviewSamples.names
+        case "preview":
+            let p = arg.split(separator: ",").map(String.init), n = max(1, Int(p.count > 1 ? p[1] : "") ?? 1)
+            let found = store.selected.flatMap { store.conversations[$0]?.messages }?.compactMap { PreviewPick.target($0) } ?? []
+            guard let sample = PreviewSamples.make(p.first ?? ""), found.count >= n else { print("PROBE preview：没有「\(arg)」这张，或者没有这么多条带链接的消息（\(found.count) 条）。能用的名字：\(PreviewSamples.names.joined(separator: " "))"); return }
+            if !app.previews.sampled { app.previews.serve(PreviewSamples(base: PreviewSources.make(demo: true))) }
+            app.previews.stage(found[found.count - n], sample, at: Date() - PreviewSamples.age(p[0])); await pause(0.6)
         case "send": if app.realShots { print("PROBE 真实账号出截图：不发消息") } else if let id = store.selected { store.drafts[id] = arg; await store.send() }
         // menu:序号 或 menu:last / menu:mine → 在那条消息上打开右键菜单（位置固定在窗口中间偏右；要真实位置用 rclick）
         case "menu":
@@ -100,6 +107,12 @@ import ChatCore
         case "wheel": await wheelAt(arg); await pause(0.5)
         case "shot": await pause(0.3); shot(arg)
         case "state": print("PROBE tab=\(ui.tab.rawValue) 会话=\(store.group(store.selected)?.name ?? "-") 群=\(store.groups.count) 人=\(store.people.count) 菜单=\(ui.menu != nil) 侧栏=\(ui.inspector) 多选=\(ui.selection.sorted()) 群内搜索=\(ui.chatSearch == nil ? "关" : "开") 面板=\(ui.sheet.map { "\($0)".split(separator: "(")[0] } ?? "-") 跳转=\(ui.jump.map { "\($0.seq)" } ?? "-") 提示=\(ui.toast ?? "-")")
+        // recv:文字 → 别人马上说一句（演示数据）
+        case "recv": if app.demo, let id = store.selected { DemoBackend.say(arg.isEmpty ? "刚看到，我这边也是一样的" : arg, in: id); await store.poll() }
+        // 动画检查，见 ProbeMotion.swift
+        case "motion": await motion(arg, app)
+        case "layershot": layerShot(arg)
+        case "cover": if let v = Double(arg) { slideView()?.hold(v); await pause(0.3) }
         case "perf": await perf(store)
         // warm: → 等后台把各会话都取好，打印各自什么时候取到（从进程启动算起）、再取一页要多久
         case "warm":

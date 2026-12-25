@@ -33,6 +33,9 @@ public final class DemoBackend: URLProtocol, @unchecked Sendable {
     /// 演示数据里「别人点的表情」，给 LocalState.othersReactions
     public static var demoReactions: [String: [Int: [String: Int]]] { shared.read { $0.reactions } }
 
+    /// 截图检查用：让演示数据里的一个人马上在这个群里说一句
+    public static func say(_ text: String, in chat: String) { shared.say(text, in: chat) }
+
     /// 另起一份互不干扰的演示数据（测试用）：自己的地址、自己的时钟，别的测试重置共用的那份也碰不到它。
     /// 用法：let box = DemoBackend.sandbox(); let api = ChatAPI(base: box.base, protocols: [DemoBackend.self])
     public static func sandbox(now: Int? = nil, live: Bool = false) -> DemoSandbox {
@@ -106,6 +109,9 @@ final class DemoHost: @unchecked Sendable {
         t.resume(); timer = t
     }
     func read<T>(_ f: (DemoWorld) -> T) -> T { lock.withLock { f(world) } }
+    func say(_ text: String, in chat: String) {
+        lock.withLock { if let i = world.groups.firstIndex(where: { $0.id == chat }) { world.groups[i].push(world.groups[i].people.first { $0 != DemoCast.me } ?? 1, text: text, at: Int(now)) } }
+    }
     /// 假时钟往前走这么多秒，到点的消息都发出来
     func advance(by seconds: Double) { lock.withLock { clock = (clock ?? Date().timeIntervalSince1970) + seconds; world.advance(to: now) } }
 

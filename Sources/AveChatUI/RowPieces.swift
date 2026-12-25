@@ -281,7 +281,10 @@ struct DappCardView: View {
 struct TemplateCardView: View {
     let card: TemplateCard
     @Environment(AppModel.self) private var app
+    /// 过没过期是画的时候现看的：过期那一刻这个数会变，靠它重算（见 rowExtra）
+    @Environment(\.rowExtra) private var extra
     var body: some View {
+        let _ = extra
         CardFrame(width: 260) {
             if let path = app.store.mediaPath(card.banner) {
                 let size = RowStyle.fit(card.bannerWidth, card.bannerHeight, maxWidth: 260, maxHeight: 150, fallback: CGSize(width: 260, height: 110))

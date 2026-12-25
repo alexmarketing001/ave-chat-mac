@@ -103,9 +103,8 @@ struct AppShell: View {
                 TabBar().padding(.bottom, 12)
             }.frame(width: Self.listWidth).background(Theme.card)
             Rectangle().fill(Theme.line).frame(width: 1)
-            // 资料页盖满内容区：下面的聊天区不拆，返回时滚动位置、草稿都还在
-            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay { if let uid = ui.profile { PersonPage(uid: uid) { ui.profile = nil }.id(uid).modifier(EscCatcher { ui.profile = nil }) } }
+            // 资料页从右边滑进来盖满内容区：下面的聊天区不拆，返回时滚动位置、草稿都还在
+            SlideStage()
         }
         .background(Theme.canvas)
         .overlay { RowPanelLayer() }
@@ -124,15 +123,19 @@ struct AppShell: View {
         .onChange(of: ui.contact) { ui.profile = nil }
         .onChange(of: ui.tab) { ui.menu = nil; ui.viewer = nil; ui.profile = nil; RowPanelState.shared.close(); MenuCenter.shared.pinList = nil }
     }
+}
 
-    @ViewBuilder private var detail: some View {
+/// 右边内容区平时的样子：聊天、通讯录的一页、设置的一页。放在 SlideStage 里，资料页从它上面滑过来
+struct DetailArea: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
         switch app.ui.tab {
         case .chats:
             if let g = app.store.group(app.store.selected) {
                 GeometryReader { geo in
                     // 窗口窄（缩到最小 920 时内容区只有 531）放不下并排：群资料改成盖在聊天区右边，不再把聊天区挤坏。
                     // 聊天区始终在同一个位置，跨过这条线时输入框、滚动位置不会重建；群资料带上 id，换群时搜索框、滚动位置跟着清
-                    let beside = Self.inspectorBeside(geo.size.width), w = min(Self.inspectorWidth, geo.size.width)
+                    let beside = AppShell.inspectorBeside(geo.size.width), w = min(AppShell.inspectorWidth, geo.size.width)
                     HStack(spacing: 0) {
                         ConversationPane(group: g).id(g.id)
                         if app.ui.inspector, beside { Rectangle().fill(Theme.line).frame(width: 1); GroupInfoPanel(group: g).id(g.id).frame(width: w).transition(.move(edge: .trailing)) }

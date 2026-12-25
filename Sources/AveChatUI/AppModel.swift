@@ -84,8 +84,11 @@ public enum SheetKind: Identifiable, Equatable {
     public var composerHeight: CGFloat = 58
 
     public func stopSelecting() { selecting = false; selection = [] }
+    /// 回到刚进来的样子时，不归界面状态管、但也是上一套数据的东西跟着清（见 AppModel.init）
+    @ObservationIgnored var onReset: () -> Void = {}
     /// 回到刚进来的样子：换数据源、退出登录后调
     public func reset() {
+        onReset()
         tab = .chats; folder = "all"; contact = nil; profile = nil; menu = nil; sheet = nil; viewer = nil
         chatSearch = nil; jump = nil; flash = nil; inspector = false; inspectorTab = "members"; stopSelecting()
     }
@@ -112,6 +115,8 @@ public enum SheetKind: Identifiable, Equatable {
     public private(set) var store: ChatStore
     public private(set) var local: LocalState
     private(set) var loader: ImageLoader
+    /// 链接预览（合约地址、推文、网页的卡片）的结果
+    let previews: PreviewStore
     /// 现在用的是演示数据
     public private(set) var demo: Bool
     public let settings: AppSettings
@@ -141,6 +146,10 @@ public enum SheetKind: Identifiable, Equatable {
         if real { settings.allowSend = true }
         let made = Self.make(demo: demo, memoryOnly: probing)
         store = made.0; local = made.1; loader = made.2; self.demo = demo
+        previews = PreviewStore(source: PreviewSources.make(demo: demo), settings: settings, hasKey: PreviewSources.hasKey(demo: demo))
+        if !probing { previews.watch() }
+        // 换数据源、退出登录、登录过期都会走 ui.reset：取到的预览是上一套的，一起清掉，key 也重新读一次
+        ui.onReset = { [weak self] in if let self { self.previews.reset(PreviewSources.make(demo: self.demo), hasKey: PreviewSources.hasKey(demo: self.demo)) } }
         sync()
         #if DEBUG
         // 写了但不合规：说清楚现在用的是演示数据，免得以为连的是本机的 mock/server.mjs
@@ -200,8 +209,15 @@ public enum SheetKind: Identifiable, Equatable {
     }
     /// 截图检查时不动系统剪贴板（各处的提示照常显示）
     public func copy(_ s: String) { guard !probing else { return }; NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string) }
-    /// 用浏览器打开一个地址。截图检查时不真的打开
-    public func openExternal(_ url: URL) { if probing { toast("打开链接：\(url.host ?? "")（截图检查中，不真的打开）") } else { NSWorkspace.shared.open(url) } }
+    /// 现在这一下是双击里的第几下；不是鼠标点的回 0（键盘按的也会触发按钮，对键盘事件读 clickCount 会直接崩）
+    static func clicks(_ e: NSEvent?) -> Int {
+        guard let e, [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp].contains(e.type) else { return 0 }
+        return e.clickCount
+    }
+    /// 点了推文、网页卡片：打开原网页；双击的第二下改成回复（和双击消息别处一样）
+    func openCard(_ url: URL, _ onDouble: () -> Void) { if Self.clicks(NSApp.currentEvent) == 2 { onDouble() } else { openExternal(url) } }
+    /// 用浏览器打开一个地址。双击只打开一次；截图检查时不真的打开
+    public func openExternal(_ url: URL) { if Self.clicks(NSApp.currentEvent) >= 2 { return }; if probing { toast("打开链接：\(url.host ?? "")（截图检查中，不真的打开）") } else { NSWorkspace.shared.open(url) } }
     /// 打开一个会话并回到聊天页
     public func open(_ chat: String) { ui.tab = .chats; ui.stopSelecting(); ui.chatSearch = nil; ui.jump = nil; Task { await store.open(chat) } }
     /// 跳到某条消息：不在手里先往上取。跳不了的（本机删了、撤回了、太早）说一句，不会点了没反应

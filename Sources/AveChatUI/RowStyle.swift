@@ -221,6 +221,8 @@ struct Stamp: View {
     private var naming: Set<Int> = []
     /// 有有效期的卡片（序号 → 到期时刻，毫秒）：过期后会多出「已失效」
     private var expiring: [Int: Double] = [:]
+    /// 下面可能接预览卡片的消息 → 可以预览什么。存的是候选：现在轮到哪个要看取到了什么，由 PreviewStore 定
+    private var targets: [Int: [PreviewTarget]] = [:]
     /// 被刷屏折叠收起来的消息 → 它前面还画着的那一条（同一段话的第一条）
     private var stand: [Int: Int] = [:]
 
@@ -236,6 +238,8 @@ struct Stamp: View {
     func outside(_ seq: Int, names: Int, now: Double) -> Int {
         (naming.contains(seq) ? names &* 2 &+ 1 : 0) &* 2 &+ (expiring[seq].map { $0 < now } == true ? 1 : 0)
     }
+    /// 这条消息下面可以预览什么。先调过 rows 再用
+    func targets(_ seq: Int) -> [PreviewTarget] { targets[seq] ?? [] }
     /// 要跳到某条消息时用：它要是被折叠收起来了，列表里没有它那一行，就跳到同一段话还画着的那一条
     func shown(_ seq: Int, chat: String, app: AppModel) -> Int { refresh(chat, app); return stand[seq] ?? seq }
     private func refresh(_ chat: String, _ app: AppModel) {
@@ -246,9 +250,10 @@ struct Stamp: View {
             day = today; self.chat = chat; self.me = me; hidden = hide; unread = mark; outgoing = c.outgoing; messages = c.messages
             let shown = hide.isEmpty ? c.messages : c.messages.filter { !hide.contains($0.seq) }
             let rows = Timeline().rows(shown, outgoing: c.outgoing, me: me, unread: c.unreadAfter.map { ($0, c.unreadUpTo) })
-            list = rows; ends = Timeline.groupEnds(rows); stand = [:]; naming = []; expiring = [:]
+            list = rows; ends = Timeline.groupEnds(rows); stand = [:]; naming = []; expiring = [:]; targets = [:]
             for m in shown {
                 if m.atAll || !m.atIDs.isEmpty || m.plainText.contains("@") { naming.insert(m.seq) }
+                let t = PreviewPick.targets(m); if !t.isEmpty { targets[m.seq] = t }
                 for case let .template(t) in m.pieces where t.expiresAt > 0 { expiring[m.seq] = t.expiresAt }
             }
             var last = 0
