@@ -28,6 +28,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// 群 ID → 在那个群里的角色
     public var roles: [String: String]
     public var lastSeenAt: Int
+    public init(id: String, name: String, avatarURL: String, roles: [String: String], lastSeenAt: Int) { self.id = id; self.name = name; self.avatarURL = avatarURL; self.roles = roles; self.lastSeenAt = lastSeenAt }
 }
 
 @MainActor @Observable public final class ChatStore {
@@ -141,12 +142,17 @@ public struct Person: Identifiable, Equatable, Sendable {
     private func noteLatest(_ id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }), let m = conversations[id]?.messages.last(where: { !$0.hidden }), m.seq > groups[i].lastSeq else { return }
         var l = groups
-        l[i].lastSeq = m.seq; l[i].lastMessageAt = max(l[i].lastMessageAt, m.sentAt)
-        l[i].lastText = "\(m.senderID == me ? "我" : m.name)：\(m.summary.replacingOccurrences(of: "\n", with: " "))"
+        l[i].lastSeq = m.seq; l[i].lastMessageAt = max(l[i].lastMessageAt, m.sentAt); l[i].lastText = line(of: m)
         arrange(l)
     }
+    private func line(of m: ChatMessage) -> String { "\(m.senderID == me ? "我" : m.name)：\(m.summary.replacingOccurrences(of: "\n", with: " "))" }
+    /// 群列表自带的摘要有的只写「[消息]」（用户自己添加的表情就是这样）：手里已经有这一条时，换成自己认出来的
+    private func clearer(_ g: ChatGroup) -> ChatGroup {
+        guard g.lastText.hasSuffix("[消息]"), let m = conversations[g.id]?.messages.last(where: { $0.seq == g.lastSeq }), !m.hidden else { return g }
+        var g = g; g.lastText = line(of: m); return g
+    }
     private func arrange(_ list: [ChatGroup]) {
-        let sorted = list.enumerated().sorted { ($1.element.lastMessageAt, $0.offset) < ($0.element.lastMessageAt, $1.offset) }.map(\.element)
+        let sorted = list.map(clearer).enumerated().sorted { ($1.element.lastMessageAt, $0.offset) < ($0.element.lastMessageAt, $1.offset) }.map(\.element)
         if sorted != groups { groups = sorted }
     }
     public func refreshGroups() async {
@@ -230,7 +236,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         let box = Box()
         let t = Task { [weak self] in
             guard let self else { return }
-            do { let p = try await self.api.messages(id, .latest(limit: Self.page)); if self.login == mine { self.adopt(p, in: id); box.ok = true } }
+            do { let p = try await self.api.messages(id, .latest(limit: Self.page)); if self.login == mine { self.adopt(p, in: id); self.arrange(self.groups); box.ok = true } }
             catch _ where self.login != mine {}
             catch ChatError.unauthorized { self.drop(reason: "登录已失效，请重新登录") }
             catch { if !quiet { self.conversations[id, default: Conversation()].error = (error as? ChatError)?.text ?? "没有取到，请重试" } }

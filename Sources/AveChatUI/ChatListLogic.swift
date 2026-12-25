@@ -142,9 +142,9 @@ enum ChatListLogic {
     struct Results: Equatable {
         var chats: [ChatGroup] = [], people: [Person] = [], messages: [MessageHit] = []
         var isEmpty: Bool { chats.isEmpty && people.isEmpty && messages.isEmpty }
-        /// 上下键在结果里走的顺序：会话、联系人、消息
+        /// 上下键在结果里走的顺序：会话、群友、消息
         var items: [Item] { chats.map { .chat($0.id) } + people.map { .person($0.id) } + messages.map { .message(chat: $0.chat, seq: $0.seq) } }
-        /// 会话、联系人太多时先各显示前几个，免得把下面的消息挤出屏幕；expanded 里写了 "chats" / "people" 的那一段全显示
+        /// 会话、群友太多时先各显示前几个，免得把下面的消息挤出屏幕；expanded 里写了 "chats" / "people" 的那一段全显示
         /// 只多出一两个时不收：为了一两行再点一次「显示全部」不值得
         func capped(chats c: Int = 5, people p: Int = 3, slack: Int = 2, expanded: Set<String> = []) -> Results {
             var r = self

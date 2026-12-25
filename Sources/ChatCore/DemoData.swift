@@ -580,7 +580,7 @@ enum DemoData {
             我: 带我一个
             柚子茶: 好，周六早上八点地铁口见
             +4h 大熊: {sticker}
-            """#, rich: ["photo": [DemoMsg.image("photo-sunset", 1280, 800)], "sticker": [DemoMsg.sticker("ok")]])
+            """#, rich: ["photo": [DemoMsg.image("photo-sunset", 1280, 800)], "sticker": [DemoMsg.ownSticker("ok")]])
         return b
     }
 

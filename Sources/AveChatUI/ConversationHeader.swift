@@ -18,7 +18,7 @@ struct ConversationHeader: View {
                     Avatar(name: group.name, key: group.id, path: app.store.mediaPath(group.avatarURL), size: 36)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
-                            Text(group.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                            Text(group.name).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                             if app.local.isMuted(group.id) { Image(systemName: "bell.slash.fill").font(.system(size: 10)).foregroundStyle(Theme.faint).help("已免打扰（仅本机）") }
                             if app.local.isPinned(group.id) { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.faint).help("已置顶（仅本机）") }
                         }

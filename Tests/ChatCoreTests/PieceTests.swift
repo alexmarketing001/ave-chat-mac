@@ -168,6 +168,8 @@ private func message(_ seq: Int, _ from: String, _ body: String?, at: Int, quote
         #expect(card(["businessID": "ave_sticker", "data": ["url": "https://a/s.png", "width": 240, "height": "240"]]) == .sticker(url: "https://a/s.png", width: 240, height: 240))
         #expect(card(["businessID": "ave_sticker", "url": "https://a/top.png"]) == .sticker(url: "https://a/top.png", width: 0, height: 0))
         #expect(card(["businessID": "ave_sticker"])?.summary == "[表情包]")
+        // 用户自己添加的表情没有 businessID
+        #expect(card(["version": 1, "type": "sticker", "sticker_id": "x", "url": "https://a/v1/x.webp", "width": 640, "height": 601, "is_gif": false]) == .sticker(url: "https://a/v1/x.webp", width: 640, height: 601))
     }
 }
 

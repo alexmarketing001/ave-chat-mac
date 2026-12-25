@@ -59,7 +59,7 @@ extension AppModel {
     /// 打开会话：手动标的「未读」顺手去掉
     func openFromList(_ id: String) {
         if local.data.unreadMarks.contains(id) { local.data.unreadMarks.remove(id) }
-        open(id)
+        ui.profile = nil; open(id)
     }
     /// 上下键：在当前分组里换会话
     func stepChat(_ d: Int) {

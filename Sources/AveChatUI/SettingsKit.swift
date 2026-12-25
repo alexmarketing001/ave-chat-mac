@@ -11,7 +11,7 @@ struct SettingsScaffold<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
         VStack(spacing: 0) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 52)
+            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 52)
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) { content() }
                     .frame(maxWidth: 640).padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 36).frame(maxWidth: .infinity)
@@ -31,7 +31,7 @@ struct SettingsSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             if !title.isEmpty || tag != nil {
-                HStack(spacing: 6) { Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted); if let tag { tag } }.padding(.leading, 14)
+                HStack(spacing: 6) { Text(title).font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.muted); if let tag { tag } }.padding(.leading, 14)
             }
             VStack(spacing: 0) { _VariadicView.Tree(DividedRows()) { content() } }.clipShape(.rect(cornerRadius: 14)).card()
             if !footer.isEmpty { Text(footer).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(2).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14) }
@@ -141,7 +141,7 @@ struct SmallButton: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(disabled ? Theme.faint : danger ? Theme.crit : Theme.accentInk)
+            Text(title).font(.system(size: 12.5, weight: .regular)).foregroundStyle(disabled ? Theme.faint : danger ? Theme.crit : Theme.accentInk)
                 .padding(.horizontal, 11).frame(height: 26).background(hover && !disabled ? Theme.line2 : Theme.chip, in: .capsule).contentShape(.capsule)
         }.buttonStyle(.plain).disabled(disabled).onHover { hover = $0 }
     }
@@ -156,7 +156,7 @@ struct ChoicePills: View {
             ForEach(options, id: \.id) { o in
                 let on = o.id == selection
                 Button { selection = o.id } label: {
-                    Text(o.name).font(.system(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.text : Theme.text2)
+                    Text(o.name).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? Theme.text : Theme.text2)
                         .padding(.horizontal, 11).frame(height: 24)
                         .background(on ? Theme.card : .clear, in: .rect(cornerRadius: 7)).shadow(color: .black.opacity(on ? 0.10 : 0), radius: 1.5, y: 0.5).contentShape(.rect)
                 }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
@@ -205,7 +205,7 @@ struct LogoTile: View {
 struct KeyCap: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: text.count > 1 ? 11 : 12.5, weight: .medium, design: .rounded)).foregroundStyle(Theme.text2)
+        Text(text).font(.system(size: text.count > 1 ? 11 : 12.5, weight: .regular, design: .rounded)).foregroundStyle(Theme.text2)
             .padding(.horizontal, text.count > 1 ? 6 : 0).frame(minWidth: 24, minHeight: 23)
             .background(Theme.card, in: .rect(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line2, lineWidth: 1))
@@ -237,7 +237,7 @@ struct SettingsNote: View {
     }
 }
 
-/// 确认框：画在窗口里的一层（和右键菜单、资料卡一样，不另开系统窗口）。菜单、设置页、登录页都用这一个
+/// 确认框：画在窗口里的一层（和右键菜单、资料页一样，不另开系统窗口）。菜单、设置页、登录页都用这一个
 struct ConfirmRequest: Identifiable {
     let id = UUID()
     var title: String, detail: String, ok: String, danger: Bool
@@ -265,13 +265,13 @@ struct ConfirmLayer: View {
                 Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { center.cancel() }.transition(.opacity)
                 VStack(spacing: 0) {
                     Image(systemName: r.danger ? "exclamationmark.triangle.fill" : "questionmark.circle.fill").font(.system(size: 30)).foregroundStyle(r.danger ? Theme.crit : Theme.accent).padding(.bottom, 12)
-                    Text(r.title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+                    Text(r.title).font(.system(size: 15.5, weight: .medium)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
                     // 短的一句居中；长的、分段的左对齐，免得最后一行只剩一两个字悬在中间
                     Text(r.detail).font(.system(size: 13)).foregroundStyle(Theme.text2).lineSpacing(3).multilineTextAlignment(r.detail.count > 34 ? .leading : .center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: r.detail.count > 34 ? .leading : .center).padding(.top, 8)
                     HStack(spacing: 10) {
-                        Button { center.cancel() } label: { Text("取消").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 36).background(Theme.chip, in: .rect(cornerRadius: 10)).contentShape(.rect) }
+                        Button { center.cancel() } label: { Text("取消").font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 36).background(Theme.chip, in: .rect(cornerRadius: 10)).contentShape(.rect) }
                             .buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                        Button { center.accept() } label: { Text(r.ok).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 36).background(r.danger ? Color(red: 0.83, green: 0.26, blue: 0.22) : Theme.accent, in: .rect(cornerRadius: 10)).contentShape(.rect) }
+                        Button { center.accept() } label: { Text(r.ok).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 36).background(r.danger ? Color(red: 0.83, green: 0.26, blue: 0.22) : Theme.accent, in: .rect(cornerRadius: 10)).contentShape(.rect) }
                             .buttonStyle(.plain).keyboardShortcut(.defaultAction)
                     }.padding(.top, 20)
                 }

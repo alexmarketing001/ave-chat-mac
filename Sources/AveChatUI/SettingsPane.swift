@@ -8,7 +8,7 @@ struct SettingsList: View {
     var body: some View {
         let now = SettingsCatalog.normalized(app.ui.settingsPage)
         VStack(spacing: 0) {
-            Text("设置").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).frame(height: 52)
+            Text("设置").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(height: 52)
             ScrollView {
                 VStack(spacing: 0) {
                     AccountCard(on: now == "account")
@@ -47,7 +47,7 @@ private struct AccountCard: View {
             HStack(spacing: 12) {
                 PersonAvatar(uid: store.me, name: store.myName.isEmpty ? store.me : store.myName, size: 58)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(store.myName.isEmpty ? "—" : store.myName).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(on ? .white : Theme.text).lineLimit(1)
+                    Text(store.myName.isEmpty ? "—" : store.myName).font(.system(size: 15.5, weight: .medium)).foregroundStyle(on ? .white : Theme.text).lineLimit(1)
                     Text(store.me.isEmpty ? "App 账号 —" : "App 账号 \(store.me)").font(.system(size: 12.5).monospacedDigit()).foregroundStyle(on ? .white.opacity(0.85) : Theme.muted).lineLimit(1)
                     HStack(spacing: 5) {
                         Circle().fill(on ? .white : app.demo ? Theme.warn : Theme.good).frame(width: 6, height: 6)
@@ -122,7 +122,7 @@ private struct SheetFrame<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                 HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.text2).frame(width: 26, height: 26).background(Theme.chip, in: .circle).contentShape(.circle) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help("关闭").accessibilityLabel("关闭") }.padding(.trailing, 14)
             }.frame(height: 50)
             content()

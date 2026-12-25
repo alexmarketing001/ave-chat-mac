@@ -106,7 +106,7 @@ public struct AppHooks: ViewModifier {
     private func key(_ e: NSEvent) -> NSEvent? {
         if e.keyCode == 36 || e.keyCode == 76 { return enter(e) }
         guard e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return e }
-        // 同一次 Esc 只收一层。Esc 有好几处各自在听，先后不固定：别处（右键菜单、资料卡、面板）收过这一下了，这里就到此为止
+        // 同一次 Esc 只收一层。Esc 有好几处各自在听，先后不固定：别处（右键菜单、资料页、面板）收过这一下了，这里就到此为止
         if e.timestamp == MenuCenter.shared.handledKey { return nil }
         guard let app, app.store.phase == .ready, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
         let text = w.firstResponder as? NSTextView
@@ -132,7 +132,7 @@ public struct AppHooks: ViewModifier {
         return nil
     }
     /// 回车。这些层都只是画在窗口上，键盘焦点一直留在后面的聊天输入框里：不拦的话，确认框的「回车确认」轮不到，
-    /// 资料卡、大图、面板盖着时回车还会把看不见的草稿发出去
+    /// 资料页、大图、面板盖着时回车还会把看不见的草稿发出去
     private func enter(_ e: NSEvent) -> NSEvent? {
         guard let app, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
         // 右键菜单已经用掉的那一下（选中了某一项）：到此为止，别再拿它去点确认框
@@ -140,7 +140,7 @@ public struct AppHooks: ViewModifier {
         let text = w.firstResponder as? NSTextView
         if text?.hasMarkedText() == true { return e }
         let ui = app.ui
-        // 单行的框（搜索框、资料卡里的备注）用的是 field editor，回车是它们自己的事，放行
+        // 单行的框（搜索框、资料页里的备注）用的是 field editor，回车是它们自己的事，放行
         switch SettingsLogic.enterMove(confirm: ConfirmCenter.shared.current != nil, covered: ui.profile != nil || ui.viewer != nil || !RowPanelState.shared.stack.isEmpty,
                                        composing: text.map { !$0.isFieldEditor } ?? false, plain: e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty) {
         case .accept: ConfirmCenter.shared.accept(); return nil

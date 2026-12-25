@@ -205,7 +205,7 @@ import ChatCore
         let ui = app.ui, center = MenuCenter.shared
         // 同一次按键已经有一层处理掉了（比如菜单刚被这次 Esc 收起）：吞掉，不再多收一层，也不漏给搜索框
         if e.timestamp == center.handledKey { return true }
-        // 菜单、面板、大图、资料卡、合并转发面板、确认框开着时归它们管；别的窗口（弹出的面板）里的按键也不碰
+        // 菜单、面板、大图、资料页、合并转发面板、确认框开着时归它们管；别的窗口（弹出的面板）里的按键也不碰
         guard e.timestamp != center.passedKey, ui.menu == nil, ui.sheet == nil, ui.viewer == nil, ui.profile == nil, RowPanelState.shared.stack.isEmpty, ConfirmCenter.shared.current == nil,
               ui.tab == .chats, app.store.selected == chat else { return false }
         if let w = e.window, w.sheetParent != nil || w.attachedSheet != nil || !w.canBecomeMain { return false }

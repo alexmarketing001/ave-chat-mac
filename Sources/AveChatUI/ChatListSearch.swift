@@ -1,7 +1,7 @@
 import SwiftUI
 import ChatCore
 
-/// 搜索结果：会话、联系人、消息三段。上下键走的光标在 ChatListState.cursor
+/// 搜索结果：会话、群友、消息三段。上下键走的光标在 ChatListState.cursor
 struct ChatListSearchResults: View {
     @Environment(AppModel.self) private var app
     /// 全部结果；屏幕上先各显示前几个
@@ -25,7 +25,7 @@ struct ChatListSearchResults: View {
                             if results.chats.count < all.chats.count { more("chats", all.chats.count) }
                         }
                         if !results.people.isEmpty {
-                            head("联系人", all.people.count)
+                            head("群友", all.people.count)
                             ForEach(results.people) { p in row(.person(p.id), at) { person(p) } }
                             if results.people.count < all.people.count { more("people", all.people.count) }
                         }
@@ -43,7 +43,7 @@ struct ChatListSearchResults: View {
 
     private func head(_ name: String, _ n: Int, note: String = "") -> some View {
         HStack(spacing: 6) {
-            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text2)
+            Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
             Text("\(n)").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.faint)
             Spacer()
             if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(Theme.faint) }
@@ -68,7 +68,7 @@ struct ChatListSearchResults: View {
         return HStack(spacing: 10) {
             Avatar(name: g.name, key: g.id, path: app.store.mediaPath(g.avatarURL), size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(Self.marked(g.name, query)).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(Self.marked(g.name, query)).font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).lineLimit(1)
                 Text(g.isDirect ? "私聊" : g.memberCount > 0 ? Contacts.memberCount(g.memberCount) : "群聊").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 4)
@@ -84,7 +84,7 @@ struct ChatListSearchResults: View {
         return HStack(spacing: 10) {
             PersonAvatar(uid: p.id, name: p.name, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(Self.marked(name, query)).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(Self.marked(name, query)).font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).lineLimit(1)
                 // 备注盖住了昵称时，把昵称也写出来：按昵称搜到的人不至于看不出为什么命中
                 Text(name != p.name && !p.name.isEmpty ? Self.marked("昵称：\(p.name)", query) : AttributedString(shared > 0 ? "在 \(shared) 个群里见过" : "群友")).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
             }
@@ -98,7 +98,7 @@ struct ChatListSearchResults: View {
             Avatar(name: m.chatName, key: m.chat, path: app.store.mediaPath(g?.avatarURL ?? ""), size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(m.chatName).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(m.chatName).font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).lineLimit(1)
                     if g?.isDirect == true { Tag.demo }
                     Spacer(minLength: 4)
                     Text(Timeline().shortTime(m.at)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.muted).layoutPriority(1)

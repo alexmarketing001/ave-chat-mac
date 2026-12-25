@@ -61,7 +61,7 @@ public enum SheetKind: Identifiable, Equatable {
     /// 群资料侧栏开着没有，停在哪一栏（members / media / files / links）
     public var inspector = false
     public var inspectorTab = "members"
-    /// 弹出的个人资料卡：账号
+    /// 正在看谁的资料（盖满右边内容区的一整页）：账号
     public var profile: String?
     /// 开着的消息右键菜单
     public var menu: MenuTarget?

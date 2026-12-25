@@ -46,7 +46,7 @@ struct RowPanelLayer: View {
                 .background { RoundedRectangle(cornerRadius: 16).fill(Theme.card).shadow(color: .black.opacity(0.22), radius: 24, y: 10) }
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line2, lineWidth: 0.5))
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                // Esc：往回一层，到头了就关。上面还盖着别的层（大图、资料卡、右键菜单、确认框）时让给它们：监听谁先被叫到不固定
+                // Esc：往回一层，到头了就关。上面还盖着别的层（大图、资料页、右键菜单、确认框）时让给它们：监听谁先被叫到不固定
                 .background(KeyCatcher { e in guard e.keyCode == 53, app.ui.viewer == nil, app.ui.profile == nil, app.ui.menu == nil, ConfirmCenter.shared.current == nil else { return false }; state.back(); return true })
                 // 换了群，面板里的东西就对不上了
                 .onChange(of: app.store.selected) { _, now in if now != page.chat { state.close() } }
@@ -62,10 +62,10 @@ struct RowPanelLayer: View {
             VStack(alignment: .leading, spacing: 1) {
                 switch page {
                 case let .relay(c, _):
-                    Text(c.title.isEmpty ? "聊天记录" : c.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(c.title.isEmpty ? "聊天记录" : c.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                     Text("合并转发" + (c.count > 0 ? " · \(c.count) 条" : "")).font(.system(size: 12)).foregroundStyle(Theme.muted)
                 case let .repeats(ms, _):
-                    Text("\(ms.count) 条一样的内容").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("\(ms.count) 条一样的内容").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                     Text("同一段话连着发了很多条，列表里只留了第一条").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
             }
@@ -104,7 +104,7 @@ struct RowPanelLayer: View {
                 ForEach(ms) { m in
                     HStack(spacing: 9) {
                         Button { app.ui.profile = m.senderID } label: { Avatar(name: m.name, key: m.senderID, path: app.store.mediaPath(m.avatarURL), size: 30) }.buttonStyle(.plain)
-                        Text(app.name(of: m.senderID, fallback: m.name)).font(.system(size: 13, weight: .semibold)).foregroundStyle(NameColor.of(m.senderID)).lineLimit(1)
+                        Text(app.name(of: m.senderID, fallback: m.name)).font(.system(size: 13, weight: .medium)).foregroundStyle(NameColor.of(m.senderID)).lineLimit(1)
                         Tag.role(m.role)
                         Spacer()
                         Text(line.clock(m.sentAt)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.faint)
@@ -119,7 +119,7 @@ struct RowPanelLayer: View {
             Avatar(name: name, key: key, path: nil, size: 30)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {
-                    Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(NameColor.of(key)).lineLimit(1)
+                    Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(NameColor.of(key)).lineLimit(1)
                     if !time.isEmpty { Text(time).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.faint) }
                 }
                 body()

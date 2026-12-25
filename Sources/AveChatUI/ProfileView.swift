@@ -1,112 +1,121 @@
 import SwiftUI
 import ChatCore
 
-/// 弹出的个人资料卡：点头像、点名字、点 @ 的人时出来。盖在窗口中间偏上，点外面或按 Esc 关掉
-struct ProfileCardLayer: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var still
-    @State private var shown = false
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .top) {
-                Button(action: close) { Color.black.opacity(shown ? 0.22 : 0).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("关闭资料卡")
-                if let uid = app.ui.profile {
-                    ProfileCard(uid: uid, close: close).id(uid)
-                        .padding(.top, max(56, g.size.height * 0.13)).opacity(shown ? 1 : 0).scaleEffect(shown || still ? 1 : 0.97, anchor: .top)
-                }
-            }.frame(width: g.size.width, height: g.size.height)
-        }
-        .modifier(EscCatcher(action: close))
-        .onAppear { withAnimation(.easeOut(duration: still ? 0 : 0.14)) { shown = true } }
-    }
-    private func close() { app.ui.profile = nil }
-}
-
-private struct ProfileCard: View {
+/// 一个人的资料，占满右边整个内容区：返回、大头像、名字、一排圆按钮，下面几张白卡。
+/// 点消息里的头像和名字、群成员、「查看发送人」、通讯录里的好友，看到的都是这同一页
+struct PersonPage: View {
     @Environment(AppModel.self) private var app
     let uid: String
-    let close: () -> Void
+    /// 从别处点进来的有返回；在通讯录里选中好友时没有
+    var back: (() -> Void)? = nil
     @State private var remark = ""
+    @State private var more = false
     @FocusState private var editing: Bool
 
     var body: some View {
         let store = app.store, local = app.local.data, p = store.people[uid]
         let me = uid == store.me, nick = me && (p?.name ?? "").isEmpty ? store.myName : (p?.name ?? ""), saved = local.remarks[uid] ?? ""
         let name = me && saved.isEmpty && !nick.isEmpty ? nick : app.name(of: uid)
-        // 「当前群」只在聊天页、看着一个群的时候才有
-        let here = app.ui.tab == .chats ? store.group(store.selected).flatMap { $0.isDirect ? nil : $0 } : nil
-        let role: String? = here.flatMap { g -> String? in
-            if me { return g.role }
-            return p?.roles[g.id] ?? store.members[g.id]?.items.first(where: { $0.id == uid })?.role
-        }
-        let shared = Contacts.shared(p, store.groups).count
-        VStack(spacing: 0) {
-            HStack {
-                if !me { IconButton(icon: local.starredPeople.contains(uid) ? "star.fill" : "star", help: local.starredPeople.contains(uid) ? "取消星标（仅本机）" : "星标（仅本机）", size: 30, active: local.starredPeople.contains(uid)) { PersonActions.toggleStar(uid, app) } }
-                Spacer()
-                IconButton(icon: "xmark", help: "关闭", size: 30, action: close)
-            }.padding(.horizontal, 10).padding(.top, 10)
-
-            PersonAvatar(uid: uid, name: nick, size: 76).padding(.top, -14)
-            Text(name).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).padding(.horizontal, 20).padding(.top, 10)
-            HStack(spacing: 5) {
-                if me { Tag(text: "这是你", tone: Theme.accentInk, fill: Theme.accentSoft) }
-                if let role, let here { Tag.role(role) ?? Tag(text: "成员"); Text("在「\(here.name)」").font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1) }
-                if local.blockedPeople.contains(uid) { Tag(text: "已屏蔽", tone: Theme.crit, fill: Theme.crit.opacity(0.12)) }
-            }.padding(.horizontal, 20).padding(.top, 6)
-            if !saved.isEmpty, !nick.isEmpty { Text("昵称：\(nick)").font(.system(size: 12.5)).foregroundStyle(Theme.text2).lineLimit(1).padding(.top, 6) }
-            IDLine(id: uid).padding(.horizontal, 24).padding(.top, 6)
-
+        let starred = local.starredPeople.contains(uid), blocked = local.blockedPeople.contains(uid)
+        let groups: [(group: ChatGroup, role: String)] = me ? Contacts.groups(store.groups, .all).map { ($0, $0.role) } : Contacts.shared(p, store.groups)
+        ScrollView {
             VStack(spacing: 0) {
-                if !me {
-                    HStack(spacing: 8) {
-                        Text("备注").font(.system(size: 13)).foregroundStyle(Theme.text)
-                        Tag.local
-                        TextField("", text: $remark, prompt: Text("没有备注，点这里写").foregroundStyle(Theme.faint)).textFieldStyle(.plain).font(.system(size: 13)).multilineTextAlignment(.trailing).focused($editing).onSubmit(save)
-                        if remark.trimmingCharacters(in: .whitespaces) != saved { Button("保存", action: save).buttonStyle(.plain).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accentInk) }
-                    }.padding(.horizontal, 12).frame(height: 38)
-                    Rectangle().fill(Theme.line).frame(height: 0.5).padding(.leading, 12)
-                }
-                HStack {
-                    Text(me ? "你在的群" : "共同的群").font(.system(size: 13)).foregroundStyle(Theme.text)
-                    Spacer()
-                    Text(me ? "\(Contacts.groups(store.groups, .all).count) 个" : shared > 0 ? "\(shared) 个" : "—").font(.system(size: 13)).foregroundStyle(Theme.muted)
-                }.padding(.horizontal, 12).frame(height: 38)
-                Rectangle().fill(Theme.line).frame(height: 0.5).padding(.leading, 12)
-                HStack {
-                    Text("最后发言").font(.system(size: 13)).foregroundStyle(Theme.text)
-                    Spacer()
-                    Text(Contacts.when(p?.lastSeenAt ?? 0)).font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.muted)
-                }.padding(.horizontal, 12).frame(height: 38)
-            }.background(Theme.canvas, in: .rect(cornerRadius: 12)).padding(.horizontal, 16).padding(.top, 14)
+                PersonAvatar(uid: uid, name: nick, size: 108).padding(.top, 26)
+                HStack(spacing: 6) {
+                    Text(name).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    if starred { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(Color(red: 0.96, green: 0.68, blue: 0.10)).help("星标（仅本机）") }
+                }.padding(.top, 14)
+                Text(under(me: me, nick: nick, saved: saved, blocked: blocked, seen: p?.lastSeenAt ?? 0)).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).padding(.top, 4)
 
-            VStack(spacing: 8) {
-                if !me {
-                    HStack(spacing: 8) {
-                        wide("发消息", "bubble.left.fill", primary: true) { PersonActions.message(uid, app) }
-                        wide("@TA", "at", primary: false) { PersonActions.mention(uid, app) }
+                HStack(spacing: 20) {
+                    if me { RoundAction(icon: "doc.on.doc.fill", title: "复制账号") { PersonActions.copyID(uid, app) } } else {
+                        RoundAction(icon: "bubble.left.fill", title: "发消息") { PersonActions.message(uid, app) }
+                        RoundAction(icon: "at", title: "@TA") { PersonActions.mention(uid, app) }
+                        RoundAction(icon: blocked ? "hand.raised.slash.fill" : "minus.circle.fill", title: blocked ? "取消屏蔽" : "屏蔽") { PersonActions.toggleBlock(uid, app) }
+                        RoundAction(icon: "ellipsis", title: "更多") { more.toggle() }.moreAnchor()
                     }
-                } else {
-                    wide("复制账号", "doc.on.doc", primary: false) { PersonActions.copyID(uid, app) }
+                }.padding(.top, 20)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    field("账号") {
+                        Button { PersonActions.copyID(uid, app) } label: { Text(uid).font(.system(size: 14)).foregroundStyle(Theme.accentInk).lineLimit(1).truncationMode(.middle).contentShape(.rect) }.buttonStyle(.plain).help("点一下复制")
+                    }
+                    if !me {
+                        CardLine(inset: 16)
+                        field("备注", tag: .local) {
+                            HStack(spacing: 8) {
+                                TextField("", text: $remark, prompt: Text("没有备注，点这里写").foregroundStyle(Theme.faint)).textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(Theme.text).focused($editing).onSubmit(save).onExitCommand { remark = saved; editing = false }
+                                if remark.trimmingCharacters(in: .whitespaces) != saved { Button("保存", action: save).buttonStyle(.plain).font(.system(size: 13.5)).foregroundStyle(Theme.accentInk) }
+                            }
+                        }
+                    }
+                }.whiteCard().padding(.top, 24)
+
+                if !me, Contacts.direct(with: uid, store.groups) == nil {
+                    Button { app.demoOnly("加好友") } label: {
+                        HStack(spacing: 8) { Text("加为好友").font(.system(size: 14)).foregroundStyle(Theme.accentInk); Tag.demo; Spacer() }.padding(.horizontal, 16).frame(height: 44).contentShape(.rect)
+                    }.buttonStyle(.plain).whiteCard().padding(.top, 14)
                 }
-                Button { PersonActions.showFull(uid, app) } label: {
-                    HStack(spacing: 4) { Text("查看完整资料"); Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)) }.font(.system(size: 13)).foregroundStyle(Theme.accentInk).frame(maxWidth: .infinity).frame(height: 30).contentShape(.rect)
-                }.buttonStyle(.plain)
-            }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
+
+                Text(me ? "我在的群" : "共同的群").font(.system(size: 13.5)).foregroundStyle(Theme.text).padding(.horizontal, 16).frame(height: 32).background(Theme.card, in: .capsule).shadow(color: .black.opacity(0.07), radius: 8, y: 2).padding(.top, 24)
+                VStack(spacing: 0) {
+                    if groups.isEmpty { Text("还没有见到和 TA 共同的群").font(.system(size: 13.5)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).frame(height: 52) }
+                    ForEach(Array(groups.enumerated()), id: \.element.group.id) { i, it in
+                        if i > 0 { CardLine(inset: 62) }
+                        CardRow(height: 54, action: { app.ui.profile = nil; app.open(it.group.id) }) {
+                            Avatar(name: it.group.name, key: it.group.id, path: store.mediaPath(it.group.avatarURL), size: 36)
+                            Text(it.group.name).font(.system(size: 14)).foregroundStyle(Theme.text).lineLimit(1)
+                            Spacer(minLength: 8)
+                            if let t = Tag.role(it.role) { t }
+                        }
+                    }
+                }.whiteCard().padding(.top, 14)
+            }
+            .frame(maxWidth: 620).padding(.horizontal, 24).padding(.bottom, 40).frame(maxWidth: .infinity)
         }
-        .frame(width: 340)
-        // 阴影只给底板：直接加在整张卡上，里面的头像、灰底块也会各自带一圈影子
-        .background { RoundedRectangle(cornerRadius: 14).fill(Theme.card).shadow(color: .black.opacity(0.22), radius: 26, y: 10) }
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line, lineWidth: 0.5))
-        // 点卡片本身不算「点外面」
-        .contentShape(.rect).onTapGesture { editing = false }
+        .scrollIndicators(.never)
+        .overlay(alignment: .topLeading) {
+            if let back {
+                Button(action: back) { Image(systemName: "chevron.left").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(width: 36, height: 36).background(Theme.card, in: .circle).shadow(color: .black.opacity(0.09), radius: 8, y: 2).contentShape(.circle) }
+                    .buttonStyle(.plain).help("返回（Esc）").accessibilityLabel("返回").padding(.leading, 14).padding(.top, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.page)
+        .moreMenu(isPresented: $more, width: 220) {
+            MoreRow(icon: starred ? "star.slash" : "star", title: starred ? "取消星标" : "星标", tag: .local) { more = false; PersonActions.toggleStar(uid, app) }
+            MoreRow(icon: "doc.on.doc", title: "复制账号") { more = false; PersonActions.copyID(uid, app) }
+            MoreRow(icon: "exclamationmark.bubble", title: "举报", tag: .demo) { more = false; app.demoOnly("举报") }
+        }
         .onAppear { remark = saved }
+        .onChange(of: saved) { _, s in if !editing { remark = s } }
+    }
+    private func under(me: Bool, nick: String, saved: String, blocked: Bool, seen: Int) -> String {
+        if me { return "这是你" }
+        var a: [String] = []
+        if blocked { a.append("已屏蔽（仅本机）") }
+        if !saved.isEmpty, !nick.isEmpty { a.append("昵称：\(nick)") }
+        if seen > 0 { a.append("最后发言 \(Contacts.when(seen))") }
+        return a.isEmpty ? "还没有见到 TA 发言" : a.joined(separator: " · ")
     }
     private func save() { PersonActions.saveRemark(uid, remark, app); remark = app.local.data.remarks[uid] ?? ""; editing = false }
-    private func wide(_ title: String, _ icon: String, primary: Bool, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
-            HStack(spacing: 6) { Image(systemName: icon).font(.system(size: 12.5, weight: .medium)); Text(title).font(.system(size: 13.5, weight: .semibold)) }
-                .foregroundStyle(primary ? .white : Theme.accentInk).frame(maxWidth: .infinity).frame(height: 36).background(primary ? Theme.accentSolid : Theme.accentSoft, in: .rect(cornerRadius: 10)).contentShape(.rect)
-        }.buttonStyle(.plain)
+    private func field<V: View>(_ label: String, tag: Tag? = nil, @ViewBuilder _ value: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 5) { HStack(spacing: 6) { Text(label).font(.system(size: 12.5)).foregroundStyle(Theme.muted); if let tag { tag } }; value() }
+            .padding(.horizontal, 16).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// 白色圆按钮 + 下面一行字
+private struct RoundAction: View {
+    let icon: String, title: String
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 17)).foregroundStyle(Theme.text).frame(width: 50, height: 50).background(hover ? Theme.hover : Theme.card, in: .circle).shadow(color: .black.opacity(0.07), radius: 9, y: 3)
+                Text(title).font(.system(size: 13)).foregroundStyle(Theme.text).lineLimit(1)
+            }.frame(minWidth: 56).contentShape(.rect)
+        }.buttonStyle(.plain).onHover { hover = $0 }.accessibilityLabel(title)
+    }
+}
+private extension View { func whiteCard() -> some View { background(Theme.card).clipShape(.rect(cornerRadius: 18)) } }

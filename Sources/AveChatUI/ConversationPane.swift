@@ -80,16 +80,16 @@ struct ConversationPane: View {
         if let e = c.error ?? (probe("probe.error") ? "服务器暂时没有回应（示例）" : nil) {
             note {
                 Image(systemName: "exclamationmark.icloud").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.warn)
-                Text(group.isDirect ? "这个会话的消息没有取到" : "这个群的消息没有取到").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(group.isDirect ? "这个会话的消息没有取到" : "这个群的消息没有取到").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
                 Text("原因：\(e)").font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-                Button { Task { await store.loadLatest(group.id) } } label: { Text("重试").font(.system(size: 13, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 18).frame(height: 30).background(Theme.accent, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).padding(.top, 4)
+                Button { Task { await store.loadLatest(group.id) } } label: { Text("重试").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 18).frame(height: 30).background(Theme.accent, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).padding(.top, 4)
             }
         } else if !c.loaded {
             ProgressView().controlSize(.small).padding(12).glass(Circle()).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if rows.isEmpty {
             note {
                 Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.faint)
-                Text(group.isDirect ? "还没有聊过" : "这个群还没有消息").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(group.isDirect ? "还没有聊过" : "这个群还没有消息").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
                 Text(store.canWrite ? "在下面写一句，打个招呼" : "有人发言后会出现在这里").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
             }
         } else {
@@ -130,7 +130,7 @@ struct ConversationPane: View {
         .overlay(alignment: .bottomTrailing) {
             if !atBottom {
                 Button { toEnd += 1 } label: {
-                    HStack(spacing: 6) { if fresh > 0 { Text("\(fresh) 条新消息").font(.system(size: 12.5, weight: .semibold)) }; Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)) }
+                    HStack(spacing: 6) { if fresh > 0 { Text("\(fresh) 条新消息").font(.system(size: 12.5, weight: .medium)) }; Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)) }
                         .foregroundStyle(fresh > 0 ? Theme.accentInk : Theme.text2).padding(.horizontal, fresh > 0 ? 15 : 0).frame(minWidth: 40, minHeight: 40).contentShape(.capsule)
                 }
                 .buttonStyle(.plain).glass(Capsule()).padding(.trailing, 14).padding(.bottom, bottomInset + 8).help("回到最新").accessibilityLabel(fresh > 0 ? "回到最新，有 \(fresh) 条新消息" : "回到最新")
@@ -157,7 +157,7 @@ struct ConversationPane: View {
     private var dropHint: some View {
         VStack(spacing: 8) {
             Image(systemName: "photo.on.rectangle.angled").font(.system(size: 30, weight: .light)).foregroundStyle(Theme.accent)
-            Text(store.canWrite ? "松手，把图片放进待发区" : "现在是只读，不能发图片").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
+            Text(store.canWrite ? "松手，把图片放进待发区" : "现在是只读，不能发图片").font(.system(size: 14, weight: .regular)).foregroundStyle(Theme.text)
             if store.canWrite { Text("一次最多 \(PendingImage.maxCount) 张，点发送才会发出去").font(.system(size: 12)).foregroundStyle(Theme.muted) }
         }
         .padding(.horizontal, 30).padding(.vertical, 24).glass(RoundedRectangle(cornerRadius: 18))

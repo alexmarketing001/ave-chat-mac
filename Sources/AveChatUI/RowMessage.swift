@@ -87,7 +87,7 @@ struct MessageRow: View {
                 else { Avatar(name: m.name, key: m.senderID, path: path, size: RowStyle.avatar) }
             } else {
                 let c = RowAvatar.colors(m.senderID)
-                Text(RowAvatar.letter(m.name)).font(.system(size: RowStyle.avatar * 0.38, weight: .semibold)).foregroundStyle(c.ink).frame(width: RowStyle.avatar, height: RowStyle.avatar).background(c.bg, in: .circle)
+                Text(RowAvatar.letter(m.name)).font(.system(size: RowStyle.avatar * 0.38, weight: .medium)).foregroundStyle(c.ink).frame(width: RowStyle.avatar, height: RowStyle.avatar).background(c.bg, in: .circle)
             }
         }.buttonStyle(.plain).help("看 \(m.name) 的资料").accessibilityLabel("\(m.name) 的头像")
     }
@@ -101,7 +101,7 @@ struct MessageRow: View {
         .alignmentGuide(.trailing) { mine ? $0[.trailing] : $0[.leading] - 10 }.alignmentGuide(.leading) { mine ? $0[.trailing] + 10 : $0[.leading] }
     }
     private func nameLine(_ ink: Color) -> some View {
-        HStack(spacing: 5) { Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1); Tag.role(m.role) }.contentShape(.rect)
+        HStack(spacing: 5) { Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).lineLimit(1); Tag.role(m.role) }.contentShape(.rect)
     }
     /// 不套气泡的内容上面，名字放在一个小胶囊里（直接写在聊天背景上看不清）
     private var namePill: some View {
@@ -198,7 +198,7 @@ struct ReactionBar: View {
                 Button { app.local.toggleReaction(chat, seq, r.emoji) } label: {
                     HStack(spacing: 3) {
                         Text(r.emoji).font(.system(size: 13))
-                        Text("\(r.count)").font(.system(size: 11.5, weight: .semibold).monospacedDigit()).foregroundStyle(r.mine ? Color.white : style == .floating ? Theme.text2 : Theme.accentInk)
+                        Text("\(r.count)").font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(r.mine ? Color.white : style == .floating ? Theme.text2 : Theme.accentInk)
                     }
                     .padding(.leading, 6).padding(.trailing, 8).frame(height: 24)
                     .background(r.mine ? AnyShapeStyle(Theme.accent) : style == .floating ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Theme.accent.opacity(0.13)), in: .capsule)

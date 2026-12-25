@@ -1,20 +1,14 @@
 import SwiftUI
 import ChatCore
 
-/// 中间一栏（通讯录页）：搜索、固定项、按拼音首字母排的群友、右侧字母索引。
-/// 接口里没有「好友」：这里列的是「见过的人」（消息里出现过的、成员列表里取到的），底部有一句说明
+/// 中间一栏（通讯录页）：搜索、固定项、按拼音首字母排的好友、右侧字母索引。
+/// 只列好友，群里见过的人不算。接口还没有好友关系，所以正式站上现在是空的；演示数据里有私聊的那几个人当作好友
 struct ContactsPane: View {
     @Environment(AppModel.self) private var app
     @State private var query = ""
-    @State private var warming = false
     /// 刚在这一栏里点的人：那一行就在眼前，滚过去可以带动画
     @State private var picked: String?
-    /// 这一栏出来时已经选好了人，但成员还没补完：补完后再滚一次（只滚这一次）
-    @State private var scrollPending = false
     @FocusState private var searching: Bool
-    /// 一次最多去几个群取成员：通讯录只是顺带补人，不为它把所有群翻一遍
-    private static let batch = 8
-
     private enum Line: Identifiable {
         case letter(String), person(Contacts.Entry)
         var id: String { switch self { case let .letter(l): return "sec-\(l)"; case let .person(e): return e.id } }
@@ -22,12 +16,12 @@ struct ContactsPane: View {
 
     var body: some View {
         let store = app.store, local = app.local.data
-        let all = Contacts.entries(people: store.people, remarks: local.remarks, me: store.me, groups: Contacts.groupIDs(store.groups))
+        let all = Contacts.entries(people: Contacts.friends(store.people, store.groups), remarks: local.remarks, me: store.me, groups: Contacts.groupIDs(store.groups))
         let sections = Contacts.sections(Contacts.filter(all, query))
         let lines = sections.flatMap { s in [Line.letter(s.letter)] + s.items.map(Line.person) }
         let plain = query.trimmingCharacters(in: .whitespaces).isEmpty
         VStack(spacing: 0) {
-            Text("通讯录").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).frame(height: 52)
+            Text("通讯录").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(height: 52)
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 TextField("", text: $query, prompt: Text("搜索名字、备注、账号").foregroundStyle(Theme.faint)).textFieldStyle(.plain).font(.system(size: 13.5)).focused($searching).onExitCommand { query = ""; searching = false }
@@ -39,20 +33,21 @@ struct ContactsPane: View {
                         if plain { fixedItems.padding(.bottom, 4) }
                         ForEach(lines) { line in
                             switch line {
-                            case let .letter(l): Text(l).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).frame(height: 24)
+                            case let .letter(l): Text(l).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).frame(height: 24)
                             case let .person(e): PersonRow(entry: e) { picked = e.id }
                             }
                         }
-                        if lines.isEmpty { Text(plain ? "还没有见过别的人" : "没有找到「\(query)」").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 28).padding(.bottom, 6) }
-                        footer(plain ? all.count : lines.count - sections.count, plain)
+                        if !plain, lines.isEmpty { Text("没有找到「\(query)」").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 28) }
+                        if plain, all.isEmpty { noFriends }
+                        if plain, !all.isEmpty { Text(verbatim: "\(all.count) 位好友").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 16) }
                     }.padding(.leading, 6).padding(.trailing, 20).padding(.bottom, 70)
                 }
                 // 右边让给字母索引：这一栏不显示系统滚动条（两条叠在同一个位置会互相挡）
                 .scrollIndicators(.never)
                 .overlay(alignment: .trailing) {
-                    if plain, sections.count > 1 { LetterIndex(present: sections.map(\.letter)) { l in proxy.scrollTo("sec-\(l)", anchor: .top) }.padding(.trailing, 2).padding(.bottom, 66) }
+                    if plain, sections.count > 5 { LetterIndex(present: sections.map(\.letter)) { l in proxy.scrollTo("sec-\(l)", anchor: .top) }.padding(.trailing, 2).padding(.bottom, 66) }
                 }
-                // 从资料卡点「查看完整资料」、星标页点人过来时，列表滚到那个人。那一行多半还没生成（懒加载），带动画的滚动对它不起作用，所以直接跳过去；
+                // 从别处选好了人过来时，列表滚到那个人。那一行多半还没生成（懒加载），带动画的滚动对它不起作用，所以直接跳过去；
                 // 只有在这一栏里自己点的才带动画
                 .onChange(of: app.ui.contact) { _, c in
                     guard let c, !Contacts.fixed.contains(c) else { return }
@@ -62,13 +57,10 @@ struct ContactsPane: View {
                 // 改了备注，这个人会换到别的字母下面：跟过去
                 .onChange(of: app.local.data.remarks) { if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } }
                 // 切到通讯录页的同时就选好了人：那时这一栏还没出来，上面那句收不到
-                .onAppear { if let c = app.ui.contact, !Contacts.fixed.contains(c) { scrollPending = true; proxy.scrollTo(c, anchor: .center) } }
-                // 上面那次滚的时候列表里只有发过言的几十个人，成员补进来后位置就不对了：补完再滚一次。
-                // 用一次性的标记：之后手动点「再从群成员里取一些」不能把列表拽回选中的人
-                .onChange(of: warming) { _, w in if !w, scrollPending { scrollPending = false; if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } } }
+                .onAppear { if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } }
             }
         }
-        .task { await warmUp(); ContactsSeed.run(app) }
+        .task { ContactsSeed.run(app) }
     }
 
     private var fixedItems: some View {
@@ -81,34 +73,12 @@ struct ContactsPane: View {
         }
     }
 
-    private func footer(_ n: Int, _ plain: Bool) -> some View {
-        let waiting = pending()
-        return VStack(spacing: 6) {
-            if n > 0 { Text(verbatim: plain ? "共 \(n) 人" : "找到 \(n) 人").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted) }
-            Text("来自你所在的群里见过的人：发过言的、成员列表里取到的。接口里没有好友关系").font(.system(size: 11.5)).foregroundStyle(Theme.faint).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            if warming { ProgressView().controlSize(.small).padding(.top, 2) }
-            else if plain, !waiting.isEmpty { Button("再从群成员里取一些") { Task { await load(waiting) } }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accentInk).padding(.top, 2) }
-        }.padding(.horizontal, 24).padding(.top, 18).padding(.bottom, 8).frame(maxWidth: .infinity)
-    }
-
-    /// 还能去取成员的群：先是一页都没取过的，再是还有下一页的
-    private func pending() -> [(id: String, more: Bool)] {
-        let store = app.store, gs = Contacts.groups(store.groups, .all)
-        let fresh = gs.filter { store.members[$0.id]?.loaded != true && store.members[$0.id]?.error == nil }.map { (id: $0.id, more: false) }
-        let more = gs.filter { store.members[$0.id]?.hasMore == true }.map { (id: $0.id, more: true) }
-        return Array((fresh + more).prefix(Self.batch))
-    }
-    /// 进通讯录时顺带取几个群的第一页成员（只读），不然列表里只有刚好发过言的人
-    private func warmUp() async {
-        let list = pending().filter { !$0.more }
-        // 没有要补的（以前进来时已经取过）：不会再有「补完」那一下，标记不留着
-        if list.isEmpty { scrollPending = false }
-        await load(list)
-    }
-    private func load(_ list: [(id: String, more: Bool)]) async {
-        guard !warming, !list.isEmpty else { return }
-        warming = true; defer { warming = false }
-        for g in list { if Task.isCancelled { return }; await app.store.loadMembers(g.id, more: g.more) }
+    private var noFriends: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "person.2").font(.system(size: 24, weight: .light)).foregroundStyle(Theme.faint)
+            Text("还没有好友").font(.system(size: 13.5)).foregroundStyle(Theme.text2).padding(.top, 2)
+            Text("加好友还没有接口。群里的人，点头像就能看资料").font(.system(size: 12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }.padding(.horizontal, 28).padding(.top, 34).frame(maxWidth: .infinity)
     }
 }
 
@@ -123,7 +93,7 @@ private struct FixedRow: View {
         Button { app.ui.contact = id } label: {
             HStack(spacing: 11) {
                 Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).frame(width: 36, height: 36).background(tint, in: .rect(cornerRadius: 10))
-                Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(on ? .white : Theme.text)
+                Text(title).font(.system(size: 14, weight: .regular)).foregroundStyle(on ? .white : Theme.text)
                 if demo { Tag(text: "演示", tone: on ? .white : Theme.warn, fill: on ? .white.opacity(0.2) : Theme.warnSoft) }
                 Spacer(minLength: 0)
                 if !count.isEmpty { Text(count).font(.system(size: 12.5).monospacedDigit()).foregroundStyle(on ? .white.opacity(0.85) : Theme.muted) }
@@ -133,7 +103,7 @@ private struct FixedRow: View {
     }
 }
 
-/// 群友的一行：头像 36 + 显示名 + 一行灰字
+/// 好友的一行：头像 36 + 显示名 + 一行灰字
 private struct PersonRow: View {
     @Environment(AppModel.self) private var app
     let entry: Contacts.Entry
@@ -180,7 +150,7 @@ private struct LetterIndex: View {
         VStack(spacing: 0) {
             ForEach(Contacts.letters, id: \.self) { l in
                 Button { if let t = nearest(l) { go(t) } } label: {
-                    Text(l).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(held == l ? .white : present.contains(l) ? Theme.accentInk : Theme.faint.opacity(0.55))
+                    Text(l).font(.system(size: 9.5, weight: .medium)).foregroundStyle(held == l ? .white : present.contains(l) ? Theme.accentInk : Theme.faint.opacity(0.55))
                         .frame(width: 16, height: Self.step).background(held == l ? Theme.accent : .clear, in: .circle).contentShape(.rect)
                 }.buttonStyle(.plain).accessibilityLabel(l)
             }
@@ -201,12 +171,12 @@ struct ContactDetail: View {
     var body: some View {
         Group {
             switch app.ui.contact {
-            case nil: EmptyNote(icon: "person.crop.circle", title: "选一个联系人", detail: "左边选一个人看资料，或者看你的群聊、星标联系人、收藏的消息")
+            case nil: EmptyNote(icon: "person.crop.circle", title: "选一位好友", detail: "左边选一位好友看资料，或者看你的群聊、星标联系人、收藏的消息")
             case "groups": ContactsGroupsPage()
             case "starred": ContactsStarredPage()
             case "saved": ContactsSavedPage()
             case "new": ContactsNewPage()
-            case let uid?: ContactsPersonPage(uid: uid).id(uid)
+            case let uid?: PersonPage(uid: uid).id(uid)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
     }

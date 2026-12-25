@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import ChatCore
 
-/// 对一个人能做的事。通讯录的资料页、弹出的资料卡、群资料里的成员都走这里，行为才一致
+/// 对一个人能做的事。资料页、群资料里的成员都走这里，行为才一致
 @MainActor enum PersonActions {
     /// 发消息：真接口现在只有群；演示数据里有这个人的私聊就打开，没有就说明是演示
     static func message(_ uid: String, _ app: AppModel) {
@@ -27,8 +27,6 @@ import ChatCore
         ComposerMemory.draft(gid, store: store).mentions.add(name: nick, id: uid)
     }
     static func copyID(_ uid: String, _ app: AppModel) { app.copy(uid); app.toast("账号已复制") }
-    /// 切到通讯录页并选中这个人
-    static func showFull(_ uid: String, _ app: AppModel) { app.ui.profile = nil; app.ui.tab = .contacts; app.ui.contact = uid }
     static func toggleStar(_ uid: String, _ app: AppModel) {
         app.local.data.starredPeople.formSymmetricDifference([uid])
         if app.local.data.starredPeople.contains(uid) { app.localOnly("星标") } else { app.toast("已取消星标") }
@@ -68,7 +66,7 @@ struct GroupTitle<Trailing: View>: View {
     let text: String
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
-        HStack(spacing: 6) { Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted); trailing(); Spacer(minLength: 0) }.padding(.horizontal, 14)
+        HStack(spacing: 6) { Text(text).font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.muted); trailing(); Spacer(minLength: 0) }.padding(.horizontal, 14)
     }
 }
 extension GroupTitle where Trailing == EmptyView { init(_ text: String) { self.init(text: text) { EmptyView() } } }
@@ -111,7 +109,7 @@ struct PillTabs: View {
         HStack(spacing: 4) {
             ForEach(items, id: \.id) { it in
                 let on = selection == it.id
-                Button { selection = it.id } label: { Text(it.title).font(.system(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? .white : Theme.text2).padding(.horizontal, 11).frame(height: 28).background(on ? Theme.accentSolid : Theme.chip, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
+                Button { selection = it.id } label: { Text(it.title).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? .white : Theme.text2).padding(.horizontal, 11).frame(height: 28).background(on ? Theme.accentSolid : Theme.chip, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
             }
         }
     }

@@ -40,6 +40,14 @@ import Testing
         #expect(Contacts.letters.count == 27 && Contacts.letters.first == "A" && Contacts.letters.last == "#")
     }
 
+    @Test func 通讯录只有好友群里见过的人不算() {
+        let seen = people([person("u1", "周一"), person("u2", "Bob")])
+        #expect(Contacts.friends(seen, [group("g1"), group("g2")]).isEmpty, "没有私聊就没有好友，哪怕在群里见过")
+        let f = Contacts.friends(seen, [group("g1"), group("d1", direct: "u2"), group("d2", direct: "u9")])
+        #expect(Set(f.keys) == ["u2", "u9"] && f["u2"]?.name == "Bob")
+        #expect(f["u9"]?.name == "示例群 d2", "还没见过 TA 的消息：先用会话的名字")
+    }
+
     // ---- 列表 ----
     @Test func 列表不含自己按拼音排备注优先() {
         let all = people([person("me", "我自己"), person("u1", "周一"), person("u2", "Bob"), person("u3", "阿甲"), person("u4", "9527"), person("u5", "")])

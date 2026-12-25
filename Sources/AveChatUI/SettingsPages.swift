@@ -184,7 +184,7 @@ struct AccountPage: View {
         SettingsScaffold(title: "我的账号") {
             VStack(spacing: 6) {
                 PersonAvatar(uid: store.me, name: store.myName.isEmpty ? store.me : store.myName, size: 84)
-                Text(store.myName.isEmpty ? "—" : store.myName).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text).padding(.top, 6)
+                Text(store.myName.isEmpty ? "—" : store.myName).font(.system(size: 19, weight: .medium)).foregroundStyle(Theme.text).padding(.top, 6)
                 HStack(spacing: 6) {
                     Circle().fill(app.demo ? Theme.warn : Theme.good).frame(width: 6, height: 6)
                     Text(ConnectionText.short(app)).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
@@ -231,7 +231,7 @@ struct AboutBody: View {
     var body: some View {
         VStack(spacing: 5) {
             LogoTile(size: compact ? 62 : 76).padding(.bottom, 8)
-            HStack(spacing: 7) { Text("Ave 群聊").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text); Tag(text: "内部试用版", tone: Theme.accentInk, fill: Theme.accentSoft) }
+            HStack(spacing: 7) { Text("Ave 群聊").font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.text); Tag(text: "内部试用版", tone: Theme.accentInk, fill: Theme.accentSoft) }
             Text("Mac 版 · 版本 \(SettingsLogic.version(Bundle.main.infoDictionary))").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
         }.frame(maxWidth: .infinity).padding(.top, compact ? 0 : 4)
         SettingsSection(title: "这是什么") {

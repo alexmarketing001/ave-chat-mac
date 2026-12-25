@@ -20,6 +20,8 @@ enum Theme {
     static var accentSolid: Color { let a = accents[accentName] ?? accents["indigo"]!; return accentName == "indigo" ? accent : c(a.2, a.2) }
     static var accentSoft: Color { accent.opacity(0.14) }
     /// 最左边那一条分组栏、聊天背景的底色
+    /// 资料页的底色：上面放白卡
+    static let page = c(0xefeff4, 0x111216)
     static let rail = c(0xeceef3, 0x141519), wall = c(0xe4e7f2, 0x0f1014), wallInk = c(0x5b64c9, 0x8d93e8)
     static let card = c(0xffffff, 0x1a1b20), canvas = c(0xf6f7fa, 0x111216), field = c(0xffffff, 0x1a1b20)
     static let line = c(0xe9ebf0, 0x27282f), line2 = c(0xdcdfe7, 0x34353e)

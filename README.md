@@ -21,7 +21,7 @@
 
 ## 数字
 
-| 13 MB | 0.33 秒 | 9.5 毫秒 | 307 项 |
+| 13 MB | 0.33 秒 | 9.5 毫秒 | 310 项 |
 | :---: | :---: | :---: | :---: |
 | 应用本体大小 | 启动到出现窗口 | 5000 条消息的群里，滚动每帧 | 自动测试 |
 
@@ -46,11 +46,11 @@
 <table>
   <tr>
     <td width="50%"><img src="docs/images/readme/mention.jpg" alt="@ 选人"><br><b>@ 群成员</b><br><sub>边打边搜，回车确认</sub></td>
-    <td width="50%"><img src="docs/images/readme/search.jpg" alt="搜索"><br><b>⌘K 搜索</b><br><sub>会话、联系人、消息一起搜</sub></td>
+    <td width="50%"><img src="docs/images/readme/search.jpg" alt="搜索"><br><b>⌘K 搜索</b><br><sub>会话、群友、消息一起搜</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/readme/info.jpg" alt="群资料"><br><b>群资料</b><br><sub>成员、图片和视频、文件、链接</sub></td>
-    <td><img src="docs/images/readme/contacts.jpg" alt="通讯录"><br><b>通讯录</b><br><sub>按拼音分组，带字母索引和备注</sub></td>
+    <td><img src="docs/images/readme/contacts.jpg" alt="通讯录"><br><b>通讯录</b><br><sub>好友列表；点头像看整页资料</sub></td>
   </tr>
 </table>
 

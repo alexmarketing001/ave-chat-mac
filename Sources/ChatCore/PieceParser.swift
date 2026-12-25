@@ -58,7 +58,8 @@ enum PieceParser {
         if business == "group_create" { let who = d["opUser"].zh.trimmed; return .tip(who.isEmpty ? "群已创建" : "\(who) 创建了群") }
         // App 卡片的内容在 data 里（个别旧格式在 payload 或直接摊在顶层）
         let b = d["data"].isObject ? d["data"] : d["payload"].isObject ? d["payload"] : d
-        if business == "ave_sticker" { let u = b["url"].text.isEmpty ? d["url"].text : b["url"].text; return .sticker(url: u, width: max(0, b["width"].number ?? 0), height: max(0, b["height"].number ?? 0)) }
+        // 用户自己添加的表情：顶层直接是 type / sticker_id / url / width / height，没有 businessID
+        if business == "ave_sticker" || (business.isEmpty && type == "sticker" && !b["url"].text.isEmpty) { let u = b["url"].text.isEmpty ? d["url"].text : b["url"].text; return .sticker(url: u, width: max(0, b["width"].number ?? 0), height: max(0, b["height"].number ?? 0)) }
         if let t = tip(type, d, desc) { return .tip(t) }
         let made: Piece?
         switch type {

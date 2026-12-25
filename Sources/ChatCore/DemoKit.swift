@@ -155,6 +155,10 @@ enum DemoMsg {
         let t = tags.map { #"{"text":{"zh":\#(esc($0)),"en":\#(esc($0))}}"# }.joined(separator: ",")
         return custom(#"{"businessID":"ave_card_v2","type":"template","ver":1,"summary":{"zh":\#(esc("[信号] \(title)")),"en":\#(esc("[Signal] \(title)"))},"data":{"content":{"badge":[{"text":{"zh":\#(esc(badge)),"en":\#(esc(badge))},"color":"green"}],"title":{"zh":\#(esc(title)),"en":\#(esc(title))},"body":{"zh":\#(esc(body)),"en":\#(esc(body))},"tags":[\#(t)]},"allowForward":true}}"#, "[信号] \(title)")
     }
+    /// 用户自己添加的表情：和下面那种不同，顶层直接放内容、没有 businessID
+    static func ownSticker(_ name: String, size: Int = 240) -> J {
+        custom(#"{"version":1,"type":"sticker","sticker_id":"demo-\#(name)","url":"\#(media)/sticker-\#(name)_\#(size)x\#(size).png","width":\#(size),"height":\#(size),"is_gif":false}"#, "[表情包]")
+    }
     static func sticker(_ name: String, size: Int = 240) -> J {
         custom(#"{"summary":"[表情包]","ver":1,"data":{"url":"\#(media)/sticker-\#(name)_\#(size)x\#(size).png","width":\#(size),"stickerId":"demo_\#(name)","height":\#(size),"isGif":false},"businessID":"ave_sticker"}"#, "[表情包]")
     }

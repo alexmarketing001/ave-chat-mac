@@ -70,7 +70,7 @@ struct QuickReplyPanel: View {
         let list = app.local.data.quickReplies
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text("常用话术").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("常用话术").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
                 Tag.local
                 Spacer()
                 if !list.isEmpty { Text("\(list.count) 条").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.muted) }
@@ -87,7 +87,7 @@ struct QuickReplyPanel: View {
                 if !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, new.isEmpty {
                     Button { save(current) } label: { Text("存下输入框里的").font(.system(size: 12)).foregroundStyle(Theme.accentInk).padding(.horizontal, 8).frame(height: 24).background(Theme.accentSoft, in: .capsule) }.buttonStyle(.plain)
                 } else {
-                    Button { save(new) } label: { Text("保存").font(.system(size: 12, weight: .medium)).foregroundStyle(new.isEmpty ? Theme.faint : .white).padding(.horizontal, 10).frame(height: 24).background(new.isEmpty ? Theme.chip : Theme.accent, in: .capsule) }.buttonStyle(.plain).disabled(new.isEmpty)
+                    Button { save(new) } label: { Text("保存").font(.system(size: 12, weight: .regular)).foregroundStyle(new.isEmpty ? Theme.faint : .white).padding(.horizontal, 10).frame(height: 24).background(new.isEmpty ? Theme.chip : Theme.accent, in: .capsule) }.buttonStyle(.plain).disabled(new.isEmpty)
                 }
             }.padding(.leading, 12).padding(.trailing, 8).frame(height: 40)
         }
@@ -121,7 +121,7 @@ struct PendingStrip: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Text("待发 \(draft.images.count) 张图片").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
+                Text("待发 \(draft.images.count) 张图片").font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.text2)
                 Text("发送时每张压到 \(limit / 1024) KB 以内").font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
                 Spacer(minLength: 6)
                 Button { draft.images = [] } label: { Text("全部拿掉").font(.system(size: 11.5)).foregroundStyle(Theme.muted).padding(.horizontal, 8).frame(height: 22).background(Theme.chip, in: .capsule) }.buttonStyle(.plain)

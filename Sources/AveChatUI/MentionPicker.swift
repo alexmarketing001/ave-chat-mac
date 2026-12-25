@@ -110,12 +110,12 @@ struct MentionPicker: View {
 
     private var confirm: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("确定要 @所有人 吗？").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("确定要 @所有人 吗？").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
             Text("发出去以后，群里\(memberCount > 0 ? "全部 \(memberCount) 位" : "所有")成员都会收到提醒。").font(.system(size: 12.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer()
                 Button { onConfirmAll(false) } label: { Text("不 @ 了").font(.system(size: 13)).foregroundStyle(Theme.text2).padding(.horizontal, 12).frame(height: 28).background(Theme.chip, in: .capsule) }.buttonStyle(.plain)
-                Button { onConfirmAll(true) } label: { Text("确定（回车）").font(.system(size: 13, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 28).background(Theme.accentSolid, in: .capsule) }.buttonStyle(.plain)
+                Button { onConfirmAll(true) } label: { Text("确定（回车）").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 28).background(Theme.accentSolid, in: .capsule) }.buttonStyle(.plain)
             }
         }.padding(14)
     }
@@ -123,7 +123,7 @@ struct MentionPicker: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text("选择要 @ 的人").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.muted)
+                Text("选择要 @ 的人").font(.system(size: 11.5, weight: .regular)).foregroundStyle(Theme.muted)
                 if loading { ProgressView().controlSize(.mini) }
                 Spacer()
             }.padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 5)
@@ -148,7 +148,7 @@ struct MentionPicker: View {
                 switch o {
                 case .all:
                     Image(systemName: "megaphone.fill").font(.system(size: 12)).foregroundStyle(on ? Theme.accent : .white).frame(width: 28, height: 28).background(on ? .white : Theme.accent, in: .circle)
-                    Text(MentionBook.allName).font(.system(size: 13.5, weight: .medium)).foregroundStyle(on ? .white : Theme.text)
+                    Text(MentionBook.allName).font(.system(size: 13.5, weight: .regular)).foregroundStyle(on ? .white : Theme.text)
                     Text("提醒全部成员").font(.system(size: 11.5)).foregroundStyle(on ? .white.opacity(0.8) : Theme.muted)
                 case let .member(m):
                     Avatar(name: m.name, key: m.id, path: app.store.mediaPath(m.avatarURL), size: 28)

@@ -37,7 +37,7 @@ private struct FolderRailItem: View {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 20)).frame(width: 34, height: 26)
                     .overlay(alignment: .topTrailing) { if badge.count > 0 { FolderBadge(count: badge.count, muted: badge.muted).offset(x: 11, y: -6) } }
-                Text(name).font(.system(size: 11, weight: on ? .semibold : .medium)).lineLimit(1).truncationMode(.tail).padding(.horizontal, 2)
+                Text(name).font(.system(size: 11, weight: on ? .medium : .medium)).lineLimit(1).truncationMode(.tail).padding(.horizontal, 2)
             }
             .foregroundStyle(on ? Theme.accent : Theme.text2).frame(width: 62, height: 54)
             .background(on ? Theme.accentSoft : hover ? Theme.line2.opacity(0.5) : .clear, in: .rect(cornerRadius: 12)).contentShape(.rect)
@@ -51,7 +51,7 @@ private struct FolderRailItem: View {
 private struct FolderBadge: View {
     let count: Int, muted: Bool
     var body: some View {
-        Text(count > 99 ? "99+" : "\(count)").font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
+        Text(count > 99 ? "99+" : "\(count)").font(.system(size: 10, weight: .medium).monospacedDigit()).foregroundStyle(.white)
             .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(muted ? Theme.faint : ChatListStyle.solid, in: .capsule)
             .padding(1.5).background(Theme.rail, in: .capsule)
     }

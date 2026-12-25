@@ -74,7 +74,7 @@ struct OutgoingRow: View {
     }
     private func act(_ title: String, strong: Bool = false, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(strong ? Color.white : Theme.text2).padding(.horizontal, 10).frame(height: 24)
+            Text(title).font(.system(size: 12, weight: .regular)).foregroundStyle(strong ? Color.white : Theme.text2).padding(.horizontal, 10).frame(height: 24)
                 .background(strong ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.regularMaterial), in: .capsule).contentShape(.capsule)
         }.buttonStyle(.plain)
     }

@@ -28,7 +28,7 @@ struct IconButton: View {
 struct Tag: View {
     let text: String
     var tone: Color = Theme.muted, fill: Color = Theme.chip
-    var body: some View { Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(tone).padding(.horizontal, 5).frame(height: 16).background(fill, in: .rect(cornerRadius: 4)) }
+    var body: some View { Text(text).font(.system(size: 10.5, weight: .regular)).foregroundStyle(tone).padding(.horizontal, 5).frame(height: 16).background(fill, in: .rect(cornerRadius: 4)) }
     static var local: Tag { Tag(text: "仅本机") }
     static var demo: Tag { Tag(text: "演示", tone: Theme.warn, fill: Theme.warnSoft) }
     static func role(_ r: String) -> Tag? { r == "Owner" ? Tag(text: "群主", tone: Theme.warn, fill: Theme.warnSoft) : r == "Admin" ? Tag(text: "管理员", tone: Theme.accentInk, fill: Theme.accentSoft) : nil }
@@ -39,7 +39,7 @@ struct Badge: View {
     let count: Int
     var muted = false, onAccent = false
     var body: some View {
-        Text(count > 99 ? "99+" : "\(count)").font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(onAccent ? Theme.accentSolid : .white)
+        Text(count > 99 ? "99+" : "\(count)").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(onAccent ? Theme.accentSolid : .white)
             .padding(.horizontal, 5.5).frame(minWidth: 19, minHeight: 19).background(onAccent ? .white : muted ? Theme.faint : Theme.accentSolid, in: .capsule).accessibilityLabel("\(count) 条未读")
     }
 }
@@ -51,7 +51,7 @@ struct EmptyNote: View {
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(Theme.faint)
-            Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text2)
+            Text(title).font(.system(size: 14, weight: .regular)).foregroundStyle(Theme.text2)
             if !detail.isEmpty { Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center) }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }

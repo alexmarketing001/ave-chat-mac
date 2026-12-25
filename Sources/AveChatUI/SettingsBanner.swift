@@ -91,7 +91,7 @@ private struct BannerCard: View {
                     Avatar(name: item.name, key: item.chat ?? "banner-sample", path: item.avatar, size: 36)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(item.name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                            Text(item.name).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                             if item.sample { Tag(text: "示例", tone: Theme.accentInk, fill: Theme.accentSoft) }
                         }
                         (Text(item.who.isEmpty ? "" : "\(item.who)：").foregroundStyle(Theme.text2) + Text(item.text).foregroundStyle(Theme.muted)).font(.system(size: 12.5)).lineLimit(2).multilineTextAlignment(.leading)

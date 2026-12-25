@@ -37,7 +37,7 @@ struct ForwardSheet: View {
     private var readOnly: some View {
         VStack(spacing: 10) {
             Image(systemName: "lock").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.faint)
-            Text("现在是只读，不能转发").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("现在是只读，不能转发").font(.system(size: 14.5, weight: .medium)).foregroundStyle(Theme.text)
             Text("连正式站时默认只看不发。到「设置 › 隐私与安全」打开「允许发送」以后，转发才会真的发到群里。").font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 300)
             Button("去设置里打开") { dismiss(); app.ui.tab = .settings; app.ui.settingsPage = "privacy" }.controlSize(.regular).padding(.top, 6)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -47,7 +47,7 @@ struct ForwardSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
-                Text("转发 \(ms.count) 条消息").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("转发 \(ms.count) 条消息").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
                 Spacer()
                 Text("会以你的名义发成文字").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
             }
@@ -70,7 +70,7 @@ struct ForwardSheet: View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted)
             TextField("搜索会话", text: $query).textFieldStyle(.plain).font(.system(size: 13.5)).focused($searching)
-            if !picked.isEmpty { Text("已选 \(picked.count) 个").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.accentInk).monospacedDigit() }
+            if !picked.isEmpty { Text("已选 \(picked.count) 个").font(.system(size: 11.5, weight: .regular)).foregroundStyle(Theme.accentInk).monospacedDigit() }
         }.padding(.horizontal, 12).frame(height: 32).background(Theme.chip, in: .capsule)
     }
 
@@ -91,7 +91,7 @@ struct ForwardSheet: View {
             TextField("附一句话（可以不写）", text: $note).textFieldStyle(.plain).font(.system(size: 13.5)).padding(.horizontal, 14).frame(height: 36).background(Theme.field, in: .capsule).overlay(Capsule().strokeBorder(Theme.line2, lineWidth: 1))
                 .onSubmit { if ready { send(ms) } }
             Button { send(ms) } label: {
-                HStack(spacing: 6) { Image(systemName: "paperplane.fill").font(.system(size: 12)); Text(ready ? "发送到 \(picked.count) 个会话" : "发送").font(.system(size: 13.5, weight: .semibold)) }
+                HStack(spacing: 6) { Image(systemName: "paperplane.fill").font(.system(size: 12)); Text(ready ? "发送到 \(picked.count) 个会话" : "发送").font(.system(size: 13.5, weight: .medium)) }
                     .foregroundStyle(ready ? .white : Theme.faint).padding(.horizontal, 16).frame(height: 36).background(ready ? Theme.accentSolid : Theme.chip, in: .capsule).contentShape(.capsule)
             }.buttonStyle(.plain).disabled(!ready).keyboardShortcut(.defaultAction).help(ready ? "发送" : "先在上面选要发到哪些会话")
         }.padding(.horizontal, 16).padding(.vertical, 12).background(Theme.card)

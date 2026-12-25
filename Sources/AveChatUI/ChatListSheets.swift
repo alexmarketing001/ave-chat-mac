@@ -23,7 +23,7 @@ struct NewChatSheet: View {
             }.card().padding(.horizontal, 16).padding(.top, 4)
 
             HStack {
-                Text("打开一个会话").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text2)
+                Text("打开一个会话").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
                 Spacer()
                 Text("\(shown.count) 个").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.faint)
             }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 6)
@@ -43,7 +43,7 @@ struct NewChatSheet: View {
                                 HStack(spacing: 10) {
                                     Avatar(name: g.name, key: g.id, path: app.store.mediaPath(g.avatarURL), size: 34)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(ChatListSearchResults.marked(g.name, q)).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                                        Text(ChatListSearchResults.marked(g.name, q)).font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).lineLimit(1)
                                         Text(g.isDirect ? "私聊" : g.memberCount > 0 ? Contacts.memberCount(g.memberCount) : "群聊").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
                                     }
                                     Spacer(minLength: 4)
@@ -94,7 +94,7 @@ struct ChatListSheetHead<Extra: View>: View {
     init(title: String, done: String = "关闭", @ViewBuilder extra: @escaping () -> Extra = { EmptyView() }, close: @escaping () -> Void) { self.title = title; self.done = done; self.extra = extra; self.close = close }
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
             extra()
             Spacer()
             Button(done, action: close).keyboardShortcut(.cancelAction).controlSize(.regular)
@@ -161,7 +161,7 @@ struct FolderEditSheet: View {
                 let f = LocalData.Folder(name: ChatListLogic.newFolderName(folders))
                 app.local.data.folders.append(f); selected = f.id
             } label: {
-                HStack(spacing: 7) { Image(systemName: "plus.circle.fill").font(.system(size: 14)); Text("新建分组").font(.system(size: 13, weight: .medium)); Spacer() }
+                HStack(spacing: 7) { Image(systemName: "plus.circle.fill").font(.system(size: 14)); Text("新建分组").font(.system(size: 13, weight: .regular)); Spacer() }
                     .foregroundStyle(Theme.accent).padding(.horizontal, 16).frame(height: 42).contentShape(.rect)
             }.buttonStyle(.plain)
         }.background(Theme.card)
@@ -227,7 +227,7 @@ struct FolderEditSheet: View {
         }.padding(.horizontal, 18).padding(.bottom, 12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func label(_ s: String) -> some View { Text(s).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text2).padding(.top, 14).padding(.bottom, 6) }
+    private func label(_ s: String) -> some View { Text(s).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2).padding(.top, 14).padding(.bottom, 6) }
 
     private func move(_ id: String, _ d: Int) { ChatListLogic.move(id, by: d, &app.local.data.folders) }
     private func remove(_ id: String) {

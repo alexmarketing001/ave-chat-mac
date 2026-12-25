@@ -25,7 +25,7 @@ struct SelectionBar: View {
     private func row(_ n: Int, compact: Bool) -> some View {
         HStack(spacing: 6) {
             IconButton(icon: "xmark", help: "取消多选（Esc）", size: 32) { app.ui.stopSelecting() }
-            Text(n == 0 ? "点消息来选择" : "已选 \(n) 条").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(n == 0 ? Theme.muted : Theme.text).monospacedDigit().lineLimit(1)
+            Text(n == 0 ? "点消息来选择" : "已选 \(n) 条").font(.system(size: 13.5, weight: .medium)).foregroundStyle(n == 0 ? Theme.muted : Theme.text).monospacedDigit().lineLimit(1)
             Spacer(minLength: 8)
             pill("复制", "doc.on.doc", compact, help: "按时间顺序复制成文字（⌘C）") { MenuActions.copySelection(chat, app) }
             pill("收藏", "bookmark", compact, help: "收藏（仅本机，别人看不到）") { MenuActions.saveSelection(chat, app) }
@@ -58,7 +58,7 @@ private struct SelectionPill: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) { Image(systemName: icon).font(.system(size: 12, weight: .medium)); if !bare { Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize() } }
+            HStack(spacing: 5) { Image(systemName: icon).font(.system(size: 12, weight: .medium)); if !bare { Text(title).font(.system(size: 13, weight: .regular)).lineLimit(1).fixedSize() } }
                 .foregroundStyle(tone).padding(.horizontal, 12).frame(height: 32)
                 .background(fill ?? Theme.text.opacity(hover ? 0.11 : 0.06), in: .capsule).contentShape(.capsule)
         }
@@ -125,7 +125,7 @@ struct PinnedBar: View {
                     VStack(spacing: 2) { ForEach(0..<seg.total, id: \.self) { k in RoundedRectangle(cornerRadius: 1.25).fill(Theme.accent.opacity(k == seg.lit ? 1 : 0.28)).frame(width: 2.5) } }.frame(height: 30)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(pins.count > 1 ? "置顶消息 \(i + 1)/\(pins.count)" : "置顶消息").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accentInk).monospacedDigit()
+                            Text(pins.count > 1 ? "置顶消息 \(i + 1)/\(pins.count)" : "置顶消息").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accentInk).monospacedDigit()
                             Tag.local
                         }
                         Text(Self.summary(m)).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
@@ -151,7 +151,7 @@ private struct PinnedList: View {
     var body: some View {
         let ms = app.store.conversations[chat]?.messages ?? [], t = Timeline()
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) { Text("置顶消息 · \(pins.count) 条").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text); Tag.local; Spacer() }.padding(.horizontal, 14).frame(height: 38)
+            HStack(spacing: 6) { Text("置顶消息 · \(pins.count) 条").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text); Tag.local; Spacer() }.padding(.horizontal, 14).frame(height: 38)
             Rectangle().fill(Theme.line2).frame(height: 1)
             ScrollView {
                 VStack(spacing: 0) {
@@ -187,7 +187,7 @@ private struct UndoChip: View {
         HStack(spacing: 8) {
             Image(systemName: "trash").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
             Text("已在本机删除 \(count) 条，群里的消息还在").font(.system(size: 12.5)).foregroundStyle(Theme.text2).monospacedDigit()
-            Button(action: undo) { Text("撤销").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accentInk).padding(.horizontal, 10).frame(height: 24).background(Theme.accentSoft, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).help("恢复显示（⌘Z）")
+            Button(action: undo) { Text("撤销").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accentInk).padding(.horizontal, 10).frame(height: 24).background(Theme.accentSoft, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).help("恢复显示（⌘Z）")
         }.padding(.leading, 12).padding(.trailing, 5).frame(height: 34).glass(Capsule())
     }
 }

@@ -27,7 +27,7 @@ struct AppearancePage: View {
                                 Circle().fill(Theme.accentColor(n)).frame(width: 30, height: 30)
                                     .overlay { if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) } }
                                     .overlay(Circle().strokeBorder(on ? Theme.accentColor(n) : .clear, lineWidth: 2).padding(-4))
-                                Text(SettingsLogic.accentTitles[n] ?? n).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.text : Theme.muted)
+                                Text(SettingsLogic.accentTitles[n] ?? n).font(.system(size: 12, weight: on ? .medium : .regular)).foregroundStyle(on ? Theme.text : Theme.muted)
                             }.frame(maxWidth: .infinity).padding(.vertical, 12).contentShape(.rect)
                         }.buttonStyle(.plain).accessibilityLabel(SettingsLogic.accentTitles[n] ?? n).accessibilityAddTraits(on ? .isSelected : [])
                     }
@@ -42,9 +42,9 @@ struct AppearancePage: View {
             }
             SettingsSection(title: "消息字号") {
                 HStack(spacing: 12) {
-                    Text("A").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+                    Text("A").font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.muted)
                     StepSlider(value: shown, range: 13...18, moved: { size = $0 }) { v in size = v; if v != set.textSize { set.textSize = v } }
-                    Text("A").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.muted)
+                    Text("A").font(.system(size: 18, weight: .regular)).foregroundStyle(Theme.muted)
                     Text("\(Int(shown)) 号").font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.text2).frame(width: 40, alignment: .trailing)
                     SmallButton(title: "默认", disabled: shown == 14) { size = nil; set.textSize = 14 }
                 }.padding(.horizontal, 14).frame(minHeight: 50)
@@ -94,7 +94,7 @@ private struct PickCard<Content: View>: View {
                     .padding(3).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Theme.accent : .clear, lineWidth: 2))
                 HStack(spacing: 5) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 12.5)).foregroundStyle(on ? Theme.accent : Theme.faint)
-                    Text(name).font(.system(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.text : Theme.text2)
+                    Text(name).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? Theme.text : Theme.text2)
                 }
             }.contentShape(.rect)
         }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
@@ -170,7 +170,7 @@ struct ChatPreview: View {
     }
     private func bubble(_ text: String, time: String, mine: Bool, name: String?, tail: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let name { Text(name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accentInk) }
+            if let name { Text(name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accentInk) }
             HStack(alignment: .lastTextBaseline, spacing: 8) {
                 Text(text).font(.system(size: textSize)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 Text(time).font(.system(size: 11).monospacedDigit()).foregroundStyle(mine ? Theme.accentInk.opacity(0.8) : Theme.faint)

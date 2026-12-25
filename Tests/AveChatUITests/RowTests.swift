@@ -170,6 +170,26 @@ private func wav(seconds: Double = 0.6, rate: Int = 8000) -> Data {
         #expect(narrow < VoiceShape.roomy && VoiceShape.clock(elapsed: 2.2, duration: 7, width: narrow) == "0:02")
         #expect(wide >= VoiceShape.roomy && VoiceShape.clock(elapsed: 2.2, duration: 30.4, width: wide) == "0:02 / 0:30")
     }
+    @Test func 会动的表情留着原件静态图不留() async throws {
+        func gif(_ frames: Int) throws -> Data {
+            let out = NSMutableData(), d = try #require(CGImageDestinationCreateWithData(out, "com.compuserve.gif" as CFString, frames, nil))
+            for i in 0..<frames {
+                let c = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                c.setFillColor(CGColor(red: i == 0 ? 1 : 0, green: 0, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+                CGImageDestinationAddImage(d, try #require(c.makeImage()), nil)
+            }
+            #expect(CGImageDestinationFinalize(d)); return out as Data
+        }
+        let loader = ImageLoader(api: api), two = try gif(2)
+        MediaStub.reply = (200, "image/gif", two)
+        let a = await loader.load("/m?u=move")
+        #expect(a?.size == NSSize(width: 4, height: 4) && loader.movingData("/m?u=move") == two)
+        MediaStub.reply = (200, "image/gif", try gif(1))
+        let b = await loader.load("/m?u=still")
+        #expect(b != nil && loader.movingData("/m?u=still") == nil)
+        // 不在窗口里（滚出去了）就不播
+        #expect(!MovingImage.Player(two).playing)
+    }
     @Test func 图片取不到过一阵或点重试能再取() async throws {
         let png = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 3, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:]))
         let loader = ImageLoader(api: api)

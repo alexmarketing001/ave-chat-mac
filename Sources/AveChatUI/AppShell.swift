@@ -36,7 +36,7 @@ public struct RootView: View {
             case .checking: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
             case let .loggedOut(reason): LoginView(reason: reason)
             case let .notice(title, detail):
-                VStack(spacing: 10) { Text(title).font(.system(size: 16, weight: .semibold)); Text(detail).foregroundStyle(Theme.muted); HStack { Button("再试一次") { Task { await store.retryEnter() } }; Button("退出登录") { SettingsActions.signOut(app) } }.padding(.top, 8) }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
+                VStack(spacing: 10) { Text(title).font(.system(size: 16, weight: .medium)); Text(detail).foregroundStyle(Theme.muted); HStack { Button("再试一次") { Task { await store.retryEnter() } }; Button("退出登录") { SettingsActions.signOut(app) } }.padding(.top, 8) }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
                     // 退出登录会清掉钥匙串里的会话：先问一句（登录页、主界面各自挂了这一层，这一页也要有）
                     .overlay { ConfirmLayer() }
             case .ready: AppShell()
@@ -103,18 +103,25 @@ struct AppShell: View {
                 TabBar().padding(.bottom, 12)
             }.frame(width: Self.listWidth).background(Theme.card)
             Rectangle().fill(Theme.line).frame(width: 1)
+            // 资料页盖满内容区：下面的聊天区不拆，返回时滚动位置、草稿都还在
             detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { if let uid = ui.profile { PersonPage(uid: uid) { ui.profile = nil }.id(uid).modifier(EscCatcher { ui.profile = nil }) } }
         }
         .background(Theme.canvas)
         .overlay { RowPanelLayer() }
         .overlay { if let v = ui.viewer { MediaViewer(item: v) { ui.viewer = nil } } }
-        .overlay { if ui.profile != nil { ProfileCardLayer() } }
         .overlay { if ui.menu != nil { MessageMenuLayer() } }
         .overlay { SettingsOverlay() }
         // 提示条放在内容区的底部、输入框上面：放顶上会压住置顶消息条、群内搜索条；左边让开分组栏和列表栏，相对内容区居中
         .overlay(alignment: .bottom) { if let t = ui.toast { ToastView(text: t).allowsHitTesting(false).padding(.bottom, ui.tab == .chats ? max(84, ui.composerHeight + 26) : 84).padding(.leading, Self.railWidth + Self.listWidth + 1).task(id: t) { try? await Task.sleep(for: .seconds(3.2)); if ui.toast == t { ui.toast = nil } } } }
         .animation(.easeOut(duration: 0.16), value: ui.toast)
         // 换页时把盖在上面的几层都收起来，不然会盖到通讯录、设置页上。放在这里：点标签栏、菜单、提示里的跳转都管得到
+        .onChange(of: ui.profile) { _, p in
+            // 打开时放下输入框的焦点，不然接着打的字会进到看不见的草稿里；回来再还给它
+            if p != nil { RowPanelState.shared.close(); NSApp.keyWindow?.makeFirstResponder(nil) } else if ui.tab == .chats { ui.focusTick += 1 }
+        }
+        .onChange(of: app.store.selected) { ui.profile = nil }
+        .onChange(of: ui.contact) { ui.profile = nil }
         .onChange(of: ui.tab) { ui.menu = nil; ui.viewer = nil; ui.profile = nil; RowPanelState.shared.close(); MenuCenter.shared.pinList = nil }
     }
 
@@ -161,7 +168,7 @@ struct TabBar: View {
             item(.contacts, "person.crop.circle.fill", "通讯录")
             item(.chats, "bubble.left.and.bubble.right.fill", "聊天").overlay(alignment: .topTrailing) { if AppShell.unreadChats(app) > 0, app.ui.tab != .chats { Circle().fill(Theme.crit).frame(width: 8, height: 8).offset(x: -14, y: 8) } }
             Button { app.ui.tab = .settings } label: {
-                // 和资料卡、成员列表里的自己用同一个头像（见过自己的头像图就用图，没有才是字头像）
+                // 和资料页、成员列表里的自己用同一个头像（见过自己的头像图就用图，没有才是字头像）
                 PersonAvatar(uid: app.store.me, name: app.store.myName.isEmpty ? app.store.me : app.store.myName, size: 28).overlay(Circle().strokeBorder(app.ui.tab == .settings ? Theme.accent : .clear, lineWidth: 2).padding(-3))
                     .frame(width: 64, height: 40).background(app.ui.tab == .settings ? Theme.chip : .clear, in: .capsule).contentShape(.capsule)
             }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")

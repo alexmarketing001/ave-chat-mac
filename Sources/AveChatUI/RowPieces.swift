@@ -24,7 +24,7 @@ struct MediaPiece: View {
             .overlay(alignment: .topLeading) { if seconds > 0 { Text(PieceFormat.clock(seconds)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.white).padding(.horizontal, 6).frame(height: 18).background(RowStyle.onMedia, in: .capsule).padding(7).allowsHitTesting(false) } }
         case let .sticker(url, w, h):
             let size = RowStyle.fit(w, h, maxWidth: 128, maxHeight: 128, fallback: CGSize(width: 120, height: 120))
-            RemoteImage(path: store.mediaPath(url), fill: false) { placeholder("face.smiling", "表情包") }
+            RemoteImage(path: store.mediaPath(url), fill: false, animated: true) { placeholder("face.smiling", "表情包") }
                 .frame(width: size.width, height: size.height)
                 .overlay(alignment: .bottomTrailing) { stamp }.accessibilityLabel("表情包")
         default: EmptyView()
@@ -97,7 +97,7 @@ struct CardHead<Sub: View>: View {
         HStack(alignment: .center, spacing: 9) {
             if let logo { Avatar(name: title, key: logoKey.isEmpty ? title : logoKey, path: app.store.mediaPath(logo), size: 34) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(2)
                 sub()
             }
             Spacer(minLength: 6)
@@ -148,7 +148,7 @@ struct LocationCard: View {
             HStack(spacing: 10) {
                 Image(systemName: "mappin.and.ellipse").font(.system(size: 17, weight: .medium)).foregroundStyle(.white).frame(width: 40, height: 40).background(Theme.good, in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title.isEmpty ? "位置" : title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(2)
+                    Text(title.isEmpty ? "位置" : title).font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).lineLimit(2)
                     if let latitude, let longitude { Text(String(format: "%.5f, %.5f", latitude, longitude)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.muted) }
                 }
             }.frame(maxWidth: 236, alignment: .leading).contentShape(.rect)
@@ -168,17 +168,17 @@ struct TokenCardView: View {
                 CardHead(title: card.name.isEmpty ? (card.stock ? "股票" : "代币") : card.name, kind: card.stock ? "股票" : "代币", logo: card.logo, logoKey: card.address + card.name) { if !card.chain.isEmpty { small(card.chain) } }
                 if !card.price.isEmpty || card.change != nil {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        if !card.price.isEmpty { Text(card.price).font(.system(size: 18, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1) }
+                        if !card.price.isEmpty { Text(card.price).font(.system(size: 18, weight: .medium).monospacedDigit()).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1) }
                         if let ch = card.change {
                             let c = ch > 0 ? Theme.good : ch < 0 ? Theme.crit : Theme.muted
-                            Text(card.changeText).font(.system(size: 12.5, weight: .semibold).monospacedDigit()).foregroundStyle(c).fixedSize().padding(.horizontal, 5).frame(height: 19).background(c.opacity(0.13), in: .rect(cornerRadius: 5))
+                            Text(card.changeText).font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundStyle(c).fixedSize().padding(.horizontal, 5).frame(height: 19).background(c.opacity(0.13), in: .rect(cornerRadius: 5))
                             small("24 小时").lineLimit(1).fixedSize()
                         }
                     }
                 }
                 if !card.marketCap.isEmpty || !card.risk.isEmpty {
                     HStack(spacing: 6) {
-                        if !card.marketCap.isEmpty { small("市值"); Text(card.marketCap).font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundStyle(Theme.text2) }
+                        if !card.marketCap.isEmpty { small("市值"); Text(card.marketCap).font(.system(size: 12.5, weight: .regular).monospacedDigit()).foregroundStyle(Theme.text2) }
                         Spacer(minLength: 4)
                         if !card.risk.isEmpty { ToneTag(text: card.risk, tone: card.riskTone) }
                     }
@@ -201,14 +201,14 @@ struct RedPacketView: View {
                     // 红包的样子：金色的封口，不用表情符号
                     ZStack { RoundedRectangle(cornerRadius: 6).fill(RowStyle.gold); Circle().fill(RowStyle.packetDeep).frame(width: 13, height: 13); Circle().fill(RowStyle.gold).frame(width: 6, height: 6) }.frame(width: 32, height: 40)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(card.greeting.isEmpty ? "红包" : card.greeting).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+                        Text(card.greeting.isEmpty ? "红包" : card.greeting).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).lineLimit(2)
                         Text([card.symbol, card.chain].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 12).monospacedDigit()).foregroundStyle(.white.opacity(0.85))
                     }
                 }
                 Rectangle().fill(.white.opacity(0.22)).frame(height: 0.5)
                 HStack(spacing: 6) {
                     Text(card.kind).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.85))
-                    Text("演示").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 5).frame(height: 16).background(.white.opacity(0.2), in: .rect(cornerRadius: 4))
+                    Text("演示").font(.system(size: 10.5, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 5).frame(height: 16).background(.white.opacity(0.2), in: .rect(cornerRadius: 4))
                 }
             }.frame(width: 220, alignment: .leading).padding(.vertical, 2)
             .padding(boxed ? 10 : 0).background(boxed ? AnyShapeStyle(LinearGradient(colors: [RowStyle.packet, RowStyle.packetDeep], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12))
@@ -226,7 +226,7 @@ struct LiveCardView: View {
                 CardHead(title: card.title.isEmpty ? (card.voice ? "语聊房" : "直播") : card.title, kind: card.voice ? "语聊房" : "直播", logo: card.hostAvatar, logoKey: card.host) { if !card.host.isEmpty { small("主播 \(card.host)") } }
                 HStack(spacing: 6) {
                     switch card.status {
-                    case "live": HStack(spacing: 4) { Circle().fill(Theme.crit).frame(width: 7, height: 7); Text("直播中").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.crit) }
+                    case "live": HStack(spacing: 4) { Circle().fill(Theme.crit).frame(width: 7, height: 7); Text("直播中").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.crit) }
                     case "scheduled": ToneTag(text: "预约", tone: .accent); if card.startAt > 0 { small("开播 " + RowTime.full(card.startAt / 1000) + " " + RowTime.zone) }
                     case "": EmptyView()
                     default: ToneTag(text: card.status)
@@ -290,14 +290,14 @@ struct TemplateCardView: View {
             if !card.badges.isEmpty || !card.title.isEmpty {
                 Flow(spacing: 5) {
                     ForEach(Array(card.badges.enumerated()), id: \.offset) { ToneTag(text: $0.element.text, tone: $0.element.tone) }
-                    if !card.title.isEmpty { Text(card.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2) }
+                    if !card.title.isEmpty { Text(card.title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(2) }
                 }
             }
             if !card.body.isEmpty { Text(card.body).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(12).fixedSize(horizontal: false, vertical: true) }
             if !card.rows.isEmpty {
                 VStack(spacing: 4) {
                     ForEach(Array(card.rows.prefix(12).enumerated()), id: \.offset) { r in
-                        HStack(alignment: .firstTextBaseline) { small(r.element.label).lineLimit(1); Spacer(minLength: 8); Text(r.element.value).font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundStyle(Theme.text).lineLimit(1) }
+                        HStack(alignment: .firstTextBaseline) { small(r.element.label).lineLimit(1); Spacer(minLength: 8); Text(r.element.value).font(.system(size: 12.5, weight: .regular).monospacedDigit()).foregroundStyle(Theme.text).lineLimit(1) }
                     }
                 }.padding(8).background(Theme.chip.opacity(0.6), in: .rect(cornerRadius: 8))
             }
@@ -307,7 +307,7 @@ struct TemplateCardView: View {
                     ForEach(Array(card.buttons.prefix(4).enumerated()), id: \.offset) { b in
                         let live = !b.element.url.isEmpty
                         Button { if let u = URL(string: b.element.url), live { app.openExternal(u) } else { app.toast("这个按钮要在 App 里点") } } label: {
-                            Text(b.element.text).font(.system(size: 12, weight: .medium)).foregroundStyle(live ? Theme.accentInk : Theme.muted).padding(.horizontal, 9).frame(height: 24).background(live ? Theme.accentSoft : Theme.chip, in: .capsule)
+                            Text(b.element.text).font(.system(size: 12, weight: .regular)).foregroundStyle(live ? Theme.accentInk : Theme.muted).padding(.horizontal, 9).frame(height: 24).background(live ? Theme.accentSoft : Theme.chip, in: .capsule)
                         }.buttonStyle(.plain).help(live ? "在浏览器里打开" : "要在 App 里点")
                     }
                     if expired { small("已失效") }
@@ -325,7 +325,7 @@ struct RelayCardView: View {
     var body: some View {
         Button { let page = RowPanelState.Page.relay(card, chat: ctx.chat); if ctx.inPanel { RowPanelState.shared.push(page) } else { RowPanelState.shared.open(page) } } label: {
             VStack(alignment: .leading, spacing: 5) {
-                Text(card.title.isEmpty ? "聊天记录" : card.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(card.title.isEmpty ? "聊天记录" : card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text).lineLimit(2)
                 let lines = card.preview(3)
                 if lines.isEmpty { small(card.truncated ? "套得太深了，里面的不再展开" : "没有内容") }
                 ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element).font(.system(size: 12.5)).foregroundStyle(Theme.text2).lineLimit(1) }

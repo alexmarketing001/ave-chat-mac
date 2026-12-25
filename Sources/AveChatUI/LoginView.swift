@@ -15,15 +15,15 @@ struct LoginView: View {
             WallpaperSample(kind: "pattern").overlay(Theme.canvas.opacity(0.45)).ignoresSafeArea()
             VStack(spacing: 0) {
                 LogoTile(size: 76)
-                Text("Ave 群聊").font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.text).padding(.top, 16)
+                Text("Ave 群聊").font(.system(size: 24, weight: .medium)).foregroundStyle(Theme.text).padding(.top, 16)
                 Text("用自己的 App 账号，在 Mac 上看所在的群、在群里回复").font(.system(size: 13.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.top, 7)
                 if let reason {
                     HStack(spacing: 7) { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 13)); Text(reason).font(.system(size: 12.5)) }
                         .foregroundStyle(Theme.warn).padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity).background(Theme.warnSoft, in: .rect(cornerRadius: 10)).padding(.top, 18)
                 }
-                Button(action: login) { Text("用 Lark 登录").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 42).background(Theme.accentSolid, in: .rect(cornerRadius: 12)).contentShape(.rect) }
+                Button(action: login) { Text("用 Lark 登录").font(.system(size: 14.5, weight: .medium)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 42).background(Theme.accentSolid, in: .rect(cornerRadius: 12)).contentShape(.rect) }
                     .buttonStyle(.plain).keyboardShortcut(.defaultAction).padding(.top, reason == nil ? 26 : 16)
-                Button(action: tryDemo) { Text("不登录，先用演示数据体验").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.accentInk).frame(maxWidth: .infinity).frame(height: 40).background(Theme.accentSoft, in: .rect(cornerRadius: 12)).contentShape(.rect) }
+                Button(action: tryDemo) { Text("不登录，先用演示数据体验").font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.accentInk).frame(maxWidth: .infinity).frame(height: 40).background(Theme.accentSoft, in: .rect(cornerRadius: 12)).contentShape(.rect) }
                     .buttonStyle(.plain).padding(.top, 10)
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.top, 22)
                 HStack(alignment: .top, spacing: 7) {

@@ -34,7 +34,14 @@ enum Contacts {
     /// 每个字拼音的第一个字母连起来：「示例群主」→ slqz。搜索时可以只打首字母
     static func initials(_ key: String) -> String { String(key.split(separator: " ").compactMap(\.first)) }
 
-    // ---- 群友列表 ----
+    // ---- 好友 ----
+    /// 好友：接口还没有好友关系，先把有私聊的人当好友（私聊现在只有演示数据里有）
+    static func friends(_ people: [String: Person], _ groups: [ChatGroup]) -> [String: Person] {
+        var out: [String: Person] = [:]
+        for g in groups where g.isDirect && !g.peerID.isEmpty { out[g.peerID] = people[g.peerID] ?? Person(id: g.peerID, name: g.name, avatarURL: g.avatarURL, roles: [:], lastSeenAt: 0) }
+        return out
+    }
+    // ---- 列表 ----
     struct Entry: Identifiable, Equatable {
         /// 账号
         var id: String

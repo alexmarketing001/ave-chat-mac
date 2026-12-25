@@ -223,7 +223,7 @@ struct VoiceBar: View {
                     }
                     Spacer(minLength: 0)
                     Button { p.nextRate() } label: {
-                        Text(p.rate == 1 ? "1×" : p.rate == 1.5 ? "1.5×" : "2×").font(.system(size: 10.5, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.accentInk).padding(.horizontal, 5).frame(height: 16).background(Theme.accent.opacity(0.13), in: .rect(cornerRadius: 4))
+                        Text(p.rate == 1 ? "1×" : p.rate == 1.5 ? "1.5×" : "2×").font(.system(size: 10.5, weight: .medium).monospacedDigit()).foregroundStyle(Theme.accentInk).padding(.horizontal, 5).frame(height: 16).background(Theme.accent.opacity(0.13), in: .rect(cornerRadius: 4))
                     }.buttonStyle(.plain).help("播放速度")
                 }.frame(width: width, height: 16)
             }

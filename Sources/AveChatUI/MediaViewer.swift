@@ -130,9 +130,9 @@ struct MediaViewer: View {
                 RemoteImage(path: item.thumb, fill: false) { Color.clear }.opacity(failed ? 0.3 : 0.6)
                 if failed {
                     VStack(spacing: 8) {
-                        Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30, weight: .light)); Text("原图没有取到").font(.system(size: 14, weight: .medium))
+                        Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30, weight: .light)); Text("原图没有取到").font(.system(size: 14, weight: .regular))
                         // 和视频的失败页一样给一个重试
-                        Button { loader?.forget(item.full); tries += 1 } label: { Text("再试一次").font(.system(size: 13, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 30).background(.white.opacity(0.16), in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).padding(.top, 4)
+                        Button { loader?.forget(item.full); tries += 1 } label: { Text("再试一次").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 30).background(.white.opacity(0.16), in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).padding(.top, 4)
                     }.foregroundStyle(.white.opacity(0.85))
                 }
                 else { ProgressView().controlSize(.large).colorScheme(.dark) }
@@ -149,7 +149,7 @@ struct MediaViewer: View {
     private var bar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
+                Text(item.title).font(.system(size: 13.5, weight: .regular)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
                 if total > 1 { Text("第 \(index + 1) 张，共 \(total) 张").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.white.opacity(0.6)) }
             }
             Spacer()

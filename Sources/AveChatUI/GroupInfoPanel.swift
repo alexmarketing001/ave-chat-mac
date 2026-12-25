@@ -19,7 +19,7 @@ struct GroupInfoPanel: View {
         let tab = tabs.contains { $0.id == ui.inspectorTab } ? ui.inspectorTab : tabs[0].id
         VStack(spacing: 0) {
             ZStack {
-                Text(group.isDirect ? "对方的资料" : "群资料").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(group.isDirect ? "对方的资料" : "群资料").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                 HStack { Spacer(); IconButton(icon: "xmark", help: "关闭", size: 30) { ui.inspector = false } }.padding(.trailing, 12)
             }.frame(height: 52)
             ScrollView {
@@ -63,7 +63,7 @@ struct GroupInfoPanel: View {
     private var groupHeader: some View {
         VStack(spacing: 6) {
             Avatar(name: group.name, key: group.id, path: app.store.mediaPath(group.avatarURL), size: 80).padding(.top, 6)
-            Text(group.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center).lineLimit(3).padding(.top, 6)
+            Text(group.name).font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.text).multilineTextAlignment(.center).lineLimit(3).padding(.top, 6)
             HStack(spacing: 5) { Text("群号").font(.system(size: 12)).foregroundStyle(Theme.muted); IDLine(id: group.id) }
             Text("\(Contacts.memberCount(group.memberCount)) · 我是\(Contacts.roleName(group.role))").font(.system(size: 12.5)).foregroundStyle(Theme.text2)
         }.padding(.horizontal, 20).frame(maxWidth: .infinity)
@@ -73,12 +73,12 @@ struct GroupInfoPanel: View {
         let uid = group.peerID, p = app.store.people[uid], remark = app.local.data.remarks[uid] ?? ""
         return VStack(spacing: 6) {
             PersonAvatar(uid: uid, name: group.name, url: group.avatarURL, size: 80).padding(.top, 6)
-            HStack(spacing: 6) { Text(app.name(of: uid, fallback: group.name)).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1); Tag(text: "私聊 · 演示", tone: Theme.warn, fill: Theme.warnSoft) }.padding(.top, 6)
+            HStack(spacing: 6) { Text(app.name(of: uid, fallback: group.name)).font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1); Tag(text: "私聊 · 演示", tone: Theme.warn, fill: Theme.warnSoft) }.padding(.top, 6)
             if !remark.isEmpty, let nick = p?.name, !nick.isEmpty { Text("昵称：\(nick)").font(.system(size: 12.5)).foregroundStyle(Theme.text2) }
             if uid.isEmpty { Text("账号 —").font(.system(size: 12)).foregroundStyle(Theme.muted) } else { IDLine(id: uid) }
             Text("共同的群 \(Contacts.shared(p, app.store.groups).count) 个 · 最后发言 \(Contacts.when(p?.lastSeenAt ?? 0))").font(.system(size: 12)).foregroundStyle(Theme.muted)
             if !uid.isEmpty {
-                Button { PersonActions.showFull(uid, app) } label: { HStack(spacing: 4) { Text("查看完整资料"); Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)) }.font(.system(size: 12.5)).foregroundStyle(Theme.accentInk).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 2)
+                Button { app.ui.profile = uid } label: { HStack(spacing: 4) { Text("查看资料"); Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)) }.font(.system(size: 12.5)).foregroundStyle(Theme.accentInk).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 2)
             }
         }.padding(.horizontal, 20).frame(maxWidth: .infinity)
     }
@@ -126,7 +126,7 @@ struct GroupInfoPanel: View {
             ForEach(Contacts.ordered(list.items)) { m in GroupInfoMemberRow(member: m, group: group) }
             if let e = list.error {
                 VStack(spacing: 6) {
-                    Text(list.items.isEmpty ? "成员没有取到" : "后面的成员没有取到").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text2)
+                    Text(list.items.isEmpty ? "成员没有取到" : "后面的成员没有取到").font(.system(size: 13, weight: .regular)).foregroundStyle(Theme.text2)
                     Text("原因：\(e)").font(.system(size: 12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                     Button("再试一次") { Task { await store.loadMembers(group.id, more: list.loaded) } }.controlSize(.small).disabled(list.loading)
                 }.frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 18)
@@ -143,7 +143,7 @@ struct GroupInfoPanel: View {
     }
 }
 
-/// 成员的一行：点了开资料卡
+/// 成员的一行：点了开资料页
 struct GroupInfoMemberRow: View {
     @Environment(AppModel.self) private var app
     let member: Member, group: ChatGroup

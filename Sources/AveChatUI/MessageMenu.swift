@@ -219,7 +219,7 @@ private struct MenuEmojiGrid: View {
         let n = MenuMetrics.columns, all = MenuEmoji.all
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text("表情回应").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text2)
+                Text("表情回应").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text2)
                 Tag.local
                 Spacer()
                 Button(action: fold) { Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted).frame(width: 24, height: 24).background(Theme.text.opacity(0.09), in: .circle).contentShape(.circle) }.buttonStyle(.plain).help("收起")
@@ -292,7 +292,7 @@ struct MenuSheetHead: View {
     let close: () -> Void
     var body: some View {
         ZStack {
-            HStack(spacing: 6) { Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text); if local { Tag.local } }
+            HStack(spacing: 6) { Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text); if local { Tag.local } }
             HStack { Spacer(); IconButton(icon: "xmark", help: "关闭", size: 28, action: close).keyboardShortcut(.cancelAction) }.padding(.trailing, 10)
         }.frame(height: 48)
     }
@@ -312,7 +312,7 @@ struct ReactionsSheet: View {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 1.5).fill(Theme.accent).frame(width: 3, height: 30)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(m.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accentInk).lineLimit(1)
+                        Text(m.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accentInk).lineLimit(1)
                         Text(m.summary.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 12.5)).foregroundStyle(Theme.text2).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -333,7 +333,7 @@ struct ReactionsSheet: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(emoji).font(.system(size: 24))
-                Text("\(count) 人").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).monospacedDigit()
+                Text("\(count) 人").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).monospacedDigit()
                 Spacer()
                 if mine { Button("取消我的") { app.local.toggleReaction(chat, seq, emoji) }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Theme.accentInk) }
             }.padding(.horizontal, 14).frame(height: 44)

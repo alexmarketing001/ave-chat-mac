@@ -98,7 +98,7 @@ private struct GroupInfoItemRow: View {
           HStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 15)).foregroundStyle(Theme.accent).frame(width: 38, height: 38).background(Theme.accentSoft, in: .rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) { Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle); if let tag { tag } }
+                HStack(spacing: 5) { Text(title).font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle); if let tag { tag } }
                 if !detail.isEmpty { Text(detail).font(.system(size: 11.5)).foregroundStyle(Theme.accentInk).lineLimit(1).truncationMode(.middle) }
                 Text(line).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
             }

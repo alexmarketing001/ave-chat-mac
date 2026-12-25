@@ -171,6 +171,21 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         let before = Self.asked("g3"); await s.refreshGroups(); try? await Task.sleep(for: .milliseconds(60))
         #expect(Self.asked("g3") == before)
     }
+    @MainActor @Test func 列表摘要写着消息两个字时换成自己认出来的() async throws {
+        let data = #"{"version":1,"type":"sticker","sticker_id":"x","url":"https://a.my-imcloud.com/x.webp","width":64,"height":64,"is_gif":false}"#
+        let body = try String(data: JSONSerialization.data(withJSONObject: ["messages": [["msg_seq": 9, "sender_user_id": "b", "sender_nickname": "乙", "sent_at": 5, "body": [["MsgType": "TIMCustomElem", "MsgContent": ["Data": data, "Desc": ""]]]]], "hasMore": false]), encoding: .utf8)!
+        let s = ChatStore(api: make { r in
+            let p = r.url!.path
+            if p.hasSuffix("/chat/groups") { return (200, #"{"ok":true,"connected":true,"mapped":true,"imUserId":"me","groups":[{"group_id":"g1","name":"g1","last_message":{"msg_seq":9,"sent_at":5,"summary":"[消息]","sender_user_id":"b","sender_nickname":"乙"}},{"group_id":"g2","name":"g2","last_message":{"msg_seq":12,"sent_at":5,"summary":"[消息]","sender_user_id":"b","sender_nickname":"乙"}}]}"#, [:]) }
+            if p.hasSuffix("messages") { return (200, body, [:]) }
+            return (200, #"{"user":{"name":"示例"}}"#, [:])
+        }, vault: MemoryVault("tok"))
+        s.startWith = "g1"; await s.start(); defer { s.stop() }
+        await until { s.conversations["g2"]?.loaded == true }
+        #expect(s.group("g1")?.lastText == "乙：[表情包]")
+        #expect(s.group("g2")?.lastText == "乙：[消息]", "手里没有最新那一条就照原样")
+        await s.refreshGroups(); #expect(s.group("g1")?.lastText == "乙：[表情包]", "再刷新群列表也不变回去")
+    }
     @MainActor @Test func 后台取不到不留错误也不挡后面的群() async {
         nonisolated(unsafe) var broken = true
         let s = ChatStore(api: make { r in broken && r.url!.path.contains("/groups/g2/messages") ? (502, "x", [:]) : Self.threeGroups(r) }, vault: MemoryVault("tok"), canWrite: true)

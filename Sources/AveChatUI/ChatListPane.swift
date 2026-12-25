@@ -41,7 +41,7 @@ struct ChatListPane: View {
         let folder = app.ui.folder, custom = app.local.data.folders.contains { $0.id == folder }
         return ZStack {
             HStack(spacing: 6) {
-                Text(ChatListLogic.title(folder, app.local.data)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(ChatListLogic.title(folder, app.local.data)).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 // 归档、自定义分组是只存在这台电脑上的；私聊现在只有演示数据里有
                 if custom || folder == "archived" { Tag.local } else if folder == "direct" { Tag.demo }
             }.frame(maxWidth: 168)
@@ -169,7 +169,7 @@ struct ChatListRow: View {
                 Avatar(name: group.name, key: id, path: store.mediaPath(group.avatarURL), size: size)
                 VStack(alignment: .leading, spacing: compact ? 2 : 3) {
                     HStack(spacing: 5) {
-                        Text(group.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(on ? .white : Theme.text).lineLimit(1).truncationMode(.tail)
+                        Text(group.name).font(.system(size: 14.5, weight: .medium)).foregroundStyle(on ? .white : Theme.text).lineLimit(1).truncationMode(.tail)
                         // 私聊现在只有演示数据里有（接口只有群）
                         if group.isDirect { Tag(text: "演示", tone: on ? .white : Theme.warn, fill: on ? .white.opacity(0.22) : Theme.warnSoft) }
                         if muted { Image(systemName: "speaker.slash.fill").font(.system(size: 10)).foregroundStyle(on ? .white.opacity(0.75) : Theme.faint).accessibilityLabel("免打扰") }

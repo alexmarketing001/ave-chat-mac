@@ -248,7 +248,7 @@ struct ComposerBar: View {
             Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.muted)
             Text(Self.readOnlyNote(markRead: marksRead)).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
             Spacer(minLength: 8)
-            Button { app.ui.tab = .settings; app.ui.settingsPage = "privacy" } label: { Text("去设置里打开").font(.system(size: 13, weight: .medium)).foregroundStyle(.white).lineLimit(1).fixedSize().padding(.horizontal, 13).frame(height: 28).background(Theme.accent, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
+            Button { app.ui.tab = .settings; app.ui.settingsPage = "privacy" } label: { Text("去设置里打开").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).lineLimit(1).fixedSize().padding(.horizontal, 13).frame(height: 28).background(Theme.accent, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
         }.padding(.leading, 16).padding(.trailing, 6).frame(height: Self.side).glass(Capsule())
     }
 
@@ -299,7 +299,7 @@ struct ComposerBar: View {
             RoundedRectangle(cornerRadius: 1).fill(Theme.accent).frame(width: 2, height: 30)
             Button { app.jump(to: q.seq, in: gid) } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("回复 \(q.name)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accentInk).lineLimit(1)
+                    Text("回复 \(q.name)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accentInk).lineLimit(1)
                     Text(q.recalled ? "[消息已撤回]" : q.summary.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 12.5)).foregroundStyle(Theme.text2).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }.buttonStyle(.plain).help("跳到这条消息")

@@ -71,9 +71,9 @@ struct VideoStage: View {
                 RemoteImage(path: thumb, fill: false) { Color.clear }.opacity(0.25)
                 VStack(spacing: 10) {
                     Image(systemName: "play.slash").font(.system(size: 34, weight: .light)).foregroundStyle(.white.opacity(0.8))
-                    Text("视频没有播出来").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                    Text("视频没有播出来").font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
                     Text(why).font(.system(size: 13)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).frame(maxWidth: 360)
-                    Button { session.open(path: path, api: app.store.api, muted: app.probing) } label: { Text("再试一次").font(.system(size: 13, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 30).background(.white.opacity(0.16), in: .capsule) }.buttonStyle(.plain)
+                    Button { session.open(path: path, api: app.store.api, muted: app.probing) } label: { Text("再试一次").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 30).background(.white.opacity(0.16), in: .capsule) }.buttonStyle(.plain)
                 }
             }
         }
