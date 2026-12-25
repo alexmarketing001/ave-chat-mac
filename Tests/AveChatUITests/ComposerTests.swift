@@ -6,7 +6,7 @@ import Testing
 @MainActor @Suite struct 输入框 {
     final class Box { var text = ""; var sent = 0 }
     private func make(_ b: Box) -> (ComposerTextView, ComposerField.Coordinator) {
-        let f = ComposerField(text: Binding(get: { b.text }, set: { b.text = $0 }), height: .constant(24), focusTick: 0, onSend: { b.sent += 1 }, onEscape: {})
+        let f = ComposerField(text: Binding(get: { b.text }, set: { b.text = $0 }), grown: .constant(0), focusTick: 0, onSend: { b.sent += 1 }, onEscape: {})
         let c = ComposerField.Coordinator(f); let tv = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 40)); tv.delegate = c; return (tv, c)
     }
     @Test func 拼到一半不算草稿选好字才算() {

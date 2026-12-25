@@ -40,6 +40,16 @@ private func temp() -> URL { FileManager.default.temporaryDirectory.appendingPat
         var o = try object(full()); o["folders"] = [["id": "f1", "name": "重点"]]
         #expect(try decode(o).folders == [.init(id: "f1", name: "重点", icon: "folder", chats: [])])
     }
+    @Test func 分组的种类_老文件当手选的_写回去不丢() throws {
+        // 老文件里没有 kind
+        var o = try object(full()); o["folders"] = [["id": "f1", "name": "重点", "icon": "star", "chats": ["g1", "g2"]]]
+        let old = try decode(o); #expect(old.folders == [.init(id: "f1", name: "重点", icon: "star", chats: ["g1", "g2"], kind: .chats)])
+        #expect(try decode(object(old)) == old, "写回去再读，别的都还在")
+        var d = full(); d.folders.append(.init(id: "f2", name: "未读", icon: "envelope", kind: .unread))
+        #expect(try decode(object(d)) == d)
+        // 以后的版本写了这里不认识的种类：当手选的，不能让整份数据作废
+        o["folders"] = [["id": "f1", "name": "甲", "kind": "以后才有的"]]; #expect(try decode(o).folders.first?.kind == .chats && decode(o).pinnedChats == full().pinnedChats)
+    }
     @Test func 类型不对的不悄悄当成空的() {
         #expect(throws: (any Error).self) { try decode(["pinnedChats": "不是数组"]) }
         #expect(throws: (any Error).self) { try decode(["folders": [["name": "没有 id"]]]) }

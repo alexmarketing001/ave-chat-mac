@@ -71,12 +71,14 @@ struct SwipeBack {
     }
 }
 
-/// 资料页盖着的时候听触控板。页面关了一定拆掉监听；只有刚滑完、惯性还没过去时多留一会儿，免得那点惯性漏给下面的聊天区
+/// 有整页盖着的时候听触控板。页面关了一定拆掉监听；只有刚滑完、惯性还没过去时多留一会儿，免得那点惯性漏给下面的聊天区
 @MainActor final class SwipeListener {
     /// 还挂着几个监听（测试看有没有漏拆）
     static private(set) var alive = 0
     private var monitor: Any?, swipe = SwipeBack(), held: [NSEvent] = [], wanted = false
     private weak var view: SlideView?, ui: UIState?
+    /// 手指抓着的是哪一层：最上面的那一层
+    private weak var grabbed: SlideView?
 
     func start(_ v: SlideView, _ ui: UIState) {
         view = v; self.ui = ui; wanted = true
@@ -110,18 +112,18 @@ struct SwipeBack {
         case .pass: return false
         case .hold: held.append(e); return true
         case .giveBack: for h in held { (h.window ?? view?.window)?.sendEvent(h) }; held = []; return false
-        case let .grab(x): held = []; if wanted { view?.grab(); view?.drag(x) }; return true
-        case let .drag(x): if wanted { view?.drag(x) }; return true
+        case let .grab(x): held = []; if wanted { grabbed = view?.top; grabbed?.grab(); grabbed?.drag(x) }; return true
+        case let .drag(x): if wanted { grabbed?.drag(x) }; return true
         case let .release(x, speed, cancelled):
-            // 拖到一半别处已经把资料页关了：不再管
-            guard wanted, let view, view.letGo(x, speed: speed, cancelled: cancelled) else { return true }
-            view.follow(nil, speed: speed); ui?.profile = nil
+            // 拖到一半别处已经把这一页关了：不再管
+            guard wanted, let view = grabbed, view.letGo(x, speed: speed, cancelled: cancelled) else { return true }
+            view.follow(nil, speed: speed); ui?.keepPages(view.depth)
             return true
         case .swallow: return true
         }
     }
     private func can(_ e: NSEvent) -> Bool {
-        guard wanted, let v = view, let w = v.window, e.window == nil || e.window === w, w.attachedSheet == nil, let ui, ui.profile != nil, ui.menu == nil, ui.viewer == nil, ConfirmCenter.shared.current == nil else { return false }
+        guard wanted, let v = view, let w = v.window, e.window == nil || e.window === w, w.attachedSheet == nil, let ui, !ui.pages.isEmpty, ui.menu == nil, ui.viewer == nil, ConfirmCenter.shared.current == nil else { return false }
         // 事件不带窗口时，它的位置是屏幕上的
         return v.convert(v.bounds, to: nil).contains(e.window == nil ? w.convertPoint(fromScreen: e.locationInWindow) : e.locationInWindow)
     }

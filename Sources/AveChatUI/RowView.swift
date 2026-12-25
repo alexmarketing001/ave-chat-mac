@@ -11,7 +11,7 @@ struct QuoteLine: View {
 }
 
 /// 消息列表里的一行。行高由 MessageTable 量：这里不放会让高度事后变化的东西（图片按消息里的宽高先占位）。
-/// 右键菜单、双击回复都在表格那一层，行上不挂 contextMenu、正文不开选字，免得抢右键
+/// 右键菜单、双击回复、正文选字（见 TextPick）都在表格那一层，行上不挂 contextMenu、正文不用系统的 textSelection，免得抢右键
 struct RowView: View {
     let row: Row
     let chat: String

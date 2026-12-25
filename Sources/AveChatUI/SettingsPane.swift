@@ -6,7 +6,8 @@ import ChatCore
 struct SettingsList: View {
     @Environment(AppModel.self) private var app
     var body: some View {
-        let now = SettingsCatalog.normalized(app.ui.settingsPage)
+        // 聊天分组页盖着时选中的是它；退回去，选中的又是原来那一页
+        let now = app.ui.foldersOpen ? "folders" : SettingsCatalog.normalized(app.ui.settingsPage)
         VStack(spacing: 0) {
             Text("设置").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(height: 52)
             ScrollView {
@@ -29,6 +30,7 @@ struct SettingsList: View {
         case "privacy": return app.demo ? "演示不受限" : set.allowSend ? "可以发送" : "只读"
         case "data": return app.demo ? "演示数据" : "正式站"
         case "appearance": return SettingsLogic.appearanceName(set.appearance)
+        case "folders": return app.local.data.folders.isEmpty ? "" : "\(app.local.data.folders.count)"
         case "shortcuts": return "⌘ /"
         case "about": return SettingsLogic.version(Bundle.main.infoDictionary)
         default: return ""
@@ -43,7 +45,7 @@ private struct AccountCard: View {
     @State private var hover = false
     var body: some View {
         let store = app.store
-        Button { app.ui.settingsPage = "account" } label: {
+        Button { app.ui.openSettings("account") } label: {
             HStack(spacing: 12) {
                 PersonAvatar(uid: store.me, name: store.myName.isEmpty ? store.me : store.myName, size: 58)
                 VStack(alignment: .leading, spacing: 3) {
@@ -67,7 +69,7 @@ private struct PageEntry: View {
     let page: SettingsPage, value: String, on: Bool
     @State private var hover = false
     var body: some View {
-        Button { app.ui.settingsPage = page.id } label: {
+        Button { app.ui.openSettings(page.id) } label: {
             HStack(spacing: 11) {
                 IconTile(icon: page.icon, color: on ? .white.opacity(0.22) : page.color)
                 Text(page.name).font(.system(size: 14)).foregroundStyle(on ? .white : Theme.text)

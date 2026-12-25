@@ -9,7 +9,7 @@ struct ConversationPane: View {
     @Environment(AppModel.self) private var app
     let group: ChatGroup
     @State private var atBottom = true
-    @State private var fresh = 0
+    @State private var dock = UnreadDock()
     @State private var toEnd = 0
     /// 上下两头被浮层盖住多高（量出来的）
     @State private var topInset: CGFloat
@@ -121,31 +121,35 @@ struct ConversationPane: View {
             let x = (outside ? groups.outside(m.seq, names: names, now: now) : 0) &+ (cards ? previews.layout(groups.targets(m.seq)) : 0)
             return plain ? x : app.local.reactions(group.id, m.seq).reduce(x) { $0 &* 31 &+ $1.count &+ $1.emoji.hashValue }
         }
+        // 停过一次的分界线不再停、也不再从它数起（换页再回来时列表是重建的）
+        let line = store.lineUsed[group.id] == c.unreadAfter ? nil : c.unreadAfter
+        dock.attended = { [weak app, id = group.id] in
+            guard let app else { return false }
+            return app.store.selected == id && app.store.viewing && app.store.window == .active && app.ui.pages.isEmpty && app.ui.viewer == nil
+        }
+        dock.sync(store, group.id, messages: c.messages, line: line, hidden: app.local.data.hiddenMessages[group.id] ?? [])
         return MessageTable(rows: padded, toEnd: toEnd, jump: jump, extra: extra,
-                            reach: c.messages.first?.seq ?? 0, atBottom: Binding(get: { atBottom }, set: { atBottom = $0; if $0 { fresh = 0 } }), onNearTop: { Task { await store.loadOlder(group.id) } },
+                            reach: c.messages.first?.seq ?? 0, atBottom: $atBottom, onNearTop: { Task { await store.loadOlder(group.id) } },
                             onMenu: { r, p in if case let .message(m, mine, _, _, _) = r { app.ui.menu = MenuTarget(chat: group.id, message: m, mine: mine, point: p) } },
                             onDouble: { r in if case let .message(m, _, _, _, _) = r, !app.ui.selecting { app.reply(to: m, in: group.id) } },
+                            pick: TextPicker.Hooks(can: { !app.ui.selecting }, menuOpen: { app.ui.menu != nil }, tap: { RichText.act($0, app) }, copy: { app.copy($0); app.toast("已复制") }),
                             // 行高和字号、大表情、是否在多选（左边多一个选择圈）有关：这些变了就当成另一份
-                            cache: "\(group.id)|\(app.settings.textSize)|\(app.settings.largeEmoji)|\(app.ui.selecting)") { r in
+                            cache: "\(group.id)|\(app.settings.textSize)|\(app.settings.largeEmoji)|\(app.ui.selecting)", stopAtUnread: line != nil, dock: dock) { r in
             if let h = ConversationLayout.gapHeight(r) { Color.clear.frame(height: h) }
             else { RowView(row: r, chat: group.id, end: ends.contains(r.id)).environment(app).environment(\.imageLoader, app.loader) }
         }
         .overlay(alignment: .top) { if c.loadingOlder { ProgressView().controlSize(.small).padding(8).glass(Circle()).padding(.top, max(0, topInset - ConversationLayout.titleBar) + 8) } }
-        .overlay(alignment: .bottomTrailing) {
-            if !atBottom {
-                Button { toEnd += 1 } label: {
-                    HStack(spacing: 6) { if fresh > 0 { Text("\(fresh) 条新消息").font(.system(size: 12.5, weight: .medium)) }; Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)) }
-                        .foregroundStyle(fresh > 0 ? Theme.accentInk : Theme.text2).padding(.horizontal, fresh > 0 ? 15 : 0).frame(minWidth: 40, minHeight: 40).contentShape(.capsule)
-                }
-                .buttonStyle(.plain).glass(Capsule()).padding(.trailing, 14).padding(.bottom, bottomInset + 8).help("回到最新").accessibilityLabel(fresh > 0 ? "回到最新，有 \(fresh) 条新消息" : "回到最新")
-                .transition(.opacity)
-            }
+        .overlay(alignment: .bottomTrailing) { UnreadButtons(chat: group.id, dock: dock, atBottom: atBottom) { toEnd += 1 }.padding(.trailing, 14).padding(.bottom, bottomInset + 8) }
+        .onAppear { store.listShown = group.id }
+        .onDisappear {
+            if store.listShown == group.id { store.listShown = nil }
+            store.settleMentions(group.id)
+            store.left(group.id, unseenFrom: dock.unseenFrom)
         }
-        .animation(.easeOut(duration: 0.14), value: atBottom)
-        .onChange(of: c.messages.last?.seq) { old, new in
-            guard let old, let new, new > old, !atBottom else { return }
-            fresh += c.messages.filter { $0.seq > old && !$0.hidden && $0.senderID != store.me }.count
-        }
+        // 盖着的资料页、大图收起，应用回到前台、窗口露出来：这时屏幕上的才算看见。晚一拍：「有没有人在看」也是听这几个通知改的（见 RootView.watching）
+        .onChange(of: app.ui.pages.isEmpty && app.ui.viewer == nil) { _, clear in if clear { dock.recheck() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in DispatchQueue.main.async { dock.recheck() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { _ in DispatchQueue.main.async { dock.recheck() } }
         .onChange(of: c.outgoing.count) { a, b in if b > a { toEnd += 1 } }
         // initial：列表刚建出来就带着的跳转（从别处跳到还没打开的会话）也要闪一下
         .onChange(of: app.ui.jump, initial: true) { _, j in

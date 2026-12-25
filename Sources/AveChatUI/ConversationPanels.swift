@@ -79,7 +79,7 @@ struct QuickReplyPanel: View {
                 Text("还没有常用话术。把常说的话存在这里，点一下就填进输入框。只保存在这台电脑上。").font(.system(size: 12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.vertical, 10)
             } else {
                 ScrollView { VStack(spacing: 1) { ForEach(list, id: \.self) { s in QuickReplyRow(text: s, onPick: { onPick(s) }, onDelete: { app.local.data.quickReplies = QuickReplies.remove(s, from: list) }) } }.padding(.horizontal, 5) }
-                    .scrollIndicators(.never).frame(height: min(CGFloat(list.count) * 45, 225))
+                    .scrollIndicators(.never).frame(maxHeight: min(CGFloat(list.count) * 45, 225))   // 上面地方不够时矮一点，照样能滚
             }
             Rectangle().fill(Theme.line2.opacity(0.7)).frame(height: 0.5).padding(.top, 5)
             HStack(spacing: 6) {

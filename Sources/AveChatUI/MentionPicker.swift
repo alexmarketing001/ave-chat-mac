@@ -134,7 +134,7 @@ struct MentionPicker: View {
                     ScrollView {
                         VStack(spacing: 1) { ForEach(Array(options.enumerated()), id: \.element.id) { i, o in row(o, i == selected).id(o.id) } }.padding(.horizontal, 5)
                     }
-                    .scrollIndicators(.never).frame(height: min(CGFloat(options.count) * 41, 246))
+                    .scrollIndicators(.never).frame(maxHeight: min(CGFloat(options.count) * 41, 246))   // 上面地方不够时矮一点，照样能滚
                     .onChange(of: selected) { _, i in if options.indices.contains(i) { proxy.scrollTo(options[i].id) } }
                 }
             }

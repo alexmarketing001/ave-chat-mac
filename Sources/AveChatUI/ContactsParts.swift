@@ -137,6 +137,8 @@ struct MoreRow: View {
 /// 弹层开着的时候接 Esc。直接在窗口收到按键时拦：焦点常常停在聊天输入框上，它自己会把 Esc 用掉，
 /// 靠 onExitCommand 或者「取消」快捷键都轮不到弹层
 struct EscCatcher: ViewModifier {
+    /// 这一下先让给别人（比如焦点在旁边的搜索框里）
+    var pass: (NSEvent) -> Bool = { _ in false }
     let action: () -> Void
     @State private var monitor: Any?
     func body(content: Content) -> some View {
@@ -144,6 +146,7 @@ struct EscCatcher: ViewModifier {
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
                 guard e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return e }
+                if Self.elsewhere(e.window) || pass(e) { return e }
                 // 输入法正在拼字：这一下 Esc 是取消拼字，不是关弹层
                 if (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return e }
                 // 确认框盖在最上面：这一下是取消确认框，不是关这一层
@@ -156,6 +159,8 @@ struct EscCatcher: ViewModifier {
         }
         .onDisappear { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
     }
+    /// 上面还开着面板（新建、快捷键一览……）：这一下是关面板，不是关它后面的这一层
+    static func elsewhere(_ w: NSWindow?) -> Bool { w?.attachedSheet != nil || w?.sheetParent != nil }
 }
 
 /// 「更多」按钮在哪：小菜单要画在整块区域的最上层（不另开系统窗口），得先知道按钮的位置

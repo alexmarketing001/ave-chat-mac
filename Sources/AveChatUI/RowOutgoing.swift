@@ -7,6 +7,7 @@ struct OutgoingRow: View {
     let item: Outgoing, joined: Bool, time: String, chat: String
     var end = true
     @Environment(AppModel.self) private var app
+    @Environment(\.pickMark) private var pick
     private var store: ChatStore { app.store }
 
     var body: some View {
@@ -62,7 +63,8 @@ struct OutgoingRow: View {
             let targets = PreviewPick.targets(text: item.text), card = targets.isEmpty ? nil : app.previews.card(targets)
             VStack(alignment: .leading, spacing: 5) {
                 if let q = item.quote { QuoteBlock(quote: q, chat: chat) }
-                RichTextView(text: item.text, atAll: item.atAll, trailing: card == nil ? Stamp.room(time, mine: true) : nil)
+                let words = RichTextView(text: item.text, atAll: item.atAll, trailing: card == nil ? Stamp.room(time, mine: true) : nil, pickable: true)
+                if let pick { words.modifier(PickSurface(mark: pick, block: 0, text: item.text, atAll: item.atAll, mine: true, room: card == nil ? Stamp.roomString(time, mine: true) : nil)) } else { words }
                 if let card { PreviewCard(preview: card.preview, at: card.at); Stamp.text(time, mine: true).hidden().frame(height: PreviewCard.stampLine) }
             }
             .frame(maxWidth: card == nil ? nil : PreviewCard.width, alignment: .leading)

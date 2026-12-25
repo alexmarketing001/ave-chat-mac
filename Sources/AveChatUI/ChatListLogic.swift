@@ -7,23 +7,32 @@ enum ChatListLogic {
     struct Builtin: Identifiable, Equatable { var id, icon, name: String }
     static let builtins: [Builtin] = [
         .init(id: "all", icon: "bubble.left.and.bubble.right.fill", name: "全部"),
-        .init(id: "unread", icon: "envelope.fill", name: "未读"),
         .init(id: "mentions", icon: "at", name: "@我"),
         .init(id: "groups", icon: "person.3.fill", name: "群聊"),
         .init(id: "direct", icon: "person.fill", name: "私聊"),
         .init(id: "archived", icon: "archivebox.fill", name: "归档"),
     ]
     /// 自定义分组能选的图标
-    static let folderIcons = ["folder", "star", "heart", "flag", "bookmark", "bolt", "flame", "briefcase", "chart.line.uptrend.xyaxis", "megaphone", "gift", "gamecontroller", "graduationcap", "globe"]
+    static let folderIcons = ["folder", "envelope", "star", "heart", "flag", "bookmark", "bolt", "flame", "briefcase", "chart.line.uptrend.xyaxis", "megaphone", "gift", "gamecontroller", "graduationcap", "globe"]
+    /// 图标念出来叫什么（读屏用）
+    static func iconName(_ icon: String) -> String {
+        ["folder": "文件夹", "envelope": "信封", "star": "星星", "heart": "爱心", "flag": "旗子", "bookmark": "书签", "bolt": "闪电", "flame": "火焰", "briefcase": "公文包", "chart.line.uptrend.xyaxis": "走势图",
+         "megaphone": "喇叭", "gift": "礼物", "gamecontroller": "游戏手柄", "graduationcap": "学士帽", "globe": "地球"][icon] ?? icon
+    }
 
     /// 列表要用到的、和「哪个会话」有关的状态。界面从 store / local 里取出来交给这里
     struct Input {
         var data = LocalData()
         /// 会话 → 未读数（已经扣掉正在看的、本机标过已读的）
         var unread: [String: Int] = [:]
-        /// 有人 @我 且还没读的会话
+        /// 有人 @我 且还没看到那条的会话
         var mentions: Set<String> = []
         func isUnread(_ id: String) -> Bool { (unread[id] ?? 0) > 0 || data.unreadMarks.contains(id) }
+    }
+
+    /// 界面停在的分组已经没有了（自定义分组被删、老版本的分组）：当成「全部」
+    static func existing(_ folder: String, _ data: LocalData) -> String {
+        builtins.contains { $0.id == folder } || data.folders.contains { $0.id == folder } ? folder : "all"
     }
 
     static func title(_ folder: String, _ data: LocalData) -> String {
@@ -38,14 +47,13 @@ enum ChatListLogic {
         if archived { return false }
         switch folder {
         case "all": return true
-        case "unread": return x.isUnread(g.id)
         case "mentions": return x.mentions.contains(g.id)
         case "groups": return !g.isDirect
         case "direct": return g.isDirect
         default:
             // 分组被删了、但界面还停在它上面：当成「全部」，不给一个空列表
             guard let f = x.data.folders.first(where: { $0.id == folder }) else { return true }
-            return f.chats.contains(g.id)
+            return f.kind == .unread ? x.isUnread(g.id) : f.chats.contains(g.id)
         }
     }
 
@@ -69,7 +77,8 @@ enum ChatListLogic {
 
     /// 分组栏上的角标：这个分组里有未读的会话数；全是免打扰的群时画成灰色
     static func badge(_ groups: [ChatGroup], folder: String, _ x: Input) -> (count: Int, muted: Bool) {
-        let l = groups.filter { belongs($0, to: folder, x) && x.isUnread($0.id) }
+        // 「@我」：未读清了、那条 @ 还没看到的也算
+        let l = groups.filter { belongs($0, to: folder, x) && (folder == "mentions" || x.isUnread($0.id)) }
         return (l.count, !l.isEmpty && l.allSatisfy { x.data.mutedChats.contains($0.id) })
     }
 
@@ -202,6 +211,31 @@ enum ChatListLogic {
     }
 
     // ---- 分组的增删改 ----
+    /// 每个会话在哪几个手选的分组里（按分组的先后）。「未读」这种按规则算的不算：列表里已经有未读数了
+    static func tags(_ folders: [LocalData.Folder]) -> [String: [String]] {
+        var out: [String: [String]] = [:]
+        for f in folders where f.kind == .chats { for c in f.chats { out[c, default: []].append(tidyName(f.name)) } }
+        return out
+    }
+    /// 分组页上那个数：手选的是选了几个（已经退掉的群不算），未读是现在有几个
+    static func count(_ f: LocalData.Folder, _ groups: [ChatGroup], _ x: Input) -> Int {
+        guard f.kind == .chats else { return groups.filter { belongs($0, to: f.id, x) }.count }
+        let has = Set(f.chats); return groups.filter { has.contains($0.id) }.count
+    }
+    /// 「推荐」里的未读分组：没有才加。回：加进去的那个
+    @discardableResult static func addUnread(_ folders: inout [LocalData.Folder]) -> LocalData.Folder? {
+        guard !folders.contains(where: { $0.kind == .unread }) else { return nil }
+        let f = LocalData.Folder(name: "未读", icon: "envelope", kind: .unread)
+        folders.append(f); return f
+    }
+    /// 拖动排序：第 i 个往下挪了 dy，现在该排第几
+    static func slot(_ i: Int, moved dy: CGFloat, row: CGFloat, count: Int) -> Int { min(max(i + Int((dy / row).rounded()), 0), max(0, count - 1)) }
+    /// 拖着第 from 个停在第 to 个的位置上时，别的行该让开几行（-1 / 0 / 1）
+    static func gap(_ i: Int, from: Int, to: Int) -> Int { from < to && i > from && i <= to ? -1 : from > to && i < from && i >= to ? 1 : 0 }
+    static func place(_ folder: String, at to: Int, _ folders: inout [LocalData.Folder]) {
+        guard let i = folders.firstIndex(where: { $0.id == folder }), folders.indices.contains(to), i != to else { return }
+        folders.insert(folders.remove(at: i), at: to)
+    }
     static func newFolderName(_ folders: [LocalData.Folder]) -> String {
         let used = Set(folders.map(\.name))
         if !used.contains("新分组") { return "新分组" }
@@ -212,7 +246,7 @@ enum ChatListLogic {
         guard let i = folders.firstIndex(where: { $0.id == folder }), folders.indices.contains(i + d) else { return }
         folders.swapAt(i, i + d)
     }
-    /// 删掉一个分组（会话本身不动）。回：删完以后编辑面板该停在哪个分组上
+    /// 删掉一个分组（会话本身不动）。回：它后面（没有就前面）的那个分组
     @discardableResult static func remove(_ folder: String, _ folders: inout [LocalData.Folder]) -> String? {
         guard let i = folders.firstIndex(where: { $0.id == folder }) else { return folders.first?.id }
         folders.remove(at: i)
@@ -220,9 +254,21 @@ enum ChatListLogic {
     }
     /// 名字两头的空白去掉；删空了给一个，免得分组栏上一片空白
     static func tidyName(_ name: String) -> String { let n = name.trimmingCharacters(in: .whitespacesAndNewlines); return n.isEmpty ? "未命名" : String(n.prefix(12)) }
+    /// 名字框里最多留这么长：和存下来的一样，不会框里看着是全的、存下来少了几个字。前面的空格先留着，打字时不去动它
+    static func clipName(_ name: String) -> String { String(name.prefix(name.prefix { $0.isWhitespace }.count + 12)) }
+    /// 编辑页打开那一刻会话的顺序：已经在分组里的排在前面，好找
+    static func editOrder(_ groups: [ChatGroup], pinned: [String], first: Set<String>) -> [String] {
+        let l = sort(groups, pinned: pinned).map(\.id)
+        return l.filter(first.contains) + l.filter { !first.contains($0) }
+    }
+    /// 照打开时的顺序摆。来了新消息、勾上去掉都不挪位置，不然手正要点的那一行会换成别的；后来才有的会话接在末尾
+    static func keep(_ order: [String], _ groups: [ChatGroup]) -> [ChatGroup] {
+        let by = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), known = Set(order)
+        return order.compactMap { by[$0] } + groups.filter { !known.contains($0.id) }.sorted { $0.id < $1.id }
+    }
     /// 把一个会话加进分组 / 从分组里拿掉
     static func toggle(_ chat: String, in folder: String, _ folders: inout [LocalData.Folder]) {
-        guard let i = folders.firstIndex(where: { $0.id == folder }) else { return }
+        guard let i = folders.firstIndex(where: { $0.id == folder }), folders[i].kind == .chats else { return }
         if let j = folders[i].chats.firstIndex(of: chat) { folders[i].chats.remove(at: j) } else { folders[i].chats.append(chat) }
     }
 }

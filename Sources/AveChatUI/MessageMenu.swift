@@ -163,7 +163,7 @@ struct MessageMenuLayer: View {
             if let b = s.band {
                 // 窗口窄、群资料盖在聊天区右边时：浅色底只画到群资料左边为止
                 let all = MenuAnchor.window?.contentView?.bounds.width ?? 0
-                let covered: CGFloat = app.ui.inspector && !AppShell.inspectorBeside(all - AppShell.railWidth - AppShell.listWidth - 1) ? AppShell.inspectorWidth : 0
+                let covered: CGFloat = app.ui.inspector && !AppShell.inspectorBeside(all - AppShell.rail(app) - AppShell.listWidth - 1) ? AppShell.inspectorWidth : 0
                 RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.09)).frame(width: max(0, min(b.width, all - covered - b.minX) - 12), height: b.height).offset(x: b.minX + 6, y: b.minY).allowsHitTesting(false) }
             ZStack(alignment: .topLeading) {
                 if s.expanded {

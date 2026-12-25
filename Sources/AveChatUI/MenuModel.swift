@@ -5,7 +5,7 @@ import ChatCore
 // 都是纯函数，测试在 Tests/AveChatUITests/MenuTests.swift
 
 enum MenuAction: String, Equatable, CaseIterable, Sendable {
-    case reply, copyText, copyImage, copyLink, pin, forward, select, save, reactions, profile, recall, hideLocal, report
+    case reply, copyPicked, copyText, copyImage, copyLink, pin, forward, select, save, reactions, profile, recall, hideLocal, report
 }
 
 /// 三类功能里的哪一类：真功能不标，另外两类在行尾挂小标签
@@ -42,6 +42,8 @@ struct MenuContext: Equatable {
     /// 这条消息上一共有多少个表情回应（我的 + 演示数据里别人的）
     var reactions = 0
     var mineReacted = false
+    /// 这条消息里正选着一段字
+    var picked = false
     var now: Int
 }
 
@@ -64,7 +66,9 @@ enum MenuBuilder {
         out.append(MenuItem(action: .reply, title: "回复", icon: "arrowshape.turn.up.left", group: 0, key: "r"))
 
         let hasText = !m.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasText { out.append(MenuItem(action: .copyText, title: "复制文字", icon: "doc.on.doc", group: 1, key: "c")) }
+        // 选着字时 ⌘C 复制的是选中的那段，整条的那一项就不标快捷键了
+        if c.picked { out.append(MenuItem(action: .copyPicked, title: "复制选中的文字", icon: "character.cursor.ibeam", group: 1, key: "c")) }
+        if hasText { out.append(MenuItem(action: .copyText, title: "复制文字", icon: "doc.on.doc", group: 1, key: c.picked ? nil : "c")) }
         // 一条消息里只有图没有字时，⌘C 复制的就是图
         if image(m) != nil { out.append(MenuItem(action: .copyImage, title: "复制图片", icon: "photo.on.rectangle", group: 1, key: hasText ? nil : "c")) }
         if !links(m).isEmpty { out.append(MenuItem(action: .copyLink, title: "复制链接", icon: "link", group: 1)) }

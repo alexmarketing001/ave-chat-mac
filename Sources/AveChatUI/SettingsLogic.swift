@@ -20,6 +20,8 @@ enum SettingsCatalog {
          SettingsPage(id: "privacy", icon: "lock.fill", name: "隐私与安全", tint: 0x3478f6),
          SettingsPage(id: "data", icon: "cylinder.split.1x2.fill", name: "数据与存储", tint: 0x2fae60)],
         [SettingsPage(id: "appearance", icon: "paintbrush.pointed.fill", name: "外观", tint: 0x24a0dc),
+         // 这一页不在设置里换，是整页滑进来的（见 PageEntry）
+         SettingsPage(id: "folders", icon: "folder.fill", name: "聊天分组", tint: 0x5a6be8),
          SettingsPage(id: "shortcuts", icon: "keyboard.fill", name: "快捷键", tint: 0xee8f1f)],
         [SettingsPage(id: "about", icon: "info", name: "关于", tint: 0x8b5fe0)],
     ]
@@ -85,7 +87,7 @@ enum CommandCatalog {
         CommandSpec(id: "next", title: "下一个会话", key: .down, mods: [.option, .command]),
         // ⇧⌘R：⌘R 留给消息右键菜单里的「回复」
         CommandSpec(id: "refresh", title: "马上取一次", key: .char("r"), mods: [.shift, .command]),
-        CommandSpec(id: "readall", title: "全部标为已读"),
+        CommandSpec(id: "readall", title: "一键已读"),
         CommandSpec(id: "info", title: "群资料", key: .char("i")),
         CommandSpec(id: "find", title: "群内搜索", key: .char("f")),
     ]
@@ -118,7 +120,7 @@ enum CommandCatalog {
             ]),
             ShortcutGroup(name: "显示", lines: lines(view)),
             ShortcutGroup(name: "窗口和其他", lines: [
-                ShortcutLine(title: "收起 / 退出", combos: [["Esc"]], note: "依次：菜单、资料页、大图 → 多选 → 群内搜索"),
+                ShortcutLine(title: "收起 / 退出", combos: [["Esc"]], note: "依次：菜单、盖着的整页、大图 → 多选 → 群内搜索"),
             ] + lines(help) + [
                 ShortcutLine(title: "关闭窗口", combos: [["⌘", "W"]], note: "只是收起来，应用不退出；点程序坞图标回来"),
                 ShortcutLine(title: "退出", combos: [["⌘", "Q"]]),
@@ -152,7 +154,7 @@ enum LocalCategory: String, CaseIterable, Identifiable {
         case .pins: "这些会话不再排在最上面。"
         case .mutes: "这些会话重新开始提示新消息。"
         case .archive: "归档的会话回到列表里，手动标的未读取消。"
-        case .folders: "左边自己建的分组都会删掉，会话本身不受影响。"
+        case .folders: "自己建的分组都会删掉，会话本身不受影响。"
         case .reactions: "你在这台电脑上点过的表情都会去掉，最近用过的表情也清空。"
         case .pinnedMessages: "各个群里你置顶的消息都取消置顶。"
         case .hidden: "这些消息会重新显示出来。"
@@ -227,8 +229,8 @@ enum SettingsLogic {
         return (String(lastText[..<r.lowerBound]), String(lastText[r.upperBound...]))
     }
 
-    /// 按一下 Esc 该收起哪一层：先是盖在最上面的菜单、资料页、大图，再是多选，最后是群内搜索。
-    /// typing：焦点在某个输入框里。这时多选和群内搜索交给那一页自己处理（比如搜索框里按 Esc 是清空）
+    /// 按一下 Esc 该收起哪一层：先是盖在最上面的菜单、整页（资料、聊天分组）、大图，再是多选，最后是群内搜索。
+    /// profile：盖满内容区的整页开着（资料、聊天分组、分组的编辑页）。typing：焦点在某个输入框里。这时多选和群内搜索交给那一页自己处理（比如搜索框里按 Esc 是清空）
     static func escTarget(menu: Bool, profile: Bool, viewer: Bool, selecting: Bool, chatSearch: Bool, typing: Bool) -> EscTarget? {
         if menu { return .menu }
         if profile { return .profile }
@@ -239,7 +241,7 @@ enum SettingsLogic {
         return nil
     }
 
-    /// 按一下回车该怎么办。confirm：确认框开着；covered：资料页、大图、消息面板盖在聊天上；
+    /// 按一下回车该怎么办。confirm：确认框开着；covered：资料页、分组页、大图、消息面板盖在聊天上；
     /// composing：焦点在聊天输入框这种多行的框里（单行的搜索框、备注框不算）；plain：没带 ⌘、Shift 这些键
     static func enterMove(confirm: Bool, covered: Bool, composing: Bool, plain: Bool) -> EnterMove {
         if confirm, plain { return .accept }

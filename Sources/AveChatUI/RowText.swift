@@ -12,6 +12,10 @@ enum RichText {
         case address(String)
         /// 「@名字」；me = @ 到我（或者 @所有人）
         case mention(String, me: Bool)
+        /// 原消息里的那几个字
+        var string: String { switch self { case let .text(s), let .link(s, _), let .address(s), let .mention(s, _): return s } }
+        /// 画的时候两头要不要各垫一个窄空格（带圆角底的才垫）。选字、复制时靠它把垫的去掉
+        var padded: Bool { switch self { case .address: return true; case let .mention(_, me): return me; default: return false } }
     }
 
     // 网址：http、https 和 www. 开头的一段，到空白、引号、尖括号、中文和中文标点、表情符号、零宽字符为止
@@ -154,6 +158,19 @@ enum RichText {
         }
         return true
     }
+    /// 一段正文切好的结果。没有 @ 的消息不去碰通讯录：通讯录变了也不用重画
+    @MainActor static func cut(_ text: String, atAll: Bool, _ app: AppModel) -> [Token] {
+        let at = text.contains("@")
+        return cached(text, nicks: NickBook.shared.names(app), me: at ? NickBook.shared.mine(app) : [], atAll: atAll, version: at ? NickBook.shared.version(app) : 0)
+    }
+    /// 点了网址、地址。复制和开浏览器都走公共入口：截图检查时不动剪贴板、不真的打开
+    @MainActor static func act(_ t: Token, _ app: AppModel) {
+        switch t {
+        case let .address(a): app.copy(a); app.toast("已复制")
+        case let .link(_, url): app.openExternal(url)
+        default: break
+        }
+    }
     static func copyTarget(_ url: URL) -> String? { url.scheme == copyScheme ? String(url.absoluteString.dropFirst(copyScheme.count + 1)) : nil }
 }
 
@@ -179,20 +196,20 @@ struct RichTextView: View {
     let text: String
     var atAll = false
     var trailing: Text? = nil
+    /// 这里的字能不能用鼠标选（只有消息列表里的能，见 TextPick）。能选才换成 I 形光标：合并转发面板里不能选，换了会骗人
+    var pickable = false
     @Environment(AppModel.self) private var app
     var body: some View {
-        // 没有 @ 的消息不去碰通讯录：通讯录变了也不用重画
-        let at = text.contains("@")
-        let tokens = RichText.cached(text, nicks: NickBook.shared.names(app), me: at ? NickBook.shared.mine(app) : [], atAll: atAll, version: at ? NickBook.shared.version(app) : 0)
+        let tokens = RichText.cut(text, atAll: atAll, app)
         if tokens.count <= 1, tokens.allSatisfy({ if case .text = $0 { return true }; return false }) {
             // 绝大多数消息就是一段字：走最省事的画法
-            (trailing.map { Text("\(Text(verbatim: text))\($0)") } ?? Text(verbatim: text)).richBody()
+            (trailing.map { Text("\(Text(verbatim: text))\($0)") } ?? Text(verbatim: text)).richBody(pickable)
         } else if #available(macOS 15, *) {
-            TokenText(tokens: tokens, trailing: trailing)
+            TokenText(tokens: tokens, trailing: trailing, pickable: pickable)
         } else {
             // 老系统没有自己画字的接口：退回系统自带的链接（样子是方角的底色）
             let a = RichText.attributed(tokens, size: Theme.textSize)
-            (trailing.map { Text("\(Text(a))\($0)") } ?? Text(a)).richBody().tint(Theme.accentInk)
+            (trailing.map { Text("\(Text(a))\($0)") } ?? Text(a)).richBody(pickable).tint(Theme.accentInk)
                 .environment(\.openURL, OpenURLAction { url in
                     // 网址也走公共入口：截图检查时不真的开浏览器
                     guard let addr = RichText.copyTarget(url) else { app.openExternal(url); return .handled }
@@ -204,7 +221,13 @@ struct RichTextView: View {
 
 extension Text {
     /// 正文的字号、行距、颜色
-    func richBody() -> some View { font(.system(size: Theme.textSize)).lineSpacing(2).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
+    /// pickable：能选字的地方，鼠标移上来是 I 形光标（网址、地址上盖的按钮自己是手形）
+    @ViewBuilder func richBody(_ pickable: Bool) -> some View {
+        if !pickable { plainBody() }
+        else if #available(macOS 15, *) { plainBody().pointerStyle(.horizontalText) }
+        else { plainBody().onContinuousHover { if case .active = $0 { NSCursor.iBeam.set() } else { NSCursor.arrow.set() } } }
+    }
+    private func plainBody() -> some View { font(.system(size: Theme.textSize)).lineSpacing(2).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
 }
 
 /// 记在一段字上的标记：这是第几个网址 / 地址 / @
@@ -238,6 +261,7 @@ private struct TokenPainter: TextRenderer {
 private struct TokenText: View {
     let tokens: [RichText.Token]
     let trailing: Text?
+    let pickable: Bool
     @Environment(AppModel.self) private var app
     private struct Spot: Identifiable { let id: Int, token: Int, rect: CGRect }
 
@@ -245,8 +269,9 @@ private struct TokenText: View {
         var t = Text(verbatim: "")
         for (i, tok) in tokens.enumerated() { let p = part(tok, i); t = Text("\(t)\(p)") }
         if let trailing { t = Text("\(t)\(trailing)") }
-        return t.richBody().textRenderer(TokenPainter())
-            // 网址、地址上各盖一个看不见的按钮。不用系统自带的链接点击：在消息列表里它收不到鼠标；
+        return t.richBody(pickable).textRenderer(TokenPainter())
+            // 网址、地址上各盖一个看不见的按钮：手形光标、悬停提示、朗读时能点都靠它；鼠标点它时由选字那边代劳（按住拖动是选字，见 TextPick）。
+            // 不用系统自带的链接点击：在消息列表里它收不到鼠标；
             // 也不给整段字挂手势：那样双击回复就落不到表格上了
             .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 GeometryReader { geo in
@@ -280,12 +305,6 @@ private struct TokenText: View {
         switch tokens[i] { case .address: return "点一下复制"; case let .link(_, url): return "在浏览器里打开 \(url.absoluteString)"; default: return "" }
     }
     private func act(_ i: Int) {
-        guard tokens.indices.contains(i) else { return }
-        switch tokens[i] {
-        // 复制和开浏览器都走公共入口：截图检查时不动剪贴板、不真的打开
-        case let .address(a): app.copy(a); app.toast("已复制")
-        case let .link(_, url): app.openExternal(url)
-        default: break
-        }
+        if tokens.indices.contains(i) { RichText.act(tokens[i], app) }
     }
 }

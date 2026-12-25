@@ -16,12 +16,13 @@ struct ChatListPane: View {
 
     var body: some View {
         let store = app.store, x = app.chatListInput
-        let chats = ChatListLogic.arrange(store.groups, folder: app.ui.folder, x)
+        let chats = ChatListLogic.arrange(store.groups, folder: app.listFolder, x)
         VStack(spacing: 0) {
-            header
+            ChatListHeader()
             if store.disconnected { offline }
             searchBar
-            if app.ui.folder == "mentions", !state.searching { mentionsNote }
+            if app.settings.foldersOnTop, !state.searching { FolderTabs() }
+            if app.listFolder == "mentions", !state.searching { mentionsNote }
             if state.searching { ChatListSearchResults(all: app.chatSearchResults(state.query), query: ChatListLogic.normalized(state.query)) }
             else if chats.isEmpty { empty }
             else { list(chats, x) }
@@ -35,22 +36,6 @@ struct ChatListPane: View {
         .onChange(of: app.ui.searchTick) { _, t in state.seenSearchTick = t }
         // 从别处打开会话（搜索结果、通讯录、转发后跳转）也要把手动标的「未读」去掉
         .onChange(of: store.selected) { _, id in if let id, app.local.data.unreadMarks.contains(id) { app.local.data.unreadMarks.remove(id) } }
-    }
-
-    private var header: some View {
-        let folder = app.ui.folder, custom = app.local.data.folders.contains { $0.id == folder }
-        return ZStack {
-            HStack(spacing: 6) {
-                Text(ChatListLogic.title(folder, app.local.data)).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
-                // 归档、自定义分组是只存在这台电脑上的；私聊现在只有演示数据里有
-                if custom || folder == "archived" { Tag.local } else if folder == "direct" { Tag.demo }
-            }.frame(maxWidth: 168)
-            HStack(spacing: 2) {
-                Spacer()
-                IconButton(icon: "checkmark.message", help: "全部标为已读") { app.markAllReadFromList() }
-                IconButton(icon: "square.and.pencil", help: "新建") { app.ui.sheet = .newChat }
-            }.padding(.trailing, 10)
-        }.frame(height: 52)
     }
 
     /// 连不上服务器时标题下面的一条细提示
@@ -89,7 +74,8 @@ struct ChatListPane: View {
     }
 
     private func list(_ chats: [ChatGroup], _ x: ChatListLogic.Input) -> some View {
-        let selected = app.store.selected, drafts = app.store.drafts, folder = app.ui.folder
+        let selected = app.store.selected, drafts = app.store.drafts, folder = app.listFolder
+        let tags = app.settings.folderTags ? ChatListLogic.tags(x.data.folders) : [:]
         // 滚动、记位置全用 SwiftUI 自己的接口：从外面去改系统滚动区的位置，在现在的系统上不生效
         return ScrollViewReader { proxy in
             ScrollView {
@@ -97,7 +83,7 @@ struct ChatListPane: View {
                     ForEach(Array(chats.enumerated()), id: \.element.id) { i, g in
                         // 选中的那一行是实底：它自己和它上面那一行不画分隔线
                         ChatListRow(group: g, unread: x.unread[g.id] ?? 0, mention: x.mentions.contains(g.id), on: g.id == selected, draft: g.id == selected ? "" : (drafts[g.id] ?? ""),
-                                    divider: i < chats.count - 1 && g.id != selected && chats[i + 1].id != selected).id(g.id)
+                                    divider: i < chats.count - 1 && g.id != selected && chats[i + 1].id != selected, tags: tags[g.id] ?? []).id(g.id)
                     }
                 }
                 .padding(.horizontal, 6).padding(.bottom, 4)
@@ -125,21 +111,21 @@ struct ChatListPane: View {
     }
 
     @ViewBuilder private var empty: some View {
-        let folder = app.ui.folder
+        let folder = app.listFolder
         Group {
             switch folder {
-            case "unread": EmptyNote(icon: "checkmark.circle", title: "没有未读的会话")
             case "mentions": EmptyNote(icon: "at", title: "没有人 @你")
             case "direct": EmptyNote(icon: "person", title: "还没有私聊", detail: "私聊是演示功能：接口现在只有群")
             case "archived": EmptyNote(icon: "archivebox", title: "没有归档的会话", detail: "在会话上点右键可以归档（仅本机）")
             case "all", "groups":
                 // 有群、但全归档了：别说成「还没有加入任何群」
-                if app.store.groups.contains(where: { !$0.isDirect || folder == "all" }) { EmptyNote(icon: "archivebox", title: "这里没有会话", detail: "会话都归档了，在左边的「归档」里") }
+                if app.store.groups.contains(where: { !$0.isDirect || folder == "all" }) { EmptyNote(icon: "archivebox", title: "这里没有会话", detail: "会话都归档了，在\(app.settings.foldersOnTop ? "上面" : "左边")的「归档」里") }
                 else { EmptyNote(icon: "bubble.left.and.bubble.right", title: "还没有会话", detail: "你的 App 账号加入群以后，会显示在这里") }
+            case _ where app.local.data.folders.contains { $0.id == folder && $0.kind == .unread }: EmptyNote(icon: "checkmark.circle", title: "没有未读的会话")
             default:
                 VStack(spacing: 4) {
                     EmptyNote(icon: "folder", title: "这个分组里还没有会话", detail: "在会话上点右键「加到分组」，或者点下面的按钮").frame(maxHeight: 150)
-                    Button("编辑分组") { ChatListState.shared.editing = folder; app.ui.sheet = .folders }.controlSize(.small)
+                    Button("编辑分组") { app.ui.openFolders(folder) }.controlSize(.small)
                     Spacer()
                 }.padding(.top, 60)
             }
@@ -155,6 +141,8 @@ struct ChatListRow: View {
     /// 选没选中、草稿都由列表传进来：行自己去读的话，每切一次会话、每打一个字，看得见的行会全部重算
     let on: Bool, draft: String
     var divider = true
+    /// 它在哪几个自定义分组里（开了「显示分组标签」才有）
+    var tags: [String] = []
     @State private var hover = false
 
     var body: some View {
@@ -169,16 +157,21 @@ struct ChatListRow: View {
                 Avatar(name: group.name, key: id, path: store.mediaPath(group.avatarURL), size: size)
                 VStack(alignment: .leading, spacing: compact ? 2 : 3) {
                     HStack(spacing: 5) {
-                        Text(group.name).font(.system(size: 14.5, weight: .medium)).foregroundStyle(on ? .white : Theme.text).lineLimit(1).truncationMode(.tail)
+                        Text(group.name).font(.system(size: 14.5, weight: .medium)).foregroundStyle(on ? .white : Theme.text).lineLimit(1).truncationMode(.tail).layoutPriority(tags.isEmpty ? 0 : 1)
                         // 私聊现在只有演示数据里有（接口只有群）
                         if group.isDirect { Tag(text: "演示", tone: on ? .white : Theme.warn, fill: on ? .white.opacity(0.22) : Theme.warnSoft) }
+                        if compact, !tags.isEmpty { FolderTagLine(names: tags, on: on, spare: true) }
                         if muted { Image(systemName: "speaker.slash.fill").font(.system(size: 10)).foregroundStyle(on ? .white.opacity(0.75) : Theme.faint).accessibilityLabel("免打扰") }
                         Spacer(minLength: 4)
                         Text(Timeline().shortTime(group.lastMessageAt)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(on ? .white.opacity(0.8) : Theme.muted).layoutPriority(1)
                     }
                     HStack(alignment: .bottom, spacing: 6) {
-                        preview(on: on, draft: draft).font(.system(size: 13)).lineLimit(compact ? 1 : 2).lineSpacing(0.5)
-                            .frame(maxWidth: .infinity, minHeight: compact ? 16 : 33, alignment: .topLeading)
+                        // 标签占预览的第二行：行高不变，也不去挤名字
+                        let below = !compact && !tags.isEmpty
+                        VStack(alignment: .leading, spacing: 2) {
+                            preview(on: on, draft: draft).font(.system(size: 13)).lineLimit(compact || below ? 1 : 2).lineSpacing(0.5)
+                            if below { FolderTagLine(names: tags, on: on) }
+                        }.frame(maxWidth: .infinity, minHeight: compact ? 16 : 33, alignment: .topLeading)
                         marks(on: on, muted: muted, pinned: pinned, marked: marked)
                     }
                 }
@@ -221,9 +214,9 @@ struct ChatListRow: View {
         let id = group.id, local = app.local, store = app.store
         Button { local.togglePin(id); app.localOnly(pinned ? "取消置顶" : "置顶") } label: { Label(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") }
         Button { local.toggleMute(id); app.localOnly(muted ? "取消免打扰" : "免打扰") } label: { Label(muted ? "取消免打扰" : "免打扰", systemImage: muted ? "speaker.wave.2" : "speaker.slash") }
-        if unread > 0 || marked {
+        if unread > 0 || marked || mention {
             Button {
-                local.data.unreadMarks.remove(id)
+                local.data.unreadMarks.remove(id); store.clearMentions(id)
                 if unread > 0 {
                     Task { await store.markRead(id) }
                     if !store.canMarkRead { app.toast("已在这台电脑上标为已读（没开「同步已读」，App 里的未读数不变）") }
@@ -235,17 +228,16 @@ struct ChatListRow: View {
         let archived = local.isArchived(id)
         Button { local.toggleArchive(id); app.localOnly(archived ? "取消归档" : "归档") } label: { Label(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox") }
         Menu {
-            ForEach(local.data.folders) { f in
+            // 按规则算的分组（未读）不能手动加
+            let folders = local.data.folders.filter { $0.kind == .chats }
+            ForEach(folders) { f in
                 Toggle(f.name, isOn: Binding(get: { f.chats.contains(id) }, set: { inFolder in
                     ChatListLogic.toggle(id, in: f.id, &local.data.folders)
                     app.localOnly(inFolder ? "加到「\(f.name)」" : "从「\(f.name)」移出")
                 }))
             }
-            if !local.data.folders.isEmpty { Divider() }
-            Button("新建分组…") {
-                let f = LocalData.Folder(name: ChatListLogic.newFolderName(local.data.folders), chats: [id])
-                local.data.folders.append(f); ChatListState.shared.editing = f.id; app.ui.sheet = .folders
-            }
+            if !folders.isEmpty { Divider() }
+            Button("新建分组…") { FolderActions.create(app, chats: [id]) }
         } label: { Label("加到分组", systemImage: "folder.badge.plus") }
         Divider()
         Button { app.open(id); app.ui.inspector = true } label: { Label(group.isDirect ? "查看资料" : "查看群资料", systemImage: "info.circle") }

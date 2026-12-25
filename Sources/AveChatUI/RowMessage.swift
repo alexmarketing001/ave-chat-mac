@@ -24,6 +24,8 @@ struct MessageRow: View {
     var end = true
     @Environment(AppModel.self) private var app
     @Environment(\.imageLoader) private var loader
+    /// 这一行正选着字（或者正在问每个字画在哪）时才有，平时是空的
+    @Environment(\.pickMark) private var pick
 
     private enum Look { case emoji(String, Int), media, packet, bubble }
     private var look: Look {
@@ -119,9 +121,9 @@ struct MessageRow: View {
         return VStack(alignment: .leading, spacing: 5) {
             if showName { Button { app.ui.profile = m.senderID } label: { nameLine(red ? .white : NameColor.of(m.senderID)) }.buttonStyle(.plain) }
             if let q = m.quote { QuoteBlock(quote: q, chat: chat, onDark: red) }
-            if m.pieces.count == 1 { piece(m.pieces[0], inline, red) }
+            if m.pieces.count == 1 { piece(m.pieces[0], 0, inline, red) }
             else if m.pieces.isEmpty { Text("[空消息]").font(.system(size: Theme.textSize)).foregroundStyle(Theme.muted) }
-            else { ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in piece(p, inline && i == m.pieces.count - 1, red) } }
+            else { ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in piece(p, i, inline && i == m.pieces.count - 1, red) } }
             if let card { PreviewCard(preview: card.preview, at: card.at) { if !app.ui.selecting { app.reply(to: m, in: chat) } } }
             // 给右下角的时间留位置：有表情回应时和它们排一行；最后一段不是文字时单占一小行
             if !r.isEmpty { HStack(alignment: .bottom, spacing: 8) { ReactionBar(items: r, chat: chat, seq: m.seq, style: mine ? .mine : .other); Stamp.text(time, mine: mine && !red).hidden() } }
@@ -142,12 +144,16 @@ struct MessageRow: View {
         else if mine { shape.fill(RowStyle.mineFill).overlay(shape.strokeBorder(Theme.accent.opacity(0.4), lineWidth: 0.5)) }
         else { shape.fill(Theme.other) }
     }
-    @ViewBuilder private func piece(_ p: Piece, _ inline: Bool, _ red: Bool) -> some View {
+    @ViewBuilder private func words(_ s: String, _ inline: Bool) -> some View {
+        // 绝大多数消息就是一段没有网址、没有 @ 的字：直接画，不绕别的
+        if RichText.isPlain(s) { (inline ? Text(verbatim: s) + Stamp.room(time, mine: mine) : Text(verbatim: s)).richBody(true) }
+        else { RichTextView(text: s, atAll: m.atAll, trailing: inline ? Stamp.room(time, mine: mine) : nil, pickable: true) }
+    }
+    @ViewBuilder private func piece(_ p: Piece, _ at: Int, _ inline: Bool, _ red: Bool) -> some View {
         switch p {
         case let .text(s):
-            // 绝大多数消息就是一段没有网址、没有 @ 的字：直接画，不绕别的
-            if RichText.isPlain(s) { (inline ? Text(verbatim: s) + Stamp.room(time, mine: mine) : Text(verbatim: s)).richBody() }
-            else { RichTextView(text: s, atAll: m.atAll, trailing: inline ? Stamp.room(time, mine: mine) : nil) }
+            if let pick { words(s, inline).modifier(PickSurface(mark: pick, block: at, text: s, atAll: m.atAll, mine: mine, room: inline ? Stamp.roomString(time, mine: mine) : nil)) }
+            else { words(s, inline) }
         default: PieceView(piece: p, ctx: ctx(red: red), trailing: inline ? Stamp.room(time, mine: mine) : nil)
         }
     }

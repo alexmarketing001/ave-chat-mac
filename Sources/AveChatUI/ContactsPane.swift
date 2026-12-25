@@ -90,7 +90,7 @@ private struct FixedRow: View {
     @State private var hover = false
     var body: some View {
         let on = app.ui.contact == id
-        Button { app.ui.contact = id } label: {
+        Button { app.ui.openContact(id) } label: {
             HStack(spacing: 11) {
                 Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).frame(width: 36, height: 36).background(tint, in: .rect(cornerRadius: 10))
                 Text(title).font(.system(size: 14, weight: .regular)).foregroundStyle(on ? .white : Theme.text)
@@ -112,7 +112,7 @@ private struct PersonRow: View {
     @State private var hover = false
     var body: some View {
         let on = app.ui.contact == entry.id, local = app.local.data
-        Button { pick(); app.ui.contact = entry.id } label: {
+        Button { pick(); app.ui.openContact(entry.id) } label: {
             HStack(spacing: 11) {
                 Avatar(name: entry.name, key: entry.id, path: app.store.mediaPath(entry.avatarURL), size: 36)
                 VStack(alignment: .leading, spacing: 2) {

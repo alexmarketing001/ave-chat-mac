@@ -53,7 +53,7 @@ struct EmojiPicker: View {
                 ForEach(EmojiCatalog.groups) { g in tab(g.id, g.icon, g.name) }
             }.padding(.horizontal, 8).frame(height: 40)
         }
-        .frame(width: 324, height: 320).glass(RoundedRectangle(cornerRadius: 16))
+        .frame(width: 324).frame(maxHeight: 320).glass(RoundedRectangle(cornerRadius: 16))
         .onAppear { recent = EmojiCatalog.recent(app.local.data.recentEmoji) }
     }
 

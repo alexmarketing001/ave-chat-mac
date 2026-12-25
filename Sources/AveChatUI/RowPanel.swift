@@ -47,7 +47,7 @@ struct RowPanelLayer: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line2, lineWidth: 0.5))
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 // Esc：往回一层，到头了就关。上面还盖着别的层（大图、资料页、右键菜单、确认框）时让给它们：监听谁先被叫到不固定
-                .background(KeyCatcher { e in guard e.keyCode == 53, app.ui.viewer == nil, app.ui.profile == nil, app.ui.menu == nil, ConfirmCenter.shared.current == nil else { return false }; state.back(); return true })
+                .background(KeyCatcher { e in guard e.keyCode == 53, app.ui.viewer == nil, app.ui.pages.isEmpty, app.ui.menu == nil, ConfirmCenter.shared.current == nil else { return false }; state.back(); return true })
                 // 换了群，面板里的东西就对不上了
                 .onChange(of: app.store.selected) { _, now in if now != page.chat { state.close() } }
             }

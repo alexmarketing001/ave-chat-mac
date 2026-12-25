@@ -95,7 +95,7 @@ struct DemoBuilder {
         drafts.removeLast(drafts.count - n)
     }
 
-    private static func mentions(_ text: String) -> ([String], Bool) {
+    static func mentions(_ text: String) -> ([String], Bool) {
         guard text.contains("@") else { return ([], false) }
         var ids = text.contains("@" + DemoBackend.myName) ? [DemoBackend.me] : []
         for p in DemoCast.people where text.contains("@" + p.nick) { ids.append(p.id) }
@@ -142,7 +142,8 @@ enum DemoData {
         add(team(now), ago: 6 * minute, unread: 4)
         add(notices(now), ago: 25 * minute, unread: 3)
         add(directDora(), ago: 48 * minute, unread: 2)
-        add(futures(), ago: 95 * minute, unread: 17, chatter: perp, weight: 2)
+        // 未读放得满两屏多，里面隔得很开的两条 @ 了我：看进群停在分界线、右下角两个按钮用
+        add(futures(), ago: 95 * minute, unread: 32, chatter: perp, weight: 2)
         add(english(), ago: 3 * hour + 400, chatter: englishTalk)
         add(directZhou(), ago: 5 * hour + 900)
         add(ama(now), ago: 7 * hour, unread: 9)
@@ -441,6 +442,29 @@ enum DemoData {
             Ben.K: yes exactly
             饭团: 资金费率又上来了，多单注意
             Rin: 已经减仓
+            +12m Zed: 我把这周的单子都记下来了，回头整理成表发群里
+            W_w: 太需要了，我每次都是平完就忘
+            Nova: 复盘比开单重要
+            +8m 老王说链: @示例运营 周四的连麦时间定了吗？定了我好提前准备几张图 «👍2»
+            夜航船: 上次讲仓位管理那期反响不错，可以接着讲
+            七七: 想听怎么设移动止损
+            Ben.K: +1, and maybe funding rate basics
+            小周不加班: 我想听怎么控制自己不乱开单，哈哈
+            饭团: 这个得靠自己，群友帮不了
+            +6m Zed: 说个正经的，昨晚那根插针你们有被扫到吗
+            Nova: 扫了一单，止损放得太近
+            W_w: 我放在前低下面，刚好没碰到
+            Rin: 学到了，下次也往下放一点
+            +5m 七七: 今晚数据几点出来着
+            夜航船: 20:30，出来前后五分钟别挂市价单
+            七七: 好，记下了
+            +9m Ben.K: spreads get ugly right at the print, be careful
+            小周不加班: 看懂了，意思是那会儿点差很大
+            饭团: 对，挂限价慢慢等
+            +4m 夜航船: @示例运营 连麦的海报也麻烦一起出一下，我晚点发到别的群
+            Rin: 期待
+            Nova: 到时候我来占前排
+            老王说链: 那就先这么定，数据出来再聊
             """#, rich: ["signal": [DemoMsg.signal("DEMO 永续 · 1H 突破做多", body: "入场  0.0510 – 0.0514\n止盈  0.0532 / 0.0550\n止损  0.0498", badge: "做多", tags: ["1H", "杠杆 ≤3x"])], "voice": [DemoMsg.sound("voice-ben", seconds: 12)]])
         return b
     }

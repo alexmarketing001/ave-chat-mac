@@ -19,8 +19,6 @@ import ChatCore
     @ObservationIgnored var offsetFolder = "all"
     /// 已经处理过的 app.ui.searchTick：页面重建以后靠它知道「⌘K 是不是刚按的」
     @ObservationIgnored var seenSearchTick = 0
-    /// 打开「编辑分组」时先停在哪个分组上（从右键「新建分组…」、空分组的按钮进来时用）
-    @ObservationIgnored var editing: String?
     /// 上面这些是跟着哪个数据源、哪个账号记的（见 adopt）
     @ObservationIgnored private weak var owner: ChatStore?
     @ObservationIgnored private var ownerMe = ""
@@ -48,18 +46,22 @@ extension AppModel {
             x.unread[g.id] = n
             if ChatListLogic.mentioned(g, messages: store.conversations[g.id]?.messages ?? [], me: store.me, myName: store.myName, readSeq: store.readSeq[g.id] ?? 0, unread: n) { x.mentions.insert(g.id) }
         }
+        // 打开过、但里面的 @ 还没看到的：未读数已经清了，标记接着亮，看到了才灭
+        for id in store.mentions.keys where !unseenMentions(id).isEmpty { x.mentions.insert(id) }
         // 截图检查时硬摆出来的 @我；平时是空的。演示数据里有「有人 @我 且未读」的群，但没打开过的群只看得到最新一条的摘要，
         // 那几条 @ 不在最新一条上，所以不摆就看不到这个标记。这是有意的：不为了它去给每个群多取一遍消息
         x.mentions.formUnion(ChatListSeed.mentions.filter { (x.unread[$0] ?? 0) > 0 })
         return x
     }
+    /// 列表现在停在哪个分组。界面一律用它，不直接用 ui.folder：那里记的分组可能已经没有了
+    var listFolder: String { ChatListLogic.existing(ui.folder, local.data) }
     /// 当前分组里的会话，顺序和列表里看到的一样
-    var listedChats: [ChatGroup] { ChatListLogic.arrange(store.groups, folder: ui.folder, chatListInput) }
+    var listedChats: [ChatGroup] { ChatListLogic.arrange(store.groups, folder: listFolder, chatListInput) }
 
     /// 打开会话：手动标的「未读」顺手去掉
     func openFromList(_ id: String) {
         if local.data.unreadMarks.contains(id) { local.data.unreadMarks.remove(id) }
-        ui.profile = nil; open(id)
+        open(id)
     }
     /// 上下键：在当前分组里换会话
     func stepChat(_ d: Int) {
@@ -85,20 +87,22 @@ extension AppModel {
         switch item {
         case let .chat(id): ChatListState.shared.clear(); ChatListState.shared.blurTick += 1; openFromList(id)
         case let .person(uid): ui.profile = uid
-        case let .message(chat, seq): if local.isHidden(chat, seq) { toast("这条消息已在本机删除，看不到了") } else { ui.tab = .chats; jump(to: seq, in: chat) }
+        case let .message(chat, seq): if local.isHidden(chat, seq) { toast("这条消息已在本机删除，看不到了") } else { ui.tab = .chats; ui.closePages(); jump(to: seq, in: chat) }
         }
     }
-    /// 有未读的会话数，手动标了「未读」的也算。标签栏红点、程序坞角标想和分组栏「未读」的角标对上，就用这个
+    /// 有未读的会话数，手动标了「未读」的也算。标签栏红点、程序坞角标想和分组栏「全部」的角标对上，就用这个
     var unreadChatCount: Int { ChatListLogic.unreadChats(store.groups, unread: store.unread, marks: local.data.unreadMarks) }
+    /// 「一键已读」按下去有没有事可做
+    var hasUnreadToClear: Bool { !local.data.unreadMarks.isEmpty || !store.mentions.isEmpty || store.groups.contains { store.unread($0) > 0 || store.owes($0) } }
+    /// 一键已读
     func markAllReadFromList() {
         let marks = !local.data.unreadMarks.isEmpty
-        let n = store.groups.filter { store.unread($0) > 0 }.count
-        guard n > 0 || marks else { toast("没有未读的会话"); return }
+        guard hasUnreadToClear else { toast("没有未读的会话"); return }
         if marks { local.data.unreadMarks = [] }
         Task {
             await store.markAllRead()
             // 没开「同步已读」时只在这台电脑上算：说清楚，免得以为 App 里也清掉了
-            toast(store.canMarkRead ? "已全部标为已读" : "已在这台电脑上全部标为已读（没开「同步已读」，App 里的未读数不变）")
+            toast(store.canMarkRead ? "一键已读：所有会话都标为已读了" : "一键已读：只在这台电脑上生效（没开「同步已读」，App 里的未读数不变）")
         }
     }
 }
@@ -131,7 +135,7 @@ extension AppModel {
     /// 后三个不传就用各自全应用共用的那一份（测试里传自己建的，不去动共用的）
     static func quiet(_ app: AppModel, panel: RowPanelState? = nil, confirm: ConfirmCenter? = nil, menu: MenuCenter? = nil) -> Bool {
         let ui = app.ui
-        return ui.tab == .chats && ui.menu == nil && ui.viewer == nil && ui.profile == nil && ui.sheet == nil && !ui.selecting
+        return ui.tab == .chats && ui.menu == nil && ui.viewer == nil && ui.pages.isEmpty && ui.sheet == nil && !ui.selecting
             && (panel ?? .shared).stack.isEmpty && (confirm ?? .shared).current == nil && (menu ?? .shared).pinList == nil
     }
     /// 焦点在输入框、别的表格、滑块这类自己要用上下键的东西上时不接手

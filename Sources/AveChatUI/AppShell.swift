@@ -18,6 +18,7 @@ public struct RootView: View {
         .onChange(of: set.appearance, initial: true) { _, a in Self.look(a) }
         .task(id: ObjectIdentifier(store)) { app.sync(); watching(store); await store.start(); Probe.run(app) }
         .onChange(of: app.ui.tab, initial: true) { watching(store) }
+        .onChange(of: app.ui.pages.isEmpty && app.ui.viewer == nil) { watching(store) }
         .onChange(of: store.phase) { _, p in entered(p) }
         .onChange(of: set.allowSend) { app.sync() }.onChange(of: set.allowRead) { app.sync() }
         .onReceive(NotificationCenter.default.publisher(for: .chatCommand)) { n in AppCommands.run(n.object as? String ?? "", app) }
@@ -47,7 +48,6 @@ public struct RootView: View {
             switch kind {
             case let .forward(chat, seqs): ForwardSheet(chat: chat, seqs: seqs)
             case .newChat: NewChatSheet()
-            case .folders: FolderEditSheet()
             case .shortcuts: ShortcutsSheet()
             case let .reactions(chat, seq): ReactionsSheet(chat: chat, seq: seq)
             case .about: AboutSheet()
@@ -67,6 +67,7 @@ public struct RootView: View {
     private func watching(_ s: ChatStore) {
         // 消息列表只有聊天页才在屏幕上
         s.viewing = app.ui.tab == .chats
+        s.covered = !app.ui.pages.isEmpty || app.ui.viewer != nil
         // 截图检查时窗口可能被挡住：当作在前台，照样取消息
         if app.probing { return }
         let shown = NSApp.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
@@ -78,6 +79,10 @@ public struct RootView: View {
 
 struct AppShell: View {
     @Environment(AppModel.self) private var app
+    /// 分组栏现在占多宽：分组放到列表上面时它收起来
+    static func rail(_ app: AppModel) -> CGFloat { app.settings.foldersOnTop ? 0 : railWidth }
+    /// 收起来、走完动画以后就不画了，免得每来一条消息还替看不见的它算一遍角标
+    @State private var railGone = false
     static let railWidth: CGFloat = 72, listWidth: CGFloat = 316, topInset: CGFloat = 12
     /// 群资料侧栏的宽度；聊天区至少要留这么宽，不够就把侧栏盖在聊天区上
     static let inspectorWidth: CGFloat = 330, chatMinWidth: CGFloat = 420
@@ -87,9 +92,11 @@ struct AppShell: View {
     static func unreadChats(_ app: AppModel) -> Int { unreadChats(app.store.groups, marks: app.local.data.unreadMarks) { app.store.unread($0) } }
     static func unreadChats(_ groups: [ChatGroup], marks: Set<String>, unread: (ChatGroup) -> Int) -> Int { groups.filter { unread($0) > 0 || marks.contains($0.id) }.count }
     var body: some View {
-        @Bindable var ui = app.ui
+        let ui = app.ui, top = app.settings.foldersOnTop
         HStack(spacing: 0) {
-            FolderRail().frame(width: Self.railWidth)
+            // 靠右对齐：收起时整栏停在窗口左边外面，不是原地被压扁
+            Group { if !top || !railGone { FolderRail() } else { Color.clear } }.frame(width: Self.railWidth).frame(width: Self.rail(app), alignment: .trailing)
+                .accessibilityHidden(top).zIndex(1)
             ZStack(alignment: .bottom) {
                 Group {
                     switch ui.tab {
@@ -101,31 +108,33 @@ struct AppShell: View {
                 // 列表滚到标签栏后面时渐渐隐掉，不让半截的字和头像从标签栏四周露出来
                 LinearGradient(colors: [Theme.card.opacity(0), Theme.card], startPoint: .top, endPoint: .bottom).frame(height: ChatListPane.tabBarRoom).allowsHitTesting(false)
                 TabBar().padding(.bottom, 12)
-            }.frame(width: Self.listWidth).background(Theme.card)
-            Rectangle().fill(Theme.line).frame(width: 1)
-            // 资料页从右边滑进来盖满内容区：下面的聊天区不拆，返回时滚动位置、草稿都还在
+            }.frame(width: Self.listWidth).background(Theme.card).zIndex(1)
+            Rectangle().fill(Theme.line).frame(width: 1).zIndex(1)
+            // 资料页、聊天分组页从右边滑进来盖满内容区：下面的聊天区不拆，返回时滚动位置、草稿都还在
             SlideStage()
         }
-        .background(Theme.canvas)
+        .task(id: top) { if top, !railGone { try? await Task.sleep(for: .seconds(0.6)); if Task.isCancelled { return } }; railGone = top }
+        // 分组栏换位置时内容区边上会露出一条底：和盖着的那页同一个颜色才看不出来
+        .background(ui.pages.isEmpty ? Theme.canvas : Theme.page)
         .overlay { RowPanelLayer() }
         .overlay { if let v = ui.viewer { MediaViewer(item: v) { ui.viewer = nil } } }
         .overlay { if ui.menu != nil { MessageMenuLayer() } }
         .overlay { SettingsOverlay() }
         // 提示条放在内容区的底部、输入框上面：放顶上会压住置顶消息条、群内搜索条；左边让开分组栏和列表栏，相对内容区居中
-        .overlay(alignment: .bottom) { if let t = ui.toast { ToastView(text: t).allowsHitTesting(false).padding(.bottom, ui.tab == .chats ? max(84, ui.composerHeight + 26) : 84).padding(.leading, Self.railWidth + Self.listWidth + 1).task(id: t) { try? await Task.sleep(for: .seconds(3.2)); if ui.toast == t { ui.toast = nil } } } }
+        .overlay(alignment: .bottom) { if let t = ui.toast { ToastView(text: t).allowsHitTesting(false).padding(.bottom, ui.tab == .chats ? max(84, ui.composerHeight + 26) : 84).padding(.leading, Self.rail(app) + Self.listWidth + 1).task(id: t) { try? await Task.sleep(for: .seconds(3.2)); if ui.toast == t { ui.toast = nil } } } }
         .animation(.easeOut(duration: 0.16), value: ui.toast)
         // 换页时把盖在上面的几层都收起来，不然会盖到通讯录、设置页上。放在这里：点标签栏、菜单、提示里的跳转都管得到
-        .onChange(of: ui.profile) { _, p in
+        .onChange(of: ui.pages) { _, p in
             // 打开时放下输入框的焦点，不然接着打的字会进到看不见的草稿里；回来再还给它
-            if p != nil { RowPanelState.shared.close(); NSApp.keyWindow?.makeFirstResponder(nil) } else if ui.tab == .chats { ui.focusTick += 1 }
+            if !p.isEmpty { RowPanelState.shared.close(); NSApp.keyWindow?.makeFirstResponder(nil) } else if ui.tab == .chats { ui.focusTick += 1 }
         }
-        .onChange(of: app.store.selected) { ui.profile = nil }
-        .onChange(of: ui.contact) { ui.profile = nil }
-        .onChange(of: ui.tab) { ui.menu = nil; ui.viewer = nil; ui.profile = nil; RowPanelState.shared.close(); MenuCenter.shared.pinList = nil }
+        .onChange(of: app.store.selected) { ui.closePages() }
+        .onChange(of: ui.contact) { ui.closePages() }
+        .onChange(of: ui.tab) { ui.menu = nil; ui.viewer = nil; RowPanelState.shared.close(); MenuCenter.shared.pinList = nil }
     }
 }
 
-/// 右边内容区平时的样子：聊天、通讯录的一页、设置的一页。放在 SlideStage 里，资料页从它上面滑过来
+/// 右边内容区平时的样子：聊天、通讯录的一页、设置的一页。放在 SlideStage 里，资料页、聊天分组页从它上面滑过来
 struct DetailArea: View {
     @Environment(AppModel.self) private var app
     var body: some View {

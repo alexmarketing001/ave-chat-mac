@@ -16,7 +16,7 @@ import ChatCore
         for c in free + page + ["about", "shortcuts", "logout", "logout-ask"] { #expect(AppCommands.allowed(c, ready: true, sheet: nil), "\(c)") }
     }
     @Test func 面板开着时不在它后面换页换会话() {
-        for sheet in [SheetKind.newChat, .folders, .shortcuts, .about, .forward(chat: "g", seqs: [1]), .reactions(chat: "g", seq: 1)] {
+        for sheet in [SheetKind.newChat, .shortcuts, .about, .forward(chat: "g", seqs: [1]), .reactions(chat: "g", seq: 1)] {
             for c in page { #expect(!AppCommands.allowed(c, ready: true, sheet: sheet), "\(c)") }
             for c in free + ["logout", "logout-ask"] { #expect(AppCommands.allowed(c, ready: true, sheet: sheet), "\(c)") }
         }
@@ -95,7 +95,7 @@ import ChatCore
             #expect(app.store.phase == .ready, "\(c)")
         }
     }
-    @Test func 全部标为已读也去掉手动标的未读() async throws {
+    @Test func 一键已读也去掉手动标的未读() async throws {
         let app = await ready()
         let g = try #require(app.store.groups.last)
         app.local.data.unreadMarks = [g.id]
@@ -103,6 +103,22 @@ import ChatCore
         #expect(app.local.data.unreadMarks.isEmpty)
         await until { app.store.unreadGroups == 0 }
         #expect(app.store.unreadGroups == 0)
+        // 右上角的按钮跟着变淡，但还能点：点了告诉人没有未读
+        #expect(!app.hasUnreadToClear)
+        app.ui.toast = nil; app.markAllReadFromList(); #expect(app.ui.toast == "没有未读的会话")
+        app.local.data.unreadMarks = [g.id]; #expect(app.hasUnreadToClear)
+    }
+    @Test func 一打开就停在全部() async {
+        let app = await ready()
+        #expect(app.ui.folder == "all" && app.listFolder == "all")
+        // 停在已经没有的分组上：列表、标题、分组栏都当成「全部」
+        app.ui.folder = "unread"; #expect(app.listFolder == "all" && app.listedChats.count == app.store.visibleGroups.count)
+        // 换账号、换数据源也回到「全部」
+        app.ui.folder = "mentions"; app.ui.reset(); #expect(app.ui.folder == "all")
+    }
+    @Test func 一键已读在菜单和快捷键里一个叫法() {
+        #expect(CommandCatalog.spec("readall").title == "一键已读")
+        #expect(!CommandCatalog.all.contains { $0.title.contains("全部标为已读") })
     }
 
     @Test func 换数据源时页面外面的零碎状态也清掉() throws {
@@ -118,7 +134,7 @@ import ChatCore
         // 「正式」那一边指到本机一个不会去连的地址：只建不启动，不联网、不碰钥匙串
         setenv("AVE_CHAT_BASE", "http://127.0.0.1:9", 1)
         app.settings.allowSend = true; app.settings.allowRead = true
-        app.ui.tab = .contacts; app.ui.contact = "demo-2001"; app.ui.chatSearch = "收到"; app.ui.toggle(3); app.ui.sheet = .folders; app.ui.inspector = true
+        app.ui.tab = .contacts; app.ui.contact = "demo-2001"; app.ui.chatSearch = "收到"; app.ui.toggle(3); app.ui.sheet = .newChat; app.ui.inspector = true
         list.query = "示例"; menu.noteHidden("g", [1]); menu.pinIndex = ["g": 2]; menu.pinList = "g"; panel.open(.repeats([], chat: "g"))
         app.switchMode(demo: false)
         #expect(!app.demo)

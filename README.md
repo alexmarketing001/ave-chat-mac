@@ -21,7 +21,7 @@
 
 ## 数字
 
-| 13 MB | 0.33 秒 | 9.5 毫秒 | 424 项 |
+| 16 MB | 0.31 秒 | 10.2 毫秒 | 548 项 |
 | :---: | :---: | :---: | :---: |
 | 应用本体大小 | 启动到出现窗口 | 5000 条消息的群里，滚动每帧 | 自动测试 |
 
@@ -29,17 +29,11 @@
 
 ## 功能
 
-### 右键，该有的都有
+### 从没看的地方接着看
 
-表情回应、回复、复制、转发、多选、置顶、收藏，全程可以用键盘操作。
+进群停在「以下是新消息」那条线。右下角两个按钮：@ 带着没看过的 @ 条数，点一下去下一条；↓ 带着没看的新消息数。没看完就退出，下次打开还从那里接着。
 
-<img src="docs/images/readme/menu-dark.jpg" alt="深色模式下的消息右键菜单" width="100%">
-
-### 消息照原样显示
-
-图片、视频、语音、引用、@、链接、合约地址、红包和代币卡片、合并转发。往上翻不跳位。
-
-<img src="docs/images/readme/cards.jpg" alt="聊天区里的图片和卡片" width="100%">
+<img src="docs/images/readme/unread.jpg" alt="进群停在新消息分界线，右下角是 @ 和未读条数" width="100%">
 
 ### 发个合约，直接看币
 
@@ -47,18 +41,40 @@
 
 <img src="docs/images/readme/preview.jpg" alt="消息下面的代币卡片" width="100%">
 
-### 找人、找消息、找文件
+### 写长消息不憋屈
+
+输入框跟着内容长高，最高到聊天区的一半，正在看的消息不跳位。引用、待发图、@ 选人、表情、常用话术都在这一栏。
+
+<img src="docs/images/readme/composer.jpg" alt="输入框跟着内容长高" width="100%">
+
+### 右键，该有的都有
+
+表情回应、回复、复制、转发、多选、置顶、收藏，全程可以用键盘操作。
+
+<img src="docs/images/readme/menu-dark.jpg" alt="深色模式下的消息右键菜单" width="100%">
+
+### 更多
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/readme/mention.jpg" alt="@ 选人"><br><b>@ 群成员</b><br><sub>边打边搜，回车确认</sub></td>
-    <td width="50%"><img src="docs/images/readme/search.jpg" alt="搜索"><br><b>⌘K 搜索</b><br><sub>会话、群友、消息一起搜</sub></td>
+    <td width="50%"><img src="docs/images/readme/pick.jpg" alt="选字复制"><br><b>选字复制</b><br><sub>双击选词，三击选整行，按住拖动选一段</sub></td>
+    <td width="50%"><img src="docs/images/readme/folders.jpg" alt="聊天分组"><br><b>聊天分组</b><br><sub>自己建分组、拖动排序，分组栏放左边或上面</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/readme/mention.jpg" alt="@ 选人"><br><b>@ 群成员</b><br><sub>边打边搜，回车确认</sub></td>
+    <td><img src="docs/images/readme/search.jpg" alt="搜索"><br><b>⌘K 搜索</b><br><sub>会话、群友、消息一起搜</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/readme/info.jpg" alt="群资料"><br><b>群资料</b><br><sub>成员、图片和视频、文件、链接</sub></td>
     <td><img src="docs/images/readme/contacts.jpg" alt="通讯录"><br><b>通讯录</b><br><sub>好友列表；点头像看整页资料</sub></td>
   </tr>
+  <tr>
+    <td><img src="docs/images/readme/cards.jpg" alt="聊天区里的卡片"><br><b>各种消息照原样显示</b><br><sub>图片、视频、语音、红包、直播、社群名片、合并转发</sub></td>
+    <td><img src="docs/images/readme/appearance.jpg" alt="外观设置"><br><b>外观</b><br><sub>深浅色、主色、聊天背景、字号</sub></td>
+  </tr>
 </table>
+
+另外还有：一键已读、置顶、免打扰、归档、备注名、收藏、看大图、语音倍速、程序坞未读角标。
 
 ### 五种主色，深浅两套
 
@@ -106,14 +122,15 @@ ChatCore     数据：接口、消息解析、轮询、本机状态，不依赖�
 - **默认只读**：连正式站时，发送和已读同步是两个默认关闭的开关，要使用者自己打开。
 - **凭证只在本机**：登录凭证存系统钥匙串，只发给 Ave 自己的服务器，不跟随跳转。
 - **预览不带身份**：链接预览用单独的无 Cookie 连接去取，拒绝内网地址，能在设置里关掉。正式版的代币卡片要自备 Ave Data API 的 key，放在本机文件里。
-- **动画交给系统**：资料页滑入、消息升起都是图层动画，不改布局，尊重「减弱动态效果」。
+- **动画交给系统**：资料页、分组页滑入和消息升起都是图层动画，不改布局，尊重「减弱动态效果」。
+- **看过才算看过**：窗口在后台、上面盖着别的页时来的消息不算看过；看到哪一条只记在本机，只有群和序号。
 - **不常驻**：没有登录项、后台程序和系统通知。
 
 ## 现在到哪了
 
 | 状态 | 内容 |
 | --- | --- |
-| 能用 | 看群、看消息、代币卡片、推文和网页预览、搜索、发文字和图片、引用、@、转发、撤回、群成员、看图、语音和视频播放 |
+| 能用 | 看群、看消息、未读和 @ 提示、选字复制、代币卡片、推文和网页预览、搜索、发文字和图片、引用、@、转发、撤回、群成员、看图、语音和视频播放 |
 | 只存在本机 | 置顶、免打扰、归档、分组、表情回应、收藏、备注、常用话术 |
 | 只是演示 | 私聊、语音输入、发文件和红包、群管理 |
 

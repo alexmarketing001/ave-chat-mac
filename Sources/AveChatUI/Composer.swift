@@ -46,7 +46,8 @@ enum ComposerKeys {
 /// 拼字期间系统自己处理回车，根本不会走到 insertNewline，所以这里不用判断键码
 struct ComposerField: NSViewRepresentable {
     @Binding var text: String
-    @Binding var height: CGFloat
+    /// 字高变了就加一。拼字期间草稿不变，外面没有别的理由重新排版，靠它长高
+    @Binding var grown: Int
     var focusTick: Int
     var onSend: () -> Void
     var onEscape: () -> Void
@@ -61,19 +62,22 @@ struct ComposerField: NSViewRepresentable {
     var onImages: ([PendingImage]) -> Void = { _ in }
     /// 输入法正在拼字（这时草稿还是空的，但「发消息…」的占位字要先让开）
     var onComposing: (Bool) -> Void = { _ in }
-    static let minHeight: CGFloat = 24, maxHeight: CGFloat = 168
+    static let minHeight: CGFloat = 24
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView(); let tv = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+    func makeNSView(context: Context) -> ComposerScrollView {
+        let scroll = ComposerScrollView(); let tv = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         tv.delegate = context.coordinator
         tv.isRichText = false; tv.allowsUndo = true; tv.drawsBackground = false
         tv.font = .systemFont(ofSize: 14); tv.textColor = NSColor(Theme.text); tv.insertionPointColor = NSColor(Theme.accent)
         tv.isAutomaticQuoteSubstitutionEnabled = false; tv.isAutomaticDashSubstitutionEnabled = false
         tv.textContainerInset = NSSize(width: 0, height: 3); tv.textContainer?.lineFragmentPadding = 0
         tv.isVerticallyResizable = true; tv.autoresizingMask = [.width]; tv.textContainer?.widthTracksTextView = true
+        // 不写的话文字框最高只到刚建出来时那么高：字比框多时框里滚不动，后面的行看不到
+        tv.minSize = .zero; tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.setAccessibilityLabel("回复内容")
         tv.onImages = { [weak c = context.coordinator] in c?.parent.onImages($0) }
+        tv.onMarked = { [weak c = context.coordinator, weak tv] in if let tv { c?.changed(tv) } }
         proxy?.view = tv
         scroll.documentView = tv; scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.borderType = .noBorder
         // 滚动条盖在字上、不占地方（和消息列表一样）：接着鼠标时系统默认单独留 15 点，写到好几行时字会突然变窄。插拔鼠标时系统会改回去，听着通知再设一次
@@ -81,38 +85,56 @@ struct ComposerField: NSViewRepresentable {
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.overlayScroller), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
         return scroll
     }
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ scroll: ComposerScrollView, context: Context) {
         guard let tv = scroll.documentView as? ComposerTextView else { return }
         context.coordinator.parent = self
         proxy?.view = tv
         // 拼字期间不从外面改字，否则会打断输入法
-        if tv.string != text, !tv.hasMarkedText() { tv.string = text; tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0)) }
+        if tv.string != text, !tv.hasMarkedText() { tv.string = text; tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0)); scroll.showCaret() }
         if context.coordinator.focusTick != focusTick { context.coordinator.focusTick = focusTick; tv.takeFocus() }
-        DispatchQueue.main.async { context.coordinator.measure(tv) }
+    }
+    /// 排版问「给你这么大的地方，你要多高」：当场量字回答。换群、粘贴、窗口变宽变矮都在同一次排版里到位，不会先画一个错的高度再改
+    func sizeThatFits(_ p: ProposedViewSize, nsView scroll: ComposerScrollView, context: Context) -> CGSize? {
+        guard let tv = scroll.documentView as? ComposerTextView else { return nil }
+        // 横排分宽度时会先拿 0 和无穷大来试探：不真的按那个宽度折行（几千字折两遍白费），字高用上次的
+        guard let w = p.width, w.isFinite, w > 1 else { return CGSize(width: p.width ?? 200, height: ComposerGrow.field(content: context.coordinator.content, given: p.height)) }
+        return CGSize(width: w, height: ComposerGrow.field(content: context.coordinator.measure(tv, width: w), given: p.height))
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerField; var focusTick = -1
-        weak var scroll: NSScrollView?
+        weak var scroll: ComposerScrollView?
         private var composing = false
         init(_ p: ComposerField) { parent = p }
         @objc func overlayScroller() { DispatchQueue.main.async { [weak self] in self?.scroll?.scrollerStyle = .overlay } }
         func textDidChange(_ n: Notification) {
-            guard let tv = n.object as? NSTextView else { return }
+            if let tv = n.object as? NSTextView { changed(tv) }
+        }
+        /// 字变了（拼字拼到一半的也算）：记进草稿、占位字让不让开、要不要长高
+        func changed(_ tv: NSTextView) {
             let marked = tv.hasMarkedText()
+            // 拼字取消时系统不一定发「文字变了」的通知。要在报「不拼了」之前记：那一报界面会刷新，草稿还是旧的话，刚被拼音顶掉的字会整段写回来
             if !marked { parent.text = tv.string; parent.onCaret(tv.selectedRange().location) }
             if marked != composing { composing = marked; parent.onComposing(marked) }
-            measure(tv)
+            let was = content
+            if abs(measure(tv) - was) > 0.5 { parent.grown += 1 }
         }
         func textViewDidChangeSelection(_ n: Notification) {
             guard let tv = n.object as? NSTextView, !tv.hasMarkedText(), tv.selectedRange().length == 0 else { return }
             parent.onCaret(tv.selectedRange().location)
         }
-        func measure(_ tv: NSTextView) {
-            guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+        /// 全部的字排出来有多高（含上下各 3 点），不管框画多高
+        private(set) var content = ComposerField.minHeight
+        /// width：按这个宽度折行；不给就按现在的宽度
+        @discardableResult func measure(_ tv: NSTextView, width: CGFloat? = nil) -> CGFloat {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer else { return content }
+            if let width, abs(tv.frame.width - width) > 0.01 { tv.setFrameSize(NSSize(width: width, height: tv.frame.height)) }
+            // 只排变过的那几行，几千字的草稿敲一下也很快
             lm.ensureLayout(for: tc)
-            let h = min(ComposerField.maxHeight, max(ComposerField.minHeight, lm.usedRect(for: tc).height + 6))
-            if abs(h - parent.height) > 0.5 { parent.height = h }
+            let h = max(ComposerField.minHeight, lm.usedRect(for: tc).height + 6)
+            if abs(h - content) > 0.5 { scroll?.resized = true }
+            content = h
+            return h
         }
         func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
             let e = NSApp?.currentEvent, flags = e?.modifierFlags ?? []
@@ -149,6 +171,15 @@ final class ComposerTextView: NSTextView {
 
     /// 粘贴、拖进输入框的图片交给外面（放进待发的那一排），不当成文字
     var onImages: (([PendingImage]) -> Void)?
+
+    /// 拼字拼到一半的字变了。系统不保证这时会发「文字变了」的通知（直接调 setMarkedText 就不发），长高不能只靠它
+    var onMarked: (() -> Void)?
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onMarked?()
+    }
+    /// 拼到一半点了别处：拼音直接留在框里，也不一定有通知
+    override func unmarkText() { let was = hasMarkedText(); super.unmarkText(); if was { onMarked?() } }
 
     /// 要焦点。刚换群时输入框可能还没放进窗口（实测偶尔会这样，那一次就白要了）：先记着，进了窗口再拿
     private var wantsFocus = false
@@ -198,13 +229,13 @@ enum ComposerPanel: Equatable { case attach, emoji, quick }
 
 /// 换到别的群再回来，待发的图和 @ 的人还在（ConversationPane 每换一个群都是新建的，放在它里面会丢）
 @MainActor enum ComposerMemory {
-    private static var items: [String: ComposerDraft] = [:]
-    private static weak var owner: ChatStore?
+    private final class Box { var items: [String: ComposerDraft] = [:] }
+    /// 每个数据层各一份：演示 / 正式切换后数据层是新的，以前的草稿不能带过去；数据层没了，它的草稿也跟着没
+    private static let boxes = NSMapTable<ChatStore, Box>.weakToStrongObjects()
     static func draft(_ chat: String, store: ChatStore) -> ComposerDraft {
-        // 演示 / 正式切换后数据层是新的：以前的草稿不能带过去
-        if owner !== store { owner = store; items = [:] }
-        if let d = items[chat] { return d }
-        let d = ComposerDraft(); items[chat] = d; return d
+        let b = boxes.object(forKey: store) ?? { let b = Box(); boxes.setObject(b, forKey: store); return b }()
+        if let d = b.items[chat] { return d }
+        let d = ComposerDraft(); b.items[chat] = d; return d
     }
 }
 
@@ -213,7 +244,7 @@ struct ComposerBar: View {
     @Environment(AppModel.self) private var app
     let group: ChatGroup
     let draft: ComposerDraft
-    @State private var fieldHeight = ComposerField.minHeight
+    @State private var grown = 0
     @State private var proxy = ComposerProxy()
     @State private var caret = 0
     @State private var composing = false
@@ -234,7 +265,7 @@ struct ComposerBar: View {
 
     var body: some View {
         Group { if canWrite { writable } else { readOnly } }
-            .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12)
+            .padding(.horizontal, 12).padding(.top, ComposerGrow.top).padding(.bottom, ComposerGrow.bottom)
             .onDisappear { draft.panel = nil }
     }
 
@@ -257,15 +288,20 @@ struct ComposerBar: View {
         let left = ChatStore.maxText - text.unicodeScalars.count
         let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = (!blank || !draft.images.isEmpty) && left >= 0
-        return VStack(alignment: .leading, spacing: 8) {
+        // 整块最高到聊天区的一半，面板浮在上面、不占地方（都在 ComposerStage 里算）
+        return ComposerStage {
+          VStack(alignment: .leading, spacing: 8) {
             if !draft.images.isEmpty { PendingStrip(draft: draft, limit: store.imageMax) }
             HStack(alignment: .bottom, spacing: 8) {
                 round("paperclip", "附件：图片、文件、常用话术…", on: draft.panel == .attach) { toggle(.attach) }
                 inputBox(left)
                 sendButton(ready: ready, blank: blank && draft.images.isEmpty)
             }
+          }
+          // 点话术是收起面板、插字在同一下里：面板淡出的那段动画别带到框上，不然列表一下就让开了，框还在慢慢长，字也跟着滚
+          .transaction(value: text) { $0.animation = nil }
+          panels
         }
-        .overlay(alignment: .top) { panels.alignmentGuide(.top) { $0[.bottom] + 8 } }
         .task(id: query?.keyword) { await lookUp(query?.keyword) }
         .onChange(of: query?.keyword) { pick = 0 }
         .onChange(of: MentionQuery.find(in: text, caret: caret)?.range.location) { _, at in if at != dismissedAt { dismissedAt = nil } }
@@ -278,10 +314,9 @@ struct ComposerBar: View {
             HStack(alignment: .bottom, spacing: 2) {
                 ZStack(alignment: .topLeading) {
                     if text.isEmpty, !composing { Text("发消息…").font(.system(size: 14)).foregroundStyle(Theme.faint).lineLimit(1).padding(.top, 3).allowsHitTesting(false) }
-                    ComposerField(text: Binding(get: { store.drafts[gid] ?? "" }, set: { store.drafts[gid] = $0 }), height: $fieldHeight, focusTick: app.ui.focusTick,
+                    ComposerField(text: Binding(get: { store.drafts[gid] ?? "" }, set: { store.drafts[gid] = $0 }), grown: $grown, focusTick: app.ui.focusTick,
                                   onSend: send, onEscape: { store.quotes[gid] = nil }, sendWithEnter: app.settings.sendWithEnter, proxy: proxy,
                                   onCaret: { if caret != $0 { caret = $0 } }, onKey: key, onImages: { draft.add($0, app: app) }, onComposing: { composing = $0 })
-                        .frame(height: fieldHeight)
                 }.padding(.vertical, (Self.side - ComposerField.minHeight) / 2)
                 if left < 100 { Text(left < 0 ? "超了 \(-left) 个字" : "还能写 \(left) 个字").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(left < 0 ? Theme.crit : Theme.muted).fixedSize().padding(.bottom, 13).padding(.horizontal, 4) }
                 if text.isEmpty { IconButton(icon: "text.bubble", help: "常用话术（仅本机）", size: 30, active: draft.panel == .quick) { toggle(.quick) }.padding(.bottom, 5) }

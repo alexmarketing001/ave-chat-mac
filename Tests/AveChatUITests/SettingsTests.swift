@@ -216,7 +216,7 @@ import ChatCore
         // 没登录时别的命令不动界面
         AppCommands.run("settings", app); #expect(app.ui.tab == .chats)
     }
-    @Test func 全部标为已读() async {
+    @Test func 一键已读() async {
         let app = await ready()
         #expect(app.store.unreadGroups > 0)
         AppCommands.run("readall", app)

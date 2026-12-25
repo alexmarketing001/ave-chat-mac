@@ -43,7 +43,27 @@ public struct Person: Identifiable, Equatable, Sendable {
     public private(set) var members: [String: MemberList] = [:]
     public private(set) var people: [String: Person] = [:]
     public private(set) var imageMax = 368_640
-    public private(set) var readSeq: [String: Int] = [:]
+    public private(set) var readSeq: [String: Int] = [:] { didSet { for (id, n) in readSeq where oldValue[id] != n { keep(id) } } }
+    /// 看到哪一条记在本机，重启后接着算（见 ReadBook）。空的 = 只放内存
+    @ObservationIgnored public var readBook: ReadBook?
+    /// 没看过的 @：会话 → 序号，从早到晚（见 UnseenMentions）
+    public internal(set) var mentions: [String: [Int]] = [:] { didSet { for id in Set(mentions.keys).union(oldValue.keys) where mentions[id] != oldValue[id] { keep(id) } } }
+    @ObservationIgnored var book = UnseenMentions()
+    /// 哪个会话的消息列表正摆在屏幕上：由聊天区写。它会报告看见了哪些消息
+    @ObservationIgnored public var listShown: String?
+    /// 已经在分界线处停过的：会话 → 那条分界线。换页再回来（列表重建）不再停一次
+    @ObservationIgnored public private(set) var lineUsed: [String: Int] = [:]
+    /// 没看完就离开的：会话 → 还没看到的第一条。打开时整个会话已经记成已读了，这些得单独记着，回来从它接着看。
+    /// 只放内存。留到全看到了、或者下一次离开时再改写：回来了不等于看到了
+    @ObservationIgnored private var unseen: [String: Int] = [:]
+    /// 消息列表正摆着的那个会话，现在还没看到的从哪条开始。比 unseen 新：滚着看的时候一直在变
+    @ObservationIgnored private var looking: (id: String, from: Int?)?
+    /// 未读比取到的一页还多：更早、还没取到的那些从哪条开始。只影响重启后算几条未读。看到最底下、或者标为已读才去掉：往上取到了不等于看到了
+    @ObservationIgnored private var gap: [String: Int] = [:]
+    /// 告诉过服务器读到第几条。和「本机看到哪」分开：平时只读、后来才打开「同步已读」的，本机早就看过了，服务器还不知道
+    public private(set) var told: [String: Int] = [:]
+    /// 手动标为已读时到了第几条：那之前的，离开时不再记成没看到
+    public private(set) var forgotten: [String: Int] = [:]
     public var search = ""
     public var drafts: [String: String] = [:]
     public var quotes: [String: Quote] = [:]
@@ -90,6 +110,7 @@ public struct Person: Identifiable, Equatable, Sendable {
             guard mine == login else { return }
             guard p.connected else { phase = .notice(title: "群聊接口未接入", detail: "服务器配好群聊接口后，这里显示所在的群"); return }
             guard p.mapped else { phase = .notice(title: "你的账号还没有对应的 App 账号", detail: "请找管理员把后台账号和 App 账号对应起来"); return }
+            recall(p)
             apply(p); phase = .ready
             startLoops()
             if let g = last.flatMap({ group($0) }) {
@@ -117,9 +138,11 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// 退出、过期、停用：会话和手里的消息都清掉
     private func drop(reason: String?) {
         // 还在路上的结果是上一个账号的，回来了也不要
-        stop(); login += 1; loading = [:]; warmed = [:]; owed = nil
+        // 账号先清：后面清掉的是手里的，不能当成「都看完了」记进本机
+        me = ""; looking = nil; gap = [:]; told = [:]
+        stop(); login += 1; loading = [:]; warmed = [:]; owed = nil; book = UnseenMentions(); mentions = [:]; listShown = nil; lineUsed = [:]; unseen = [:]; forgotten = [:]; away = nil
         vault.clear(); api.setToken(nil)
-        groups = []; conversations = [:]; selected = nil; me = ""; myName = ""; drafts = [:]; quotes = [:]; readSeq = [:]; failures = 0; disconnected = false; search = ""; members = [:]; people = [:]
+        groups = []; conversations = [:]; selected = nil; myName = ""; drafts = [:]; quotes = [:]; readSeq = [:]; failures = 0; disconnected = false; search = ""; members = [:]; people = [:]
         phase = .loggedOut(reason)
     }
 
@@ -131,7 +154,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     public var unreadGroups: Int { groups.filter { unread($0) > 0 }.count }
     public func unread(_ g: ChatGroup) -> Int {
         // 开着的群只有真的在看（应用在前台、停在聊天页）才不算未读：没在看时来的新消息照样亮角标
-        if g.id == selected, viewing, window == .active { return 0 }
+        if g.id == selected, viewing, !covered, window == .active { return 0 }
         // 没开「同步已读」时服务器的未读数是累计的：本机看过的那部分要扣掉
         guard let read = readSeq[g.id], g.lastSeq > 0 else { return g.unread }
         return g.lastSeq <= read ? 0 : min(g.unread, g.lastSeq - read)
@@ -161,11 +184,31 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
     /// 标成看过。没开「同步已读」时只在这台电脑上算，不告诉服务器
     public func markRead(_ id: String) async {
-        guard let g = group(id), g.lastSeq > (readSeq[id] ?? 0) else { return }
-        readSeq[id] = g.lastSeq
-        if canMarkRead { try? await api.markRead(id, seq: g.lastSeq) }
+        clearMentions(id)
+        guard let g = group(id) else { return }
+        let new = g.lastSeq > (readSeq[id] ?? 0)
+        if new { readSeq[id] = g.lastSeq }
+        if new || owes(g) { await tell(id, g.lastSeq) }
     }
-    public func markAllRead() async { for g in groups where unread(g) > 0 { await markRead(g.id) } }
+    /// 本机看过了、服务器还当没读：打开「同步已读」之前看的，或者上次没发成功
+    public func owes(_ g: ChatGroup) -> Bool { canMarkRead && g.unread > 0 && g.lastSeq > (told[g.id] ?? 0) }
+    private func tell(_ id: String, _ seq: Int) async {
+        let before = told[id]
+        guard canMarkRead, seq > (before ?? 0) else { return }
+        // 先记上再发：同一条不会因为几处同时走到这里而发几遍。没发成功就退回去，下次再补
+        told[id] = seq
+        do { try await api.markRead(id, seq: seq) } catch { if told[id] == seq { told[id] = before } }
+    }
+    /// 没看到的不再追着提示（不碰已读）
+    func forget(_ id: String) {
+        unseen[id] = nil; gap[id] = nil
+        // 消息还没取到、分界线还欠着：说了都看过，就不用再画了
+        if owed?.id == id { owed = nil }
+        let to = max(group(id)?.lastSeq ?? 0, conversations[id]?.messages.last?.seq ?? 0)
+        if forgotten[id] != to { forgotten[id] = to }
+        keep(id)
+    }
+    public func markAllRead() async { book.clearAll(); shareMentions(); for g in groups { forget(g.id) }; for g in groups where g.lastSeq > (readSeq[g.id] ?? 0) || unread(g) > 0 || owes(g) { await markRead(g.id) } }
 
     // ---- 打开、轮询、往上翻 ----
     public func open(_ id: String) async {
@@ -175,10 +218,18 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// waiting：打开时有几条未读。fresh：手里的这页刚取来，不用马上再取一次
     private func show(_ id: String, waiting: Int, fresh: Bool) async {
         selected = id
-        // 真的留着上次的未读线才写：按下标写字典不管变没变都会通知，读它的界面（会话列表、分组栏、聊天区）会白白全部重算
-        if conversations[id]?.unreadAfter != nil { conversations[id]?.unreadAfter = nil }
+        if away != id { away = nil }
+        lineUsed[id] = nil
+        // 上次的未读线不要了；上次没看完的，画在还没看到的那条上面。
+        // 真的变了才写：按下标写字典不管变没变都会通知，读它的界面（会话列表、分组栏、聊天区）会白白全部重算
+        if var c = conversations[id] {
+            let had = c.unreadAfter; c.unreadAfter = nil
+            if let from = unseen[id] { mark(&c, id, from: from) }
+            if c.unreadAfter != had { conversations[id] = c }
+        }
         let upTo = group(id)?.lastSeq ?? 0
-        owed = waiting > 0 ? (id, waiting, upTo) : nil
+        owed = waiting > 0 ? (id, waiting, upTo, readSeq[id] ?? 0) : nil
+        if waiting == 0 { book.upToDate(id, max(upTo, conversations[id]?.messages.last?.seq ?? 0)) }
         var toMark: Int?
         if conversations[id]?.loaded == true {
             // 未读的都已经在手里：分界线和内容一起出来，也马上算看过（等请求回来再算的话，中途切走，看过的又会亮起未读）
@@ -187,21 +238,109 @@ public struct Person: Identifiable, Equatable, Sendable {
             if let t = loading[id] { await t.value }
             if !fresh { await poll() }
         } else { await loadLatest(id) }
-        if let toMark, canMarkRead { try? await api.markRead(id, seq: toMark) }
+        if let toMark { await tell(id, toMark) }
         guard selected == id, conversations[id]?.loaded == true else { return }
         await noteRead(id)
     }
     /// 还没画上的「以下是新消息」：哪个会话、打开时有几条未读、当时群列表里最新一条的序号。
-    /// 手里缺最新几条时先欠着，取到以后和消息一起放进去
-    @ObservationIgnored private var owed: (id: String, count: Int, upTo: Int)?
+    /// read：打开那一刻本机看到哪了。手里缺最新几条时先欠着，取到以后和消息一起放进去；画上之前不算看过
+    @ObservationIgnored private var owed: (id: String, count: Int, upTo: Int, read: Int)?
     /// 从打开时的最新一条往回数 n 条别人发的；手里不够就从最早一条算
     private func line(_ c: inout Conversation, _ id: String) {
         guard let o = owed, o.id == id else { return }
         owed = nil
-        guard let first = c.messages.filter({ $0.senderID != me && !$0.hidden && (o.upTo == 0 || $0.seq <= o.upTo) }).suffix(o.count).first else { return }
-        c.unreadAfter = first.seq - 1; c.unreadUpTo = c.messages.last?.seq ?? 0
+        book.opened(id, c.messages, count: o.count, upTo: o.upTo, me: me, hold: held(id)); shareMentions()
+        // 未读数是按序号差算的，会把自己发的也数进去：不往回越过本机看到的地方
+        if let top = c.messages.first?.seq, c.hasOlder {
+            let from = o.read > 0 ? o.read + 1 : o.upTo - o.count + 1
+            if from < top { gap[id] = from }
+        }
+        guard let first = c.messages.filter({ $0.senderID != me && !$0.hidden && $0.seq > o.read && (o.upTo == 0 || $0.seq <= o.upTo) }).suffix(o.count).first else { return }
+        mark(&c, id, from: first.seq)
+    }
+    /// 正看着的会话消息变了：新来的里面有没有 @ 我的，记着的有没有被撤回
+    private func noteMentions(_ id: String, _ ms: [ChatMessage]) {
+        // 别的会话在后台先取的不算：点进去时按那时的未读数来
+        if id == selected { book.grew(id, ms, me: me, hold: held(id)) }
+        book.drop(recalledIn: ms, id); shareMentions()
     }
     private func settleLine(_ id: String) { if owed?.id == id, var c = conversations[id] { line(&c, id); conversations[id] = c } }
+
+    /// 聊天区离开了这个会话（换会话、换页）。unseenFrom：还没看到的新消息从哪条开始，都看完了就是空
+    public func left(_ id: String, unseenFrom seq: Int?) {
+        if looking?.id == id { looking = nil }
+        // 已经退出登录、手里清空了：晚到的这一句不能记到下一个账号头上
+        guard conversations[id] != nil else { return }
+        defer { keep(id) }
+        lineUsed[id] = conversations[id]?.unreadAfter
+        unseen[id] = seq.map { max($0, (forgotten[id] ?? 0) + 1) }
+    }
+    /// 分界线画在第 from 条起、第一条别人发的上面，没有就不画。已经画着、还没停过的那条更早就不动它
+    private func mark(_ c: inout Conversation, _ id: String, from: Int) {
+        guard let first = c.messages.reversed().prefix(while: { $0.seq >= from }).last(where: { $0.senderID != me && !$0.hidden }) else { return }
+        let old = lineUsed[id] == c.unreadAfter ? nil : c.unreadAfter
+        lineUsed[id] = nil
+        c.unreadAfter = min(old ?? .max, first.seq - 1); c.unreadUpTo = c.messages.last?.seq ?? 0
+        // 列表还没摆出来就换走、或者就退出了：这些也没看到
+        unseen[id] = min(unseen[id] ?? .max, first.seq)
+        if let l = looking, l.id == id { looking = (id, min(l.from ?? .max, first.seq)) }
+    }
+    /// 换到通讯录、设置页时开着的会话。这期间又打开了别的，就由 show 去画分界线
+    @ObservationIgnored private var away: String?
+    /// 又回到聊天页：离开前没看到的、离开期间来的，和重新打开一样从分界线接着看。要赶在标成已读之前算
+    private func comeBack(_ id: String) {
+        let new = away == id ? readSeq[id].map { $0 + 1 } : nil; away = nil
+        guard let from = [unseen[id], new].compactMap({ $0 }).min(), var c = conversations[id], c.loaded else { return }
+        let had = c.unreadAfter, used = lineUsed[id]
+        mark(&c, id, from: from)
+        guard c.unreadAfter != had || lineUsed[id] != used else { return }
+        // 记下来：可能马上又换到别的会话，这个列表还没摆出来
+        unseen[id] = min(from, unseen[id] ?? .max); conversations[id] = c
+    }
+    /// 有的群，群列表说的最新一条在消息接口里取不到，或者整个群取回来是空的：看到最底下了未读也不会清。
+    /// 隔了几秒再取还是没有更新的，就当看到那一条了。不能凭一次就算：消息可能只是比群列表慢一拍
+    private func settleEnd(_ id: String, _ upTo: Int) {
+        guard let c = conversations[id], id == selected, window == .active, viewing, !covered, upTo > max(readSeq[id] ?? 0, c.messages.last?.seq ?? 0),
+              c.messages.isEmpty || (looking?.id == id && looking?.from == nil) else { stuck = nil; return }
+        if let s = stuck, s.id == id, s.upTo == upTo { if Date().timeIntervalSince(s.since) >= endWait { stuck = nil; readSeq[id] = upTo } } else { stuck = (id, upTo, Date()) }
+    }
+    @ObservationIgnored private var stuck: (id: String, upTo: Int, since: Date)?
+    @ObservationIgnored var endWait: Double = 5
+    /// 开着的这个会话全看到了：上次离开时记的那条不再作数，之后又来新的就从新的那条算
+    public func caughtUp(_ id: String) { if unseen[id] != nil || gap[id] != nil { unseen[id] = nil; gap[id] = nil; keep(id) } }
+    /// 正摆着的消息列表报告：还没看到的从哪条开始，都看到了就是空。随时可能退出应用，所以不等离开会话才记
+    public func watch(_ id: String, unseenFrom seq: Int?) {
+        if let l = looking, l.id == id, l.from == seq { return }
+        looking = (id, seq); keep(id)
+    }
+
+    // ---- 重启后接着看 ----
+    private func keep(_ id: String) {
+        // 分界线还没画上：现在说不准哪些没看到，记着的先不动
+        guard let readBook, !me.isEmpty, owed?.id != id, let read = readSeq[id] else { return }
+        // 刚重启、还没点进去时，手里的已读退到了没看到的那条前面：不能拿它当「读到这里为止」
+        let seq = max(read, readBook.spots(me)[id]?.seq ?? 0)
+        // 比已读还新的不用单独记：重启后本来就算未读
+        let from = (looking?.id == id ? looking?.from : unseen[id]).map { max(min($0, gap[id] ?? $0), (forgotten[id] ?? 0) + 1) }.flatMap { $0 <= seq ? $0 : nil }
+        readBook.note(me, id, .init(seq: seq, from: from, at: mentions[id]))
+    }
+    /// 上次看到哪了。不超过群列表里最新的一条：记着的比它还新（群重建过）时，不能把以后的新消息都当成看过。
+    /// 没看完的从没看到的那条起照样算未读，列表上看得出来
+    private func recall(_ p: GroupPage) {
+        guard let old = readBook?.spots(p.me), !old.isEmpty else { return }
+        me = p.me
+        var read: [String: Int] = [:]
+        for g in p.groups where g.lastSeq > 0 {
+            guard let s = old[g.id] else { continue }
+            let seq = min(s.seq, g.lastSeq), from = s.from.flatMap { $0 <= seq ? $0 : nil }
+            let at = (s.at ?? []).filter { $0 <= seq }
+            // 群重建过、序号变小了：记着的也压下来，不然每次重启都拿那个大的去比
+            if seq != s.seq { readBook?.note(me, g.id, .init(seq: seq, from: from, at: at.isEmpty ? nil : at)) }
+            unseen[g.id] = from; book.recall(g.id, at, seq)
+            read[g.id] = from.map { $0 - 1 } ?? seq
+        }
+        shareMentions(); readSeq = read
+    }
 
     /// 不看任何群（切到通讯录、设置时用不着调；窄窗口返回列表时用）
     public func close() { selected = nil }
@@ -216,13 +355,24 @@ public struct Person: Identifiable, Equatable, Sendable {
 
     private func adopt(_ p: MessagePage, in id: String) {
         var c = conversations[id] ?? Conversation()
+        let first = !c.loaded
         if c.loaded, let last = c.messages.last?.seq, (p.messages.first?.seq ?? 0) <= last + 1 {
             // 和手里的接得上：合进去，往上翻出来的历史、已经撤回的都留着
             if case let .merged(list, _) = Sync.merge(c.messages, MessagePage(messages: p.messages, hasMore: false), query: .latest(limit: Self.page)) { c.messages = list }
-        } else { c.messages = p.messages; c.hasOlder = p.hasMore }
+        } else {
+            // 开着的时候断了一大截：中间那段没取到，也没看过
+            if c.loaded, let last = c.messages.last?.seq, let top = p.messages.first?.seq, top > last + 1 { gap[id] = min(gap[id] ?? .max, last + 1) }
+            c.messages = p.messages; c.hasOlder = p.hasMore
+        }
         c.error = nil; c.loaded = true; c.lastNewAt = Date()
         c.outgoing = Sync.settle(c.outgoing, with: c.messages, me: me)
         line(&c, id)
+        // 上次退出前没看完的，服务器那边可能已经没有未读了（开着「同步已读」）：分界线照样画在没看到的那条上面
+        if first, id == selected, c.unreadAfter == nil, let from = unseen[id] {
+            if c.hasOlder, let top = c.messages.first?.seq, from < top { gap[id] = from }
+            mark(&c, id, from: from)
+        }
+        noteMentions(id, c.messages)
         conversations[id] = c; note(p.messages, in: id)
     }
     public func loadLatest(_ id: String) async {
@@ -286,19 +436,19 @@ public struct Person: Identifiable, Equatable, Sendable {
     public func poll() async {
         guard phase == .ready, let id = selected, let c = conversations[id], c.loaded, c.error == nil, polling.insert(id).inserted else { return }
         defer { polling.remove(id) }
-        let q = Sync.query(have: c.messages)
+        let q = Sync.query(have: c.messages), upTo = group(id)?.lastSeq ?? 0
         do {
             let p = try await api.messages(id, q)
             failures = 0; disconnected = false
             guard var now = conversations[id] else { return }
             switch Sync.merge(now.messages, p, query: q) {
-            case .unchanged: settleLine(id); return
-            case .gap: await loadLatest(id); toast = "离开期间新消息比较多，已经跳到最新"
+            case .unchanged: settleLine(id); settleEnd(id, upTo); await noteRead(id); return
+            case .gap: await loadLatest(id); toast = "离开期间新消息比较多，先取了最近的一页"
             case let .merged(list, added):
                 now.messages = list
                 if added > 0 { now.lastNewAt = Date() }
                 now.outgoing = Sync.settle(now.outgoing, with: list, me: me)
-                line(&now, id)
+                line(&now, id); noteMentions(id, now.messages)
                 conversations[id] = now; note(p.messages, in: id)
                 if added > 0 { noteLatest(id) }
             }
@@ -318,6 +468,7 @@ public struct Person: Identifiable, Equatable, Sendable {
             guard var now = conversations[id], now.messages.first?.seq == first else { return }
             now.messages = p.messages.filter { $0.seq < first } + now.messages; now.hasOlder = p.hasMore
             conversations[id] = now; note(p.messages, in: id)
+            book.older(id, p.messages.filter { $0.seq < first }, me: me); shareMentions()
         } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") }
         catch let e as ChatError { toast = e.text } catch {}
     }
@@ -346,12 +497,19 @@ public struct Person: Identifiable, Equatable, Sendable {
     private func pace() -> PollPace { PollPace.pace(window, quiet: Date().timeIntervalSince(selected.flatMap { conversations[$0]?.lastNewAt } ?? Date()), failures: failures) }
 
     /// 消息列表是不是真的在屏幕上（界面停在通讯录、设置页时为假）。为假时不把新消息算成看过
-    @ObservationIgnored public var viewing = true { didSet { if viewing, !oldValue, let id = selected { Task { await noteRead(id) } } } }
-    private func noteRead(_ id: String) async { if let n = seen(id), canMarkRead { try? await api.markRead(id, seq: n) } }
+    @ObservationIgnored public var viewing = true { didSet {
+        if !viewing, oldValue { away = selected }
+        if viewing, !oldValue, let id = selected { comeBack(id); Task { await noteRead(id) } }
+    } }
+    /// 消息列表上面盖着整页（资料、聊天分组）或大图：看不见，这期间来的不算看过。
+    /// 和 viewing 分开：列表没有拆掉，收起来不用重画分界线
+    @ObservationIgnored public var covered = false { didSet { if !covered, oldValue, let id = selected { Task { await noteRead(id) } } } }
+    private func noteRead(_ id: String) async { if let n = seen(id) { await tell(id, n) } }
     /// 真的在看的话，把手里最新一条记成看过，回要告诉服务器的序号；没在看、已经记过，回空
     private func seen(_ id: String) -> Int? {
-        guard window == .active, viewing, id == selected, let last = conversations[id]?.messages.last?.seq, last > (readSeq[id] ?? 0) else { return nil }
-        readSeq[id] = last; return last
+        guard window == .active, viewing, !covered, id == selected, owed?.id != id, let last = conversations[id]?.messages.last?.seq else { return nil }
+        if last > (readSeq[id] ?? 0) { readSeq[id] = last; return last }
+        return group(id).map(owes) == true ? last : nil
     }
 
     // ---- 人和成员 ----

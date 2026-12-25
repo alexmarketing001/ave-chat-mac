@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ChatCore
 
 /// 动画的公共开关
 @MainActor enum Motion {
@@ -9,7 +10,7 @@ import AppKit
     static var reduced: Bool { forced ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }
 
-/// 资料页盖上来多少（0 完全在右边外面，1 盖满）随时间怎么走。用不回弹的弹簧：先快后慢，
+/// 整页盖上来多少（0 完全在右边外面，1 盖满）随时间怎么走。用不回弹的弹簧：先快后慢，
 /// 中途改主意（连点、手指拖到一半松开）时位置和速度都接得上。位置能自己算出来，不用去问图层
 struct SlideSpring {
     /// 走一次多久看着就到位了。真正停稳（差不到 0.1 点）要 settle 这么久
@@ -45,11 +46,13 @@ struct SlideSpring {
     }
 }
 
-/// 右边内容区：下面是聊天 / 通讯录 / 设置，资料页从右边滑进来盖住它，返回时滑出去；下面那层跟着往左让一小段、稍微变暗。
-/// 位移全是图层上的动画，由系统自己走：主线程这时正忙着搭资料页、画头像，画面也照样是顺的
+/// 右边内容区：下面是聊天 / 通讯录 / 设置，整页（资料、聊天分组、分组的编辑页）从右边滑进来盖住它，返回时滑出去；下面那层跟着往左让一小段、稍微变暗。
+/// 位移全是图层上的动画，由系统自己走：主线程这时正忙着搭页面、画头像，画面也照样是顺的
 /// （先用 SwiftUI 的 offset 做过：每一帧都要主线程来挪，忙起来一顿就是几十毫秒）。
 /// 视图本身的位置、大小从头到尾不变：表格不会重新量行高，滚动位置、草稿都在，动画拆掉就是原样。整块裁住，不会盖到左边的列表。
-/// ui.profile 是唯一的状态来源，这里只跟着它走（follow）
+/// ui.pages 是唯一的状态来源，这里只跟着它走（follow）。
+/// 一个 SlideView 只管「一页盖着下面一层」。要再往上叠一页（分组页 → 编辑页），那一页自己也是一个 SlideView：
+/// 它的「下面」是分组页，上面再滑进编辑页。每一层都是同一套弹簧、收尾、跟手，谁也不用知道自己叠在第几层
 @MainActor final class SlideView: NSView {
     /// 下面那一层往左让出多宽（按内容区宽度算）、最多压暗多少
     static let under = 0.28, dim = 0.10
@@ -57,10 +60,10 @@ struct SlideSpring {
 
     private let below: NSView
     private let make: (String) -> NSView
-    /// 压在下面那层上的一层黑、资料页左沿的一道阴影。阴影画成渐变：真阴影要对整页做模糊
+    /// 压在下面那层上的一层黑、上面那页左沿的一道阴影。阴影画成渐变：真阴影要对整页做模糊
     private let veil = PlainView(), edge = PlainView()
     private(set) var page: NSView?
-    /// 跟到了 ui.profile 的哪个值
+    /// 跟到了哪一页
     private(set) var target: String?
     private(set) var spring: SlideSpring?
     /// 手指正拖着：停在这里
@@ -68,6 +71,12 @@ struct SlideSpring {
     /// 每次改主意加一：上一次安排的收尾晚到了就不算数
     private var turn = 0
     var clock: () -> CFTimeInterval = CACurrentMediaTime
+    /// 自己是从下往上第几个（0 = 最外面，盖着的是聊天区）
+    private(set) var depth = 0
+    /// 盖在 page 上面的那几页，交给 page 自己去滑
+    private var rest: [String] = []
+    /// 下面那层等着跟上现在的大小（见 resizeSubviews）
+    private var stale = false
 
     init(below: NSView, page: @escaping (String) -> NSView) {
         self.below = below; make = page
@@ -86,12 +95,23 @@ struct SlideSpring {
     /// 屏幕上此刻盖上来多少
     var cover: Double { held ?? spring?.cover(clock()) ?? (target != nil && page != nil ? 1 : 0) }
 
-    // ---- 跟着 ui.profile 走 ----
+    // ---- 跟着 ui.pages 走 ----
+    /// 从下往上的几页。第一页归自己，其余的归那一页：全关掉时只滑最外面这一层，里面叠着的跟着一起走，不会一层一层地收
+    func follow(stack: [String], animated: Bool = true) {
+        let same = stack.first != nil && stack.first == target
+        rest = Array(stack.dropFirst())
+        follow(stack.first, animated: animated)
+        // 页面还没搭出来时不用管：put 里会照 rest 直接摆好
+        if same { (page as? SlideView)?.follow(stack: rest, animated: animated) }
+    }
+    /// 现在盖在最上面的那一层
+    var top: SlideView { if let p = page as? SlideView, target != nil, p.target != nil { p.top } else { self } }
     /// speed：手指松开时往右的速度（每秒多少点）
     func follow(_ uid: String?, animated: Bool = true, speed: CGFloat = 0) {
         guard uid != target else { return }
         let from = target, at = cover, going = currentSpeed
         target = uid; turn += 1
+        freshen()
         let now = turn, move = animated && !Motion.reduced
         guard let uid else {
             guard move, page != nil else { finish(); return }
@@ -126,6 +146,7 @@ struct SlideSpring {
     private func put(_ uid: String) {
         page?.removeFromSuperview()
         let p = make(uid); fill(p); page = p
+        if let p = p as? SlideView { p.depth = depth + 1; p.follow(stack: rest, animated: false) }
         addSubview(edge, positioned: .below, relativeTo: p)
     }
     private func run(from: Double, to end: Double, speed: Double) {
@@ -164,11 +185,11 @@ struct SlideSpring {
     // ---- 触控板跟手 ----
     private var grabbed = 0.0
     /// 手指开始拖：从屏幕上此刻的位置接着走（可能还在滑进来的半路上）
-    func grab() { guard page != nil else { return }; turn += 1; let c = cover; held = c; spring = nil; grabbed = (1 - c) * width; dress() }
-    func drag(_ dx: CGFloat) { guard held != nil else { return }; held = 1 - min(1, max(0, (grabbed + dx) / width)); dress() }
-    /// 松手：该返回就回 true（由外面改 ui.profile），否则弹回去盖满
+    func grab() { guard page != nil else { return }; freshen(); turn += 1; let c = cover; held = c; spring = nil; grabbed = (1 - c) * width; dress() }
+    func drag(_ dx: CGFloat) { guard held != nil, target != nil else { return }; held = 1 - min(1, max(0, (grabbed + dx) / width)); dress() }
+    /// 松手：该返回就回 true（由外面改 ui.pages），否则弹回去盖满
     func letGo(_ dx: CGFloat, speed: CGFloat, cancelled: Bool) -> Bool {
-        guard held != nil else { return false }
+        guard held != nil, target != nil else { return false }
         if !cancelled, Self.goesBack(offset: grabbed + dx, speed: speed, width: width) { return true }
         if Motion.reduced { finish() } else { run(from: cover, to: 1, speed: -Double(speed) / width) }
         return false
@@ -180,11 +201,45 @@ struct SlideSpring {
         return offset > width * 0.4
     }
 
-    /// 盖着时只有资料页收点击（还没搭好就谁也不收）；滑出去的页面马上不收了，点的就是下面
+    /// 大小变了：露着的都跟上。被整页盖住的那层看不见，先不跟：聊天区换一次宽度要把每一行重新量一遍，
+    /// 拖窗口、收起分组栏时一帧一次会卡。停下来以后（或者马上要露出来时）再跟一次
+    override func resizeSubviews(withOldSize old: NSSize) {
+        for v in subviews {
+            if v === edge { v.frame = NSRect(x: -18, y: 0, width: 18, height: bounds.height) } else if v !== below { v.frame = bounds }
+        }
+        guard below.frame != bounds else { return }
+        // 露着的：跟着这一轮排版走，不在这里另排
+        guard target != nil, page != nil, spring == nil, held == nil else { stale = false; below.frame = bounds; return }
+        stale = true; let size = bounds.size
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { if self.bounds.size == size { self.freshen() } } }
+    }
+    /// 被盖住的那层跟上现在的大小。消息多时每一行重新量一遍要半秒，这期间点什么都没反应：让消息列表先量看得见的，别的分批补
+    private func freshen() {
+        guard stale else { return }
+        stale = false
+        guard below.frame != bounds else { return }
+        MessageTableDriver.gentle += 1
+        below.frame = bounds
+        // 这里可能正在 SwiftUI 的更新里头，不能当场排版；晚一拍排完再收回
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.below.layoutSubtreeIfNeeded(); MessageTableDriver.gentle -= 1 } }
+    }
+
+    /// 这个视图现在是不是被整页盖着
+    static func covers(_ v: NSView) -> Bool {
+        var p: NSView? = v
+        while let x = p { if let s = x.superview as? SlideView, s.below === x, s.target != nil { return true }; p = x.superview }
+        return false
+    }
+    /// 这个视图在不在右边内容区里（盖着的、被盖着的都算）
+    static func holds(_ v: NSView) -> Bool { var p: NSView? = v; while let x = p { if x is SlideView { return true }; p = x.superview }; return false }
+
+    /// 盖着时只有上面那页收点击（还没搭好就谁也不收）；滑出去的页面马上不收了，点的就是下面
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let p = superview.map({ convert(point, from: $0) }), bounds.contains(p) else { return nil }
         return target != nil ? page?.hitTest(p) ?? self : below.hitTest(p)
     }
+    /// 读屏也只读得到露着的那一层
+    override func accessibilityChildren() -> [Any]? { target != nil ? (page.map { [$0] } ?? []) : [below] }
 
     /// 截图检查用：停在半路上
     func hold(_ v: Double) { turn += 1; spring = nil; held = v; dress() }
@@ -193,43 +248,83 @@ struct SlideSpring {
 /// 只有一层颜色，不收点击
 private final class PlainView: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
 
-/// 放进 SwiftUI 里用。下面那层和资料页各是一块独立的 SwiftUI 内容：各自更新，动画期间谁也不用跟着重算
+/// 放进 SwiftUI 里用。下面那层和每一页各是一块独立的 SwiftUI 内容：各自更新，动画期间谁也不用跟着重算
 struct SlideStage: View {
     @Environment(AppModel.self) private var app
     var body: some View {
         let ui = app.ui
-        SlideHost(app: app, profile: ui.profile)
+        SlideHost(app: app, pages: ui.pages.map(\.key))
             // Esc 只在真的盖着的时候听：正在滑出去的页面不能再吃掉一次 Esc
-            .background { if ui.profile != nil { Color.clear.modifier(EscCatcher { ui.profile = nil }) } }
+            .background { if !ui.pages.isEmpty { Color.clear.modifier(EscCatcher(pass: { PageFocus.typingBeside($0.window) }) { ui.escape() }) } }
     }
 }
-/// 下面那一层。上面盖着资料页、大图、右键菜单、面板、确认框时不收鼠标：它是单独的一块 SwiftUI，不知道自己被盖住，
+/// 收不收鼠标。上面盖着别的整页、大图、右键菜单、面板、确认框时不收：每一层都是单独的一块 SwiftUI，不知道自己被盖住，
 /// 鼠标停在上面那层的空白处时，会冒出下面按钮的提示文字。
+/// 正在滑出去的那一页也不收：双击时系统把第二下直接送给第一下点中的那个视图，不再问一遍这里是谁，不挡就会又返回一层
 /// 不用 isHidden 藏起来（试过）：藏着的时候来一条消息，表格就把看得见的行全拆掉，返回、一抓住往右拖时都要当场重建，会顿一下
-private struct UnderPage: View {
+private struct Uncovered: ViewModifier {
     @Environment(AppModel.self) private var app
-    var body: some View {
+    /// 自己是第几层：0 是聊天 / 通讯录 / 设置，往上每盖一页加一
+    let depth: Int
+    func body(content: Content) -> some View {
         let ui = app.ui
-        DetailArea().allowsHitTesting(ui.profile == nil && ui.viewer == nil && ui.menu == nil && RowPanelState.shared.stack.isEmpty && ConfirmCenter.shared.current == nil)
+        content.allowsHitTesting(ui.pages.count == depth && ui.viewer == nil && ui.menu == nil && RowPanelState.shared.stack.isEmpty && ConfirmCenter.shared.current == nil)
     }
 }
 private struct SlideHost: NSViewRepresentable {
-    let app: AppModel, profile: String?
-    func makeCoordinator() -> SwipeListener { SwipeListener() }
+    let app: AppModel, pages: [String]
+    /// 盖着时要听的两样：触控板返回、键盘焦点
+    @MainActor final class Ears { let swipe = SwipeListener(), focus = PageFocus(); func stop() { swipe.stop(); focus.stop() } }
+    func makeCoordinator() -> Ears { Ears() }
     func makeNSView(context: Context) -> SlideView {
         let app = app
+        func slide(_ below: NSView, _ depth: Int) -> SlideView {
+            SlideView(below: below) { key in
+                let page = CoverPage(key: key), v = CoverPageView(page: page, level: depth, folders: app.local.data.folders, chats: FolderEditPage.order(page, app))
+                return slide(host(v.modifier(Uncovered(depth: depth + 1))), depth + 1)
+            }
+        }
         func host<V: View>(_ v: V) -> NSView {
             let h = NSHostingView(rootView: AnyView(v.frame(maxWidth: .infinity, maxHeight: .infinity).environment(app).environment(\.imageLoader, app.loader)))
             // 大小由外面定，也不给标题栏让位置（窗口没有标题栏，内容顶到最上面）
             h.sizingOptions = []; h.safeAreaRegions = []
             return h
         }
-        return SlideView(below: host(UnderPage())) { uid in host(PersonPage(uid: uid) { app.ui.profile = nil }) }
+        return slide(host(DetailArea().modifier(Uncovered(depth: 0))), 0)
     }
     func updateNSView(_ v: SlideView, context: Context) {
         // 页面刚建出来就盖着（换主色会整页重建）：直接摆好
-        v.follow(profile, animated: v.window != nil)
-        if profile != nil { context.coordinator.start(v, app.ui) } else { context.coordinator.stop() }
+        v.follow(stack: pages, animated: v.window != nil)
+        if !pages.isEmpty { context.coordinator.swipe.start(v, app.ui); context.coordinator.focus.start(v) } else { context.coordinator.stop() }
     }
-    static func dismantleNSView(_ v: SlideView, coordinator: SwipeListener) { coordinator.stop() }
+    static func dismantleNSView(_ v: SlideView, coordinator: Ears) { coordinator.stop() }
+}
+
+/// 盖上来的一页里画什么
+private struct CoverPageView: View {
+    @Environment(AppModel.self) private var app
+    let page: CoverPage
+    /// 自己下面还盖着几页
+    let level: Int
+    /// 搭页面那一刻的分组、编辑页里会话的顺序
+    let folders: [LocalData.Folder], chats: [String]
+    var body: some View {
+        // 按「只留下面几页」退，不按「退一页」：连着来两下也只退自己这一层
+        let ui = app.ui, level = level, back = { ui.keepPages(level) }
+        switch page {
+        case let .person(uid): PersonPage(uid: uid, back: back)
+        case .folders: FoldersPage(back: back)
+        case let .folder(id): FolderEditPage(id: id, start: folders.first { $0.id == id }, order: chats, back: back)
+        }
+    }
+}
+
+/// 左上角的圆形返回按钮：资料页、聊天分组页、编辑页都用它
+struct PageBack: View {
+    let action: () -> Void
+    var body: some View {
+        // 双击的第二下不算：第一下已经退了一层，第二下会落在刚露出来、位置正好一样的下一个返回钮上
+        Button { if AppModel.clicks(NSApp.currentEvent) != 2 { action() } } label: { Image(systemName: "chevron.left").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(width: 36, height: 36).background(Theme.card, in: .circle).shadow(color: .black.opacity(0.09), radius: 8, y: 2).contentShape(.circle) }
+            .buttonStyle(.plain).help("返回（Esc）").accessibilityLabel("返回").padding(.leading, 14).padding(.top, 12)
+    }
 }

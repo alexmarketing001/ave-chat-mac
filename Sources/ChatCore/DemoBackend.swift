@@ -110,7 +110,8 @@ final class DemoHost: @unchecked Sendable {
     }
     func read<T>(_ f: (DemoWorld) -> T) -> T { lock.withLock { f(world) } }
     func say(_ text: String, in chat: String) {
-        lock.withLock { if let i = world.groups.firstIndex(where: { $0.id == chat }) { world.groups[i].push(world.groups[i].people.first { $0 != DemoCast.me } ?? 1, text: text, at: Int(now)) } }
+        let at = DemoBuilder.mentions(text)
+        lock.withLock { if let i = world.groups.firstIndex(where: { $0.id == chat }) { world.groups[i].push(world.groups[i].people.first { $0 != DemoCast.me } ?? 1, text: text, at: Int(now), ats: at.0, atAll: at.1) } }
     }
     /// 假时钟往前走这么多秒，到点的消息都发出来
     func advance(by seconds: Double) { lock.withLock { clock = (clock ?? Date().timeIntervalSince1970) + seconds; world.advance(to: now) } }

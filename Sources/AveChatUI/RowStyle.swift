@@ -197,9 +197,10 @@ struct Stamp: View {
         return mine ? t + Text("\u{2009}") + Text(Image(systemName: "checkmark")).font(.system(size: 8.5, weight: .bold)) : t
     }
     /// 接在正文最后的一段看不见的字：给右下角的时间留位置。最后一行放得下就同一行，放不下自己折到下一行
+    static func roomString(_ time: String, mine: Bool) -> String { " \u{00A0}\u{00A0}" + time + (mine ? "\u{00A0}\u{00A0}\u{00A0}\u{00A0}" : "") }
     static func room(_ time: String, mine: Bool) -> Text {
         // 前面一个普通空格（能在这里折行），后面是不折行的空格
-        Text(" \u{00A0}\u{00A0}" + time + (mine ? "\u{00A0}\u{00A0}\u{00A0}\u{00A0}" : "")).font(.system(size: 11).monospacedDigit()).foregroundStyle(.clear)
+        Text(roomString(time, mine: mine)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.clear)
     }
 }
 

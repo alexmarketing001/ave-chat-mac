@@ -67,7 +67,7 @@ private struct StatefulItems: View {
 @MainActor enum AppCommands {
     /// 这条命令现在能不能做。菜单置灰和 run 用同一个判断，免得灰的能按、亮的没反应
     /// - 外观、紧凑列表、窗口：什么时候都行
-    /// - 关于、快捷键一览：不用登录；别的面板（转发、新建、编辑分组……）开着时不顶掉它
+    /// - 关于、快捷键一览：不用登录；别的面板（转发、新建……）开着时不顶掉它
     /// - 退出登录：要已登录；面板开着也行（先收起面板再问）
     /// - 其余都要已登录，而且没有面板开着：面板后面的页面看不到，不能在它后面换页、换会话
     /// - 确认框正问着（asking）：先答完。除了第一类都不做，免得在它后面换页，或者弹出面板把它挡住
@@ -101,20 +101,20 @@ private struct StatefulItems: View {
         case "search": ui.tab = .chats; ui.searchTick += 1
         case "next": app.stepChat(1)
         case "prev": app.stepChat(-1)
-        case "write": ui.tab = .chats; ui.focusTick += 1
+        case "write": ui.tab = .chats; ui.closePages(); ui.focusTick += 1
         case "refresh": Task { await store.refreshGroups(); await store.poll() }
-        // 和列表上的「全部标为已读」是同一个动作：手动标的「未读」也一起去掉
+        // 和列表右上角的「一键已读」是同一个动作：手动标的「未读」也一起去掉
         case "readall": app.markAllReadFromList()
-        case "info": if hasChat { if ui.tab != .chats { ui.tab = .chats; ui.inspector = true } else { ui.inspector.toggle() } }
-        case "find": if hasChat { ui.tab = .chats; if ui.chatSearch == nil { ui.chatSearch = "" } }
+        case "info": if hasChat { if ui.tab != .chats || !ui.pages.isEmpty { ui.tab = .chats; ui.closePages(); ui.inspector = true } else { ui.inspector.toggle() } }
+        case "find": if hasChat { ui.tab = .chats; ui.closePages(); if ui.chatSearch == nil { ui.chatSearch = "" } }
         case "chats": ui.tab = .chats
         case "contacts": ui.tab = .contacts
         case "settings": ui.tab = .settings
-        case "escape": if let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: ui.profile != nil, viewer: ui.viewer != nil, selecting: ui.selecting, chatSearch: ui.chatSearch != nil, typing: false) { close(t, app) }
+        case "escape": if let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: !ui.pages.isEmpty, viewer: ui.viewer != nil, selecting: ui.selecting, chatSearch: ui.chatSearch != nil, typing: false) { close(t, app) }
         case "banner-demo": BannerCenter.shared.preview(app)
         // 退出会清掉钥匙串里的会话：一律先问。确认框画在主窗口里，有面板开着会被挡住，先收起面板
         case "logout", "logout-ask": ui.sheet = nil; SettingsActions.signOut(app)
-        default: if c.hasPrefix("settings:") { ui.tab = .settings; ui.settingsPage = SettingsCatalog.normalized(String(c.dropFirst("settings:".count))) }
+        default: if c.hasPrefix("settings:") { ui.tab = .settings; ui.openSettings(String(c.dropFirst("settings:".count))) }
         }
     }
     /// Esc 收起的那一层
@@ -122,7 +122,7 @@ private struct StatefulItems: View {
         let ui = app.ui
         switch t {
         case .menu: ui.menu = nil
-        case .profile: ui.profile = nil
+        case .profile: ui.escape()
         case .viewer: ui.viewer = nil
         case .selection: ui.stopSelecting()
         case .chatSearch: ui.chatSearch = nil

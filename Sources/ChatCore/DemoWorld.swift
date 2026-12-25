@@ -125,6 +125,11 @@ struct DemoWorld {
     init(now: Int, live: Bool = false) {
         self.live = live
         DemoData.build(into: &self, now: now)
+        // 量「会话有几百个时顺不顺」用：AVE_CHAT_MANY=400 再添这么多个只有一句话的群。平时不设
+        for i in 0..<max(0, Int(ProcessInfo.processInfo.environment["AVE_CHAT_MANY"] ?? "") ?? 0) {
+            guard var g = groups.filter({ !$0.direct && !$0.msgs.isEmpty }).min(by: { $0.msgs.count < $1.msgs.count }) else { break }
+            g.id = "demo-many-\(i)"; g.name = "示例群 \(i + 1)"; g.msgs = [g.msgs[0]]; g.msgs[0].at = now - 90 * 86400 - i * 60; g.unread = 0; g.read = 1; g.chatter = []; groups.append(g)
+        }
         for (i, g) in groups.enumerated() { index[g.id] = i }
         nextChatter = Double(now) + 5
     }

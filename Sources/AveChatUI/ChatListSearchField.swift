@@ -8,6 +8,8 @@ struct ChatListSearchField: NSViewRepresentable {
     var placeholder = "搜索"
     /// 变了就拿焦点 / 丢焦点
     var focusTick = 0, blurTick = 0
+    /// 按 Tab 能不能走到它（窗口一打开就在的搜索框不行：系统会把焦点给它，见 makeNSView）
+    var tabs = false
     /// 上下键：-1 / 1
     var onMove: (Int) -> Void = { _ in }
     var onSubmit: () -> Void = {}
@@ -25,7 +27,7 @@ struct ChatListSearchField: NSViewRepresentable {
         f.setAccessibilityLabel("搜索")
         f.setContentHuggingPriority(.defaultLow, for: .horizontal); f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // 开窗口时系统会把第一个能输入的框设成焦点：搜索框不要，只在点它或按 ⌘K 时才拿
-        f.refusesFirstResponder = true
+        f.refusesFirstResponder = !tabs
         context.coordinator.blurTick = blurTick; context.coordinator.focusTick = focusTick
         return f
     }
@@ -64,7 +66,7 @@ struct ChatListSearchField: NSViewRepresentable {
         func controlTextDidEndEditing(_ n: Notification) {
             guard let f = n.object as? NSTextField else { return }
             accept(f.stringValue, composing: false)
-            f.refusesFirstResponder = true
+            f.refusesFirstResponder = !parent.tabs
             parent.onFocus(false)
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {

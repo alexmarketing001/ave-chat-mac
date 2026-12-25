@@ -29,6 +29,10 @@ import ChatCore
     public var extra: [String: String] { didSet { put("extra", extra) } }
     public func flag(_ k: String, _ fallback: Bool = false) -> Bool { extra[k].map { $0 == "1" } ?? fallback }
     public func setFlag(_ k: String, _ v: Bool) { extra[k] = v ? "1" : "0" }
+    /// 分组放在会话列表上面（一排标签），不放最左边一栏
+    public var foldersOnTop: Bool { get { flag("foldersOnTop") } set { setFlag("foldersOnTop", newValue) } }
+    /// 会话列表每一行带上它所在的分组名
+    public var folderTags: Bool { get { flag("folderTags") } set { setFlag("folderTags", newValue) } }
 
     public init(_ d: UserDefaults?) {
         self.d = d
@@ -45,13 +49,31 @@ public struct MenuTarget: Equatable { public var chat: String, message: ChatMess
 public struct Viewing: Equatable { public var thumb: String?; public var full: String; public var title: String }
 public struct Jump: Equatable { public var chat: String, seq: Int, tick: Int }
 public enum SheetKind: Identifiable, Equatable {
-    case forward(chat: String, seqs: [Int]), newChat, folders, shortcuts, reactions(chat: String, seq: Int), about
+    case forward(chat: String, seqs: [Int]), newChat, shortcuts, reactions(chat: String, seq: Int), about
     public var id: String { "\(self)" }
+}
+
+/// 盖满右边内容区的一页
+public enum CoverPage: Hashable, Sendable {
+    /// 一个人的资料、聊天分组、某个分组的编辑页
+    case person(String), folders, folder(String)
+    /// 滑动那一层（SlideView）只认名字，不管是什么页
+    var key: String {
+        switch self {
+        case let .person(uid): "person:" + uid
+        case .folders: "folders"
+        case let .folder(id): "folder:" + id
+        }
+    }
+    init(key: String) {
+        if key.hasPrefix("person:") { self = .person(String(key.dropFirst(7))) } else if key.hasPrefix("folder:") { self = .folder(String(key.dropFirst(7))) } else { self = .folders }
+    }
 }
 
 /// 界面上「现在停在哪」：所有页共用，截图检查也靠它摆画面（见 apply）
 @MainActor @Observable public final class UIState {
-    public var tab: Tab = .chats
+    /// 换页时盖在内容区上的几层一起收：这里直接收，接着打开新的一页就不会被晚到的「换页了」再收掉
+    public var tab: Tab = .chats { didSet { if tab != oldValue { closePages() } } }
     /// 左边的分组：all / unread / mentions / groups / direct / archived / 自定义分组的 id
     public var folder = "all"
     /// 通讯录里选中的：人的账号，或 "new"、"groups"、"saved" 这些固定项
@@ -61,8 +83,8 @@ public enum SheetKind: Identifiable, Equatable {
     /// 群资料侧栏开着没有，停在哪一栏（members / media / files / links）
     public var inspector = false
     public var inspectorTab = "members"
-    /// 正在看谁的资料（盖满右边内容区的一整页）：账号
-    public var profile: String?
+    /// 盖满右边内容区的整页，从下往上叠：某个人的资料、聊天分组、一个分组的编辑页。怎么滑见 PageSlide.swift
+    public private(set) var pages: [CoverPage] = []
     /// 开着的消息右键菜单
     public var menu: MenuTarget?
     /// 多选
@@ -89,8 +111,48 @@ public enum SheetKind: Identifiable, Equatable {
     /// 回到刚进来的样子：换数据源、退出登录后调
     public func reset() {
         onReset()
-        tab = .chats; folder = "all"; contact = nil; profile = nil; menu = nil; sheet = nil; viewer = nil
+        tab = .chats; folder = "all"; contact = nil; closePages(); newFolder = nil; menu = nil; sheet = nil; viewer = nil
         chatSearch = nil; jump = nil; flash = nil; inspector = false; inspectorTab = "members"; stopSelecting()
+    }
+    // ---- 盖在内容区上的整页 ----
+    /// 正在看谁的资料：账号。设成 nil 只收资料页自己，不碰别的页
+    public var profile: String? {
+        get { if case let .person(uid)? = pages.last { uid } else { nil } }
+        set {
+            guard newValue != profile else { return }
+            if profile != nil { pages.removeLast() }
+            if let newValue { pages.append(.person(newValue)) }
+        }
+    }
+    /// 退一层：Esc
+    public func back() { if !pages.isEmpty { pages.removeLast() } }
+    /// 分组编辑页里的搜索词。放在这里而不是页面里：Esc 先清掉它，再按才退一层
+    var folderQuery = ""
+    /// 刚建的分组：它的编辑页一停稳就选中名字，直接能改。用过就清掉
+    @ObservationIgnored var newFolder: String?
+    /// Esc 退一层
+    func escape() { if case .folder? = pages.last, !folderQuery.isEmpty { folderQuery = "" } else { back() } }
+    /// 设置里点了一项：聊天分组是整页滑进来的，别的在原地换
+    func openSettings(_ id: String) { if id == "folders" { openFolders() } else { settingsPage = SettingsCatalog.normalized(id); closePages() } }
+    /// 通讯录里点了一项。点的就是现在这一项时选中没变，等不到「换人了」的通知，所以盖着的整页在这里就收
+    func openContact(_ id: String) { closePages(); contact = id }
+    /// 只留下面 n 层。返回钮、触控板松手时用：那一刻盖着的可能已经不是原来那一页了
+    func keepPages(_ n: Int) { if n < pages.count { pages.removeLast(pages.count - max(0, n)) } }
+    /// 全收掉，露出聊天 / 通讯录 / 设置
+    public func closePages() { if !pages.isEmpty { pages = [] } }
+    /// 分组页开着没有（上面盖没盖编辑页都算）
+    public var foldersOpen: Bool { pages.contains(.folders) }
+    /// 打开聊天分组页；给了 id 就直接停在那个分组的编辑页上。已经开着时退回到它，不会叠出两层
+    public func openFolders(_ id: String? = nil) {
+        var l = pages
+        if let i = l.firstIndex(of: .folders) { l.removeSubrange((i + 1)...) } else { l.append(.folders) }
+        if let id { l.append(.folder(id)) }
+        if l != pages { pages = l }
+    }
+    /// 分组栏最下面的按钮：没开就打开，正看着就收起来；被别人的资料盖住时先露出来
+    public func toggleFolders() {
+        guard let i = pages.firstIndex(of: .folders) else { openFolders(); return }
+        if case .person? = pages.last { keepPages(i + 1) } else { keepPages(i) }
     }
     public func toggle(_ seq: Int) { selection.formSymmetricDifference([seq]); selecting = true }
 
@@ -100,12 +162,14 @@ public enum SheetKind: Identifiable, Equatable {
         case "tab": tab = Tab(rawValue: v) ?? .chats
         case "folder": folder = v
         case "contact": contact = v.isEmpty ? nil : v
-        case "settings": tab = .settings; settingsPage = v
+        case "settings": tab = .settings; openSettings(v)
+        // folders:（分组页）、folders:分组的 id（直接进编辑页）、folders:off
+        case "folders": if v == "off" { closePages() } else { openFolders(v.isEmpty || v == "on" ? nil : v) }
         case "inspector": inspector = v != "off"; if v != "off", v != "on" { inspectorTab = v }
         case "profile": profile = v.isEmpty ? nil : v
         case "selecting": selecting = v != "off"; selection = Set(v.split(separator: ",").compactMap { Int($0) })
         case "chatsearch": chatSearch = v == "off" ? nil : v
-        case "sheet": sheet = ["newChat": .newChat, "folders": .folders, "shortcuts": .shortcuts, "about": .about][v]
+        case "sheet": sheet = ["newChat": .newChat, "shortcuts": .shortcuts, "about": .about][v]
         default: break
         }
     }
@@ -147,7 +211,11 @@ public enum SheetKind: Identifiable, Equatable {
         let made = Self.make(demo: demo, memoryOnly: probing)
         store = made.0; local = made.1; loader = made.2; self.demo = demo
         previews = PreviewStore(source: PreviewSources.make(demo: demo), settings: settings, hasKey: PreviewSources.hasKey(demo: demo))
-        if !probing { previews.watch() }
+        if !probing {
+            previews.watch()
+            // 看到哪了是晚一秒才写的：退出时把没写的补上
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.store.readBook?.flush() } }
+        }
         // 换数据源、退出登录、登录过期都会走 ui.reset：取到的预览是上一套的，一起清掉，key 也重新读一次
         ui.onReset = { [weak self] in if let self { self.previews.reset(PreviewSources.make(demo: self.demo), hasKey: PreviewSources.hasKey(demo: self.demo)) } }
         sync()
@@ -172,6 +240,7 @@ public enum SheetKind: Identifiable, Equatable {
         let api = ChatAPI(base: base)
         let preset = base.isLocal ? env["AVE_CHAT_SESSION"].flatMap { $0.isEmpty ? nil : $0 } : nil
         let store = ChatStore(api: api, vault: base.isLocal ? MemoryVault(preset) : KeychainVault(account: base.url.host ?? ""))
+        if !memoryOnly, !base.isLocal { store.readBook = ReadBook(file: dir.appendingPathComponent("read-\(base.url.host ?? "x").json")) }
         return (store, LocalState(file: memoryOnly || base.isLocal ? nil : dir.appendingPathComponent("local-\(base.url.host ?? "x").json")), ImageLoader(api: api))
     }
 
@@ -180,7 +249,7 @@ public enum SheetKind: Identifiable, Equatable {
         guard demo != self.demo else { return }
         // 连正式站一律从只读开始：演示里打开过的两个写开关不带过去，要用得到正式站后自己再开
         if !demo { settings.allowSend = false; settings.allowRead = false }
-        store.stop()
+        store.stop(); store.readBook?.flush()
         let made = Self.make(demo: demo, memoryOnly: probing)
         store = made.0; local = made.1; loader = made.2; self.demo = demo
         ui.reset()
@@ -219,7 +288,7 @@ public enum SheetKind: Identifiable, Equatable {
     /// 用浏览器打开一个地址。双击只打开一次；截图检查时不真的打开
     public func openExternal(_ url: URL) { if Self.clicks(NSApp.currentEvent) >= 2 { return }; if probing { toast("打开链接：\(url.host ?? "")（截图检查中，不真的打开）") } else { NSWorkspace.shared.open(url) } }
     /// 打开一个会话并回到聊天页
-    public func open(_ chat: String) { ui.tab = .chats; ui.stopSelecting(); ui.chatSearch = nil; ui.jump = nil; Task { await store.open(chat) } }
+    public func open(_ chat: String) { ui.tab = .chats; ui.closePages(); ui.stopSelecting(); ui.chatSearch = nil; ui.jump = nil; Task { await store.open(chat) } }
     /// 跳到某条消息：不在手里先往上取。跳不了的（本机删了、撤回了、太早）说一句，不会点了没反应
     public func jump(to seq: Int, in chat: String) {
         // 本机删掉的那条列表里没有：不用换会话、不用去取

@@ -53,7 +53,7 @@ import ChatCore
         // 列出群（给真实账号出截图时挑画面用）；openn:序号 打开列表里的第几个
         case "groups": for (i, g) in store.groups.enumerated() { print("PROBE 群 \(i + 1)：\(g.name)｜\(g.memberCount) 人｜未读 \(store.unread(g))｜\(g.isDirect ? "私聊" : "群")") }
         case "openn": if let n = Int(arg), store.groups.indices.contains(n - 1) { ui.tab = .chats; await store.open(store.groups[n - 1].id); await pause(1.2) }
-        case "draft": if let id = store.selected { store.drafts[id] = arg; await pause(0.3) }
+        case "draft": if let id = store.selected { store.drafts[id] = arg.replacingOccurrences(of: "\\n", with: "\n"); await pause(0.3) }   // 写 \n 是换行
         case "quick": app.local.data.quickReplies.append(arg)
         // 不知道序号时用的几条（真实账号出截图时消息是什么事先不知道）：都按「最近第 n 条别人发的普通消息」算，n 默认 1
         case "who", "whoc", "replyto", "pick", "pinlast", "reactlast", "forwardlast", "viewlast", "seqs":
@@ -93,7 +93,13 @@ import ChatCore
         case "react": let kv = arg.split(separator: "=", maxSplits: 1).map(String.init); if let id = store.selected, kv.count == 2, let n = Int(kv[0]) { app.local.toggleReaction(id, n, kv[1]); await pause(0.4) }
         // 鼠标、键盘：坐标是窗口里的点（左上角为原点，= 截图像素 ÷ 2）
         case "click": if let p = point(arg) { mouse(.leftMouseDown, p); mouse(.leftMouseUp, p); await pause(0.5) }
+        // clicks:x,y,x,y → 隔 0.1 秒连着点两处（前一处的动画还没走完）
+        case "clicks":
+            let n = arg.split(separator: ",").compactMap { Double($0) }
+            if n.count == 4 { for p in [CGPoint(x: n[0], y: n[1]), CGPoint(x: n[2], y: n[3])] { mouse(.leftMouseDown, p); mouse(.leftMouseUp, p); await pause(0.1) }; await pause(0.7) }
         case "dclick": if let p = point(arg) { mouse(.leftMouseDown, p); mouse(.leftMouseUp, p); mouse(.leftMouseDown, p, clicks: 2); mouse(.leftMouseUp, p, clicks: 2); await pause(0.5) }
+        // 正文选字，见 ProbePick.swift
+        case "tclick", "drag", "dragword", "sclick", "find", "picked", "copykey", "copymenu", "jitter", "cclick", "fieldall": await pick(cmd, arg, app)
         case "rclick": if let p = point(arg) { mouse(.rightMouseDown, p); mouse(.rightMouseUp, p); await pause(0.5) }
         case "type": (window?.firstResponder as? NSTextInputClient)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0)); await pause(0.3)
         case "key":
@@ -107,12 +113,21 @@ import ChatCore
         case "wheel": await wheelAt(arg); await pause(0.5)
         case "shot": await pause(0.3); shot(arg)
         case "state": print("PROBE tab=\(ui.tab.rawValue) 会话=\(store.group(store.selected)?.name ?? "-") 群=\(store.groups.count) 人=\(store.people.count) 菜单=\(ui.menu != nil) 侧栏=\(ui.inspector) 多选=\(ui.selection.sorted()) 群内搜索=\(ui.chatSearch == nil ? "关" : "开") 面板=\(ui.sheet.map { "\($0)".split(separator: "(")[0] } ?? "-") 跳转=\(ui.jump.map { "\($0.seq)" } ?? "-") 提示=\(ui.toast ?? "-")")
+        // unread: → 打印右下角两个按钮背后的数、列表停在哪
+        case "unread":
+            guard let id = store.selected, let d = messageScroll()?.documentView.flatMap({ ($0 as? NSTableView)?.delegate as? MessageTableDriver }) else { return }
+            print("PROBE 还没看到的新消息=\(d.dock?.below ?? -1) 没看过的 @=\(app.unseenMentions(id)) 在底部=\(d.atBottom) 看得见=\(d.visible().map { "\($0.lowerBound)–\($0.upperBound)" } ?? "-") 分界线在=\(store.conversations[id]?.unreadAfter.map(String.init) ?? "-") 之后 列表里有 @ 标记的=\(app.chatListInput.mentions.count)")
         // recv:文字 → 别人马上说一句（演示数据）
         case "recv": if app.demo, let id = store.selected { DemoBackend.say(arg.isEmpty ? "刚看到，我这边也是一样的" : arg, in: id); await store.poll() }
+        // crowd:群名,条数 → 别的群里一下来了这么多条（中间一条 @ 我），再刷新群列表：看「手里缺最新几条」时点进去的样子
+        case "crowd":
+            let p = arg.split(separator: ",").map(String.init), n = max(1, Int(p.count > 1 ? p[1] : "") ?? 20)
+            if app.demo, let g = store.groups.first(where: { $0.name.contains(p.first ?? "") }) { for i in 1...n { DemoBackend.say(i == n / 2 ? "@示例运营 看一下这条" : "接着聊，这是第 \(i) 条", in: g.id) }; await store.refreshGroups() }
         // 动画检查，见 ProbeMotion.swift
         case "motion": await motion(arg, app)
         case "layershot": layerShot(arg)
-        case "cover": if let v = Double(arg) { slideView()?.hold(v); await pause(0.3) }
+        case "pages": pages(app)
+        case "cover": if let v = Double(arg) { slideView()?.top.hold(v); await pause(0.3) }
         case "perf": await perf(store)
         // warm: → 等后台把各会话都取好，打印各自什么时候取到（从进程启动算起）、再取一页要多久
         case "warm":
@@ -138,7 +153,8 @@ import ChatCore
             for i in 0..<n { await store.open(i % 2 == 0 ? a.id : b.id); try? await Task.sleep(for: .milliseconds(250)) }
             let m1 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), a1 = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
             print(String(format: "PROBE 切换会话 %d 次：主线程每次 %.1f 毫秒，整个进程每次 %.1f 毫秒", n, Double(m1 - m0) / 1e6 / Double(n), Double(a1 - a0) / 1e6 / Double(n))); fflush(stdout)
-        default: print("PROBE 不认识的命令：\(cmd)")
+        // 输入框的几条（lines:、mark:、grow:、typebench:）在 ProbeComposer.swift
+        default: if await !composer(cmd, arg, app) { print("PROBE 不认识的命令：\(cmd)") }
         }
     }
 
@@ -149,9 +165,9 @@ import ChatCore
         if let s = w.attachedSheet ?? w.sheets.last, s.frame.contains(onScreen) { return (s, s.convertPoint(fromScreen: onScreen)) }
         return (w, inMain)
     }
-    static func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1) {
+    static func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) {
         guard let (w, at) = target(p),
-              let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1) else { return }
+              let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1) else { return }
         NSApp.postEvent(e, atStart: false)
     }
     /// wheel:x,y,dy → 滚这个点下面的滚动区（会话列表、通讯录、成员列表、设置页、面板里的列表都行）；正数往上

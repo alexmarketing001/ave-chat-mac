@@ -27,13 +27,14 @@ import ChatCore
     static func context(_ t: MenuTarget, _ app: AppModel, now: Date = Date()) -> MenuContext {
         let l = app.local, seq = t.message.seq
         return MenuContext(canWrite: app.store.canWrite, pinned: l.isPinned(t.chat, seq), saved: l.isSaved(t.chat, seq), selected: app.ui.selection.contains(seq),
-                           reactions: l.reactions(t.chat, seq).reduce(0) { $0 + $1.count }, mineReacted: !l.myReactions(t.chat, seq).isEmpty, now: Int(now.timeIntervalSince1970))
+                           reactions: l.reactions(t.chat, seq).reduce(0) { $0 + $1.count }, mineReacted: !l.myReactions(t.chat, seq).isEmpty, picked: TextPicker.live?.picked?.row == "m\(seq)", now: Int(now.timeIntervalSince1970))
     }
 
     static func run(_ a: MenuAction, _ t: MenuTarget, _ app: AppModel) {
         let m = t.message, chat = t.chat
         switch a {
         case .reply: app.reply(to: m, in: chat)
+        case .copyPicked: TextPicker.live?.copy()
         case .copyText: app.copy(m.plainText); app.toast("文字已复制")
         case .copyImage: copyImage(m, app)
         case .copyLink: if let u = MenuBuilder.links(m).first { app.copy(u); app.toast("链接已复制") }
@@ -186,7 +187,7 @@ import ChatCore
     }
 }
 
-/// 聊天区的快捷键：多选时 ⌘C 复制、Esc 退出多选；刚在本机删了消息时 ⌘Z 撤销（输入框里有字时 ⌘Z 归输入框）。
+/// 聊天区的快捷键：多选时 ⌘C 复制、Esc 退出多选；消息里选着字时 ⌘C 复制那段、Esc 取消；刚在本机删了消息时 ⌘Z 撤销（输入框里有字时 ⌘Z 归输入框）。
 /// 用本机按键监听：消息列表不拿键盘焦点，靠焦点的写法收不到
 @MainActor final class ChatKeys {
     private var monitor: Any?
@@ -198,7 +199,7 @@ import ChatCore
     }
     func detach() { if let m = monitor { NSEvent.removeMonitor(m) }; monitor = nil }
 
-    enum Move: Equatable { case copySelection, stopSelecting, undoHide, closePinList }
+    enum Move: Equatable { case copySelection, stopSelecting, undoHide, closePinList, copyPicked, clearPicked }
 
     /// 回 true = 这次按键归我们了，不再往下传
     static func handle(_ e: NSEvent, _ app: AppModel, chat: String) -> Bool {
@@ -206,19 +207,21 @@ import ChatCore
         // 同一次按键已经有一层处理掉了（比如菜单刚被这次 Esc 收起）：吞掉，不再多收一层，也不漏给搜索框
         if e.timestamp == center.handledKey { return true }
         // 菜单、面板、大图、资料页、合并转发面板、确认框开着时归它们管；别的窗口（弹出的面板）里的按键也不碰
-        guard e.timestamp != center.passedKey, ui.menu == nil, ui.sheet == nil, ui.viewer == nil, ui.profile == nil, RowPanelState.shared.stack.isEmpty, ConfirmCenter.shared.current == nil,
+        guard e.timestamp != center.passedKey, ui.menu == nil, ui.sheet == nil, ui.viewer == nil, ui.pages.isEmpty, RowPanelState.shared.stack.isEmpty, ConfirmCenter.shared.current == nil,
               ui.tab == .chats, app.store.selected == chat else { return false }
         if let w = e.window, w.sheetParent != nil || w.attachedSheet != nil || !w.canBecomeMain { return false }
         let field = e.window?.firstResponder as? NSTextView
         let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
         let move = decide(key: e.charactersIgnoringModifiers?.lowercased() ?? "", code: e.keyCode, command: flags == .command, plain: flags.isEmpty, typing: field != nil,
                           textPicked: (field?.selectedRange().length ?? 0) > 0, selecting: ui.selecting, canUndo: center.undo?.chat == chat, listOpen: center.pinList == chat,
-                          fieldEmpty: field.map { $0.string.isEmpty && !$0.hasMarkedText() } ?? true)
+                          fieldEmpty: field.map { $0.string.isEmpty && !$0.hasMarkedText() } ?? true, picked: TextPicker.live != nil, composing: field?.hasMarkedText() ?? false)
         switch move {
         case .copySelection: MenuActions.copySelection(chat, app)
         case .stopSelecting: ui.stopSelecting()
         case .undoHide: MenuActions.undoHide(app)
         case .closePinList: center.pinList = nil
+        case .copyPicked: TextPicker.live?.copy()
+        case .clearPicked: TextPicker.live?.clear()
         case nil: return false
         }
         // 记下「这次按键我处理了」：别的监听（全局的 Esc、搜索框）后收到时不要再收一层
@@ -226,9 +229,14 @@ import ChatCore
         return true
     }
     /// 这次按键该做什么。拆成纯函数好测
-    static func decide(key: String, code: UInt16, command: Bool, plain: Bool, typing: Bool, textPicked: Bool, selecting: Bool, canUndo: Bool, listOpen: Bool = false, fieldEmpty: Bool = false) -> Move? {
+    static func decide(key: String, code: UInt16, command: Bool, plain: Bool, typing: Bool, textPicked: Bool, selecting: Bool, canUndo: Bool, listOpen: Bool = false, fieldEmpty: Bool = false, picked: Bool = false, composing: Bool = false) -> Move? {
         // 展开的置顶列表先收
         if plain, code == 53, listOpen { return .closePinList }
+        // 消息里选着字：焦点一直在输入框里，所以输入框自己没选字时 ⌘C 复制的是消息里的那段。拼字时的 Esc 归输入法
+        if picked {
+            if command, key == "c", !textPicked { return .copyPicked }
+            if plain, code == 53, !composing { return .clearPicked }
+        }
         if selecting {
             // 在搜索框里选了一段字：复制的是那段字，不是选中的消息
             if command, key == "c", !textPicked { return .copySelection }

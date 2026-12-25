@@ -37,7 +37,6 @@ private typealias L = ChatListLogic
         x.data.folders = [.init(id: "f1", name: "重点", chats: ["c", "e", "不存在"])]
         func ids(_ f: String) -> [String] { L.arrange(groups, folder: f, x).map(\.id) }
         #expect(ids("all") == ["b", "c", "d", "a", "e"])
-        #expect(ids("unread") == ["b", "a", "e"])          // 手动标的未读也算
         #expect(ids("mentions") == ["e"])
         #expect(ids("groups") == ["b", "c", "a", "e"])
         #expect(ids("direct") == ["d"])
@@ -45,6 +44,9 @@ private typealias L = ChatListLogic
         #expect(ids("f1") == ["c", "e"])
         // 分组被删了、界面还停在它上面：当成「全部」
         #expect(ids("删掉的分组") == ids("all"))
+        // 以前有过「未读」分组，现在没有了：同样当成「全部」
+        #expect(ids("unread") == ids("all") && L.existing("unread", x.data) == "all" && L.existing("删掉的分组", x.data) == "all")
+        for f in ["all", "mentions", "groups", "direct", "archived", "f1"] { #expect(L.existing(f, x.data) == f) }
     }
 
     @Test func 归档的只在归档里出现() {
@@ -53,7 +55,7 @@ private typealias L = ChatListLogic
         x.data.folders = [.init(id: "f1", name: "重点", chats: ["b", "c"])]
         func ids(_ f: String) -> [String] { L.arrange(groups, folder: f, x).map(\.id) }
         #expect(ids("archived") == ["d", "b"])
-        for f in ["all", "unread", "mentions", "groups", "direct", "f1"] { #expect(!ids(f).contains("b") && !ids(f).contains("d"), "\(f)") }
+        for f in ["all", "mentions", "groups", "direct", "f1"] { #expect(!ids(f).contains("b") && !ids(f).contains("d"), "\(f)") }
         #expect(ids("f1") == ["c"])
     }
 
@@ -62,7 +64,8 @@ private typealias L = ChatListLogic
         x.data.mutedChats = ["e"]; x.data.folders = [.init(id: "f1", name: "x", chats: ["e"])]
         #expect(L.badge(groups, folder: "all", x).count == 2)
         #expect(L.badge(groups, folder: "all", x).muted == false)
-        #expect(L.badge(groups, folder: "unread", x).count == 2)
+        // 手动标的未读没有数字，也算进「全部」的角标
+        x.data.unreadMarks = ["a"]; #expect(L.badge(groups, folder: "all", x).count == 3); x.data.unreadMarks = []
         #expect(L.badge(groups, folder: "direct", x).count == 0 && !L.badge(groups, folder: "direct", x).muted)
         // 全是免打扰的：灰色
         #expect(L.badge(groups, folder: "f1", x) == (1, true))
@@ -73,8 +76,8 @@ private typealias L = ChatListLogic
 
     @Test func 标题跟着分组走() {
         var d = LocalData(); d.folders = [.init(id: "f1", name: "重点")]
-        #expect(L.title("all", d) == "聊天" && L.title("unread", d) == "未读" && L.title("mentions", d) == "@我" && L.title("f1", d) == "重点" && L.title("没有", d) == "聊天")
-        #expect(L.builtins.map(\.id) == ["all", "unread", "mentions", "groups", "direct", "archived"])
+        #expect(L.title("all", d) == "聊天" && L.title("unread", d) == "聊天" && L.title("mentions", d) == "@我" && L.title("f1", d) == "重点" && L.title("没有", d) == "聊天")
+        #expect(L.builtins.map(\.id) == ["all", "mentions", "groups", "direct", "archived"])
     }
 
     @Test func 上下键换会话() {
@@ -346,5 +349,25 @@ private typealias L = ChatListLogic
         }
         // 算法本身：白底上白字是 1，黑底上白字是 21
         #expect(abs(ChatListStyle.whiteContrast(0xffffff) - 1) < 0.01 && abs(ChatListStyle.whiteContrast(0x000000) - 21) < 0.01)
+    }
+}
+
+@Suite struct 会话列表标题栏 {
+    typealias H = ChatListHeaderLayout
+    @Test func 标题居中_放不下才让开按钮() {
+        // 短的：正中间
+        #expect(H.titleX(total: 316, lead: 32, trail: 90, title: 30) == 143)
+        // 长的：居中会压到右边的按钮，往左挪到刚好不压；再长也不压左边的按钮
+        for w in stride(from: CGFloat(30), through: H.room(total: 316, lead: 32, trail: 90), by: 5) {
+            let x = H.titleX(total: 316, lead: 32, trail: 90, title: w)
+            #expect(x >= H.side + 32 + H.gap && x + w <= 316 - H.side - 90 - H.gap, "\(w)")
+        }
+        #expect(H.room(total: 316, lead: 32, trail: 90) == 166 && H.room(total: 60, lead: 32, trail: 90) == 0)
+        // 分组放在上面时顶到窗口左上角：按钮和标题都让开红黄绿（占到 69）
+        #expect(H.clear > 72)
+        for w in stride(from: CGFloat(30), through: H.room(total: 316, lead: 32, trail: 90, start: H.clear), by: 5) {
+            let x = H.titleX(total: 316, lead: 32, trail: 90, title: w, start: H.clear)
+            #expect(x >= H.clear + 32 + H.gap && x + w <= 316 - H.side - 90 - H.gap + 0.01)
+        }
     }
 }

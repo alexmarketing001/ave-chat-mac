@@ -65,6 +65,7 @@ public struct AppHooks: ViewModifier {
         guard self.app !== app else { return }
         self.app = app
         SettingsActions.dropDemoWrites(app)
+        CopyMenu.shared.watch()
         // 注意不能写成 self?.key(e) ?? e：key 回 nil 的意思是「这一下用掉了」，那样写会又把按键放回去，
         // 结果是这里收了一层，按键还接着传给别的监听和输入框（一次 Esc 收两层、盖着东西时回车照样发出去，都是这么来的）
         if monitor == nil { monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in guard let self else { return e }; return self.key(e) } }
@@ -115,14 +116,18 @@ public struct AppHooks: ViewModifier {
         if ConfirmCenter.shared.current != nil { MenuCenter.shared.handledKey = e.timestamp; ConfirmCenter.shared.cancel(); return nil }
         let ui = app.ui
         // 合并转发、刷屏折叠的面板盖在聊天上：这一下归它（它自己接 Esc），不越过它去收后面的多选、群内搜索
-        if ui.menu == nil, ui.profile == nil, ui.viewer == nil, !RowPanelState.shared.stack.isEmpty { return e }
+        if ui.menu == nil, ui.pages.isEmpty, ui.viewer == nil, !RowPanelState.shared.stack.isEmpty { return e }
         // 置顶消息的下拉列表开着：先归它（聊天区自己的监听会收），不越过它去退出多选
-        if ui.menu == nil, ui.profile == nil, ui.viewer == nil, MenuCenter.shared.pinList != nil { return e }
+        if ui.menu == nil, ui.pages.isEmpty, ui.viewer == nil, MenuCenter.shared.pinList != nil { return e }
+        // 消息里选着字：也先归聊天区的监听（它清掉选中），不越过它去收群内搜索
+        if ui.menu == nil, ui.pages.isEmpty, ui.viewer == nil, TextPicker.live != nil { return e }
+        // 整页盖着、正在左边的搜索框里打字：先归搜索框（清空），再按一次才退整页
+        if ui.menu == nil, ui.viewer == nil, !ui.pages.isEmpty, PageFocus.typingBeside(w) { return e }
         // 不在聊天页时，聊天页里的多选、群内搜索看不见，不算可收的层
         let inChat = ui.tab == .chats
-        guard let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: ui.profile != nil, viewer: ui.viewer != nil, selecting: inChat && ui.selecting, chatSearch: inChat && ui.chatSearch != nil, typing: text != nil) else {
+        guard let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: !ui.pages.isEmpty, viewer: ui.viewer != nil, selecting: inChat && ui.selecting, chatSearch: inChat && ui.chatSearch != nil, typing: text != nil) else {
             // 别的层都没开：窗口窄、群资料是盖在聊天区上的摆法时，Esc 收起它
-            let room = (w.contentView?.bounds.width ?? 0) - AppShell.railWidth - AppShell.listWidth - 1
+            let room = (w.contentView?.bounds.width ?? 0) - AppShell.rail(app) - AppShell.listWidth - 1
             if inChat, ui.inspector, !AppShell.inspectorBeside(room), text?.hasMarkedText() != true { MenuCenter.shared.handledKey = e.timestamp; ui.inspector = false; return nil }
             return e
         }
@@ -141,7 +146,7 @@ public struct AppHooks: ViewModifier {
         if text?.hasMarkedText() == true { return e }
         let ui = app.ui
         // 单行的框（搜索框、资料页里的备注）用的是 field editor，回车是它们自己的事，放行
-        switch SettingsLogic.enterMove(confirm: ConfirmCenter.shared.current != nil, covered: ui.profile != nil || ui.viewer != nil || !RowPanelState.shared.stack.isEmpty,
+        switch SettingsLogic.enterMove(confirm: ConfirmCenter.shared.current != nil, covered: !ui.pages.isEmpty || ui.viewer != nil || !RowPanelState.shared.stack.isEmpty,
                                        composing: text.map { !$0.isFieldEditor } ?? false, plain: e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty) {
         case .accept: ConfirmCenter.shared.accept(); return nil
         case .swallow: return nil

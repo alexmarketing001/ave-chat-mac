@@ -216,6 +216,39 @@ import Testing
         t.of = ["m58": 295]; d.update(rows(60), toEnd: 0, extra: extra(t))
         #expect(d.atBottom && abs(d.table.rect(ofRow: 61).maxY + MessageTableDriver.foot - d.scroll.contentView.bounds.maxY) < 1); _ = w
     }
+    // ---- 列表底下被输入区盖住一截（输入框最高能到半屏） ----
+    /// 顶上让出 top、底下让出 bottom 的列表；行高 40，tall 里的另加
+    private func covered(_ top: CGFloat, _ bottom: CGFloat, _ n: Int = 60) -> [Row] { Array(rows(n, top: top).dropLast()) + [ConversationLayout.gap(.bottom, bottom)] }
+    private func end(_ d: MessageTableDriver) -> CGFloat { d.table.rect(ofRow: d.rows.count).maxY - d.scroll.contentView.bounds.maxY }
+    @Test func 跳到某一条_放在没被盖住的那一块中间() {
+        for bottom: CGFloat in [54, 200, 260] {
+            let d = MessageTableDriver(), w = window(), t = Tall(); t.of = ["m20": 20, "m40": 400]; grown(d, w, t)
+            d.update(covered(60, bottom), toEnd: 0, extra: extra(t)); w.contentView!.layoutSubtreeIfNeeded()
+            let h = d.scroll.contentView.bounds.height
+            d.jump(to: "m20", tick: 1)
+            #expect(abs(y(d, 20) + 30 - (60 + h - bottom) / 2) < 1, "底下盖住 \(bottom)：在露出来的那块正中")
+            // 比露出来的那块还高：从头看起，上沿贴着顶栏下沿
+            d.jump(to: "m40", tick: 2); #expect(abs(y(d, 40) - 60) < 1, "底下盖住 \(bottom)"); _ = w
+        }
+    }
+    @Test func 刚跳过来_输入框长高时贴底的还是贴底() {
+        let d = MessageTableDriver(), w = window(), t = Tall(); grown(d, w, t)
+        d.update(covered(60, 54), toEnd: 0, extra: extra(t)); w.contentView!.layoutSubtreeIfNeeded()
+        d.jump(to: "m59", tick: 1); #expect(d.atBottom && d.aimedAt == "m59")
+        for bottom: CGFloat in [71, 200, 88, 54] { d.update(covered(60, bottom), toEnd: 0, extra: extra(t)); #expect(d.atBottom && abs(end(d)) < 1, "盖住 \(bottom)") }
+        // 没贴底的：看着的不动
+        d.jump(to: "m20", tick: 2); let before = y(d, 20)
+        d.update(covered(60, 200), toEnd: 0, extra: extra(t)); #expect(abs(y(d, 20) - before) < 1 && !d.atBottom); _ = w
+    }
+    @Test func 往上翻着时末尾来了很高的一条_最底在哪当场就准() {
+        // 新的一行在屏幕外面，表格先拿平均高度顶着：「回到最新」的终点会算短，滚到那里停一下再猛地跳到底
+        let d = MessageTableDriver(), w = window(), t = Tall(); t.of = ["m61": 380]; grown(d, w, t)
+        d.update(covered(60, 260), toEnd: 0, extra: extra(t)); w.contentView!.layoutSubtreeIfNeeded()
+        d.scroll.contentView.scroll(to: NSPoint(x: 0, y: 1200)); d.scroll.reflectScrolledClipView(d.scroll.contentView); #expect(!d.atBottom)
+        d.update(covered(60, 260, 61), toEnd: 0, extra: extra(t)); d.update(covered(60, 54, 61), toEnd: 0, extra: extra(t))
+        let real = (0...d.rows.count).reduce(CGFloat(0)) { $0 + d.tableView(d.table, heightOfRow: $1) }
+        #expect(abs(d.table.rect(ofRow: d.rows.count).maxY - real) < 1); _ = w
+    }
     @Test func 一下变很多行时整个重画_少的只动那几行() {
         let d = MessageTableDriver(), w = window(), t = Tall(); grown(d, w, t)
         d.update(rows(200), toEnd: 0, extra: extra(t)); w.contentView!.layoutSubtreeIfNeeded(); d.table.layoutSubtreeIfNeeded()

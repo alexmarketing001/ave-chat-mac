@@ -5,12 +5,16 @@ import Observation
 /// 界面上凡是用到这里的地方都要标「仅本机」：别人看不到，换一台电脑也没有。
 public struct LocalData: Codable, Equatable, Sendable {
     public struct Folder: Codable, Equatable, Identifiable, Sendable {
-        public var id: String, name: String, icon: String, chats: [String]
-        public init(id: String = UUID().uuidString, name: String, icon: String = "folder", chats: [String] = []) { self.id = id; self.name = name; self.icon = icon; self.chats = chats }
+        /// 里面有哪些会话是怎么定的：chats 手选；unread 按「有没有没看过的新消息」现算，不存名单
+        public enum Kind: String, Codable, Sendable { case chats, unread }
+        public var id: String, name: String, icon: String, chats: [String], kind: Kind
+        public init(id: String = UUID().uuidString, name: String, icon: String = "folder", chats: [String] = [], kind: Kind = .chats) { self.id = id; self.name = name; self.icon = icon; self.chats = chats; self.kind = kind }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
             icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "folder"; chats = try c.decodeIfPresent([String].self, forKey: .chats) ?? []
+            // 旧文件没有这一项；以后的版本写了这里不认识的种类：都当成手选的，不能让整份数据读不出来
+            kind = Kind(rawValue: try c.decodeIfPresent(String.self, forKey: .kind) ?? "") ?? .chats
         }
     }
     public struct Saved: Codable, Equatable, Identifiable, Sendable { public var id: String { "\(chat)#\(seq)" }; public var chat: String, seq: Int, name: String, text: String, at: Int; public init(chat: String, seq: Int, name: String, text: String, at: Int) { self.chat = chat; self.seq = seq; self.name = name; self.text = text; self.at = at } }

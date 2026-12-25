@@ -62,7 +62,7 @@ struct PersonPage: View {
                     if groups.isEmpty { Text("还没有见到和 TA 共同的群").font(.system(size: 13.5)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).frame(height: 52) }
                     ForEach(Array(groups.enumerated()), id: \.element.group.id) { i, it in
                         if i > 0 { CardLine(inset: 62) }
-                        CardRow(height: 54, action: { app.ui.profile = nil; app.open(it.group.id) }) {
+                        CardRow(height: 54, action: { app.open(it.group.id) }) {
                             Avatar(name: it.group.name, key: it.group.id, path: store.mediaPath(it.group.avatarURL), size: 36)
                             Text(it.group.name).font(.system(size: 14)).foregroundStyle(Theme.text).lineLimit(1)
                             Spacer(minLength: 8)
@@ -76,8 +76,7 @@ struct PersonPage: View {
         .scrollIndicators(.never)
         .overlay(alignment: .topLeading) {
             if let back {
-                Button(action: back) { Image(systemName: "chevron.left").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(width: 36, height: 36).background(Theme.card, in: .circle).shadow(color: .black.opacity(0.09), radius: 8, y: 2).contentShape(.circle) }
-                    .buttonStyle(.plain).help("返回（Esc）").accessibilityLabel("返回").padding(.leading, 14).padding(.top, 12)
+                PageBack(action: back)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.page)
