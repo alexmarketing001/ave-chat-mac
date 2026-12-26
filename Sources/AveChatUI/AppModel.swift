@@ -279,18 +279,18 @@ public enum CoverPage: Hashable, Sendable {
         lock = Self.makeLock(settings, probing: probing)
         let made = Self.make(demo: demo, memoryOnly: probing)
         store = made.0; local = made.1; loader = made.2; self.demo = demo
-        // 截图检查时 AVE_CHAT_PREVIEW=live：聊天还是演示数据，链接和代币卡片去取真的（出介绍图用）
+        // 截图检查时 AVE_CHAT_PREVIEW=live：聊天还是演示数据，推文和网页去取真的（出介绍图用；代币要登录后由服务器代查，这里没有）
         let fake = demo && !(probing && env["AVE_CHAT_PREVIEW"] == "live")
-        previews = PreviewStore(source: PreviewSources.make(demo: fake), settings: settings, hasKey: PreviewSources.hasKey(demo: fake))
+        previews = PreviewStore(source: PreviewSources.make(demo: fake, api: made.0.api), settings: settings)
         if !probing {
             previews.watch()
             // 看到哪了、草稿都是晚一会儿才写的：退出时把没写的补上。草稿退到后台时也写一次
             NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.flush() } }
             NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.store.draftBox?.flush() } }
         }
-        // 换数据源、退出登录、登录过期都会走 ui.reset：取到的预览是上一套的，一起清掉，key 也重新读一次
+        // 换数据源、退出登录、登录过期都会走 ui.reset：取到的预览是上一套的，一起清掉
         // 小窗里还放着的视频也是上一套的
-        ui.onReset = { [weak self] in FloatingVideo.shared.end(); if let self { ForwardLater.shared.left(self) }; if let self { self.previews.reset(PreviewSources.make(demo: self.demo), hasKey: PreviewSources.hasKey(demo: self.demo)) } }
+        ui.onReset = { [weak self] in FloatingVideo.shared.end(); if let self { ForwardLater.shared.left(self) }; if let self { self.previews.reset(PreviewSources.make(demo: self.demo, api: self.store.api)) } }
         // 语音的倍速接着上次的
         VoicePlayer.shared.remember(in: settings)
         ui.frame.load(settings)

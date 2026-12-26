@@ -106,7 +106,7 @@ import ChatCore
             let p = arg.split(separator: ",").map(String.init), n = max(1, Int(p.count > 1 ? p[1] : "") ?? 1)
             let found = store.selected.flatMap { store.conversations[$0]?.messages }?.compactMap { PreviewPick.target($0) } ?? []
             guard let sample = PreviewSamples.make(p.first ?? ""), found.count >= n else { print("PROBE preview：没有「\(arg)」这张，或者没有这么多条带链接的消息（\(found.count) 条）。能用的名字：\(PreviewSamples.names.joined(separator: " "))"); return }
-            if !app.previews.sampled { app.previews.serve(PreviewSamples(base: PreviewSources.make(demo: true))) }
+            if !app.previews.sampled { app.previews.serve(PreviewSamples(base: DemoPreviews())) }
             app.previews.stage(found[found.count - n], sample, at: Date() - PreviewSamples.age(p[0])); await pause(0.6)
         case "send": if app.realShots { print("PROBE 真实账号出截图：不发消息") } else if let id = store.selected { store.drafts[id] = arg; await store.send() }
         // menu:序号 或 menu:last / menu:mine → 在那条消息上打开右键菜单（位置固定在窗口中间偏右；要真实位置用 rclick）

@@ -216,19 +216,37 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         t += 61; p.look(pair); #expect(p.current(pair) == page); await until { p.current(pair) == coin }
         #expect(p.card(pair)?.preview == .token(info()) && p.card(pair)?.at == t && p.layout(pair) == p.layout(coin))
     }
-    @Test func 关着代币或者没有key_直接用链接() async {
-        let s = FakeSource { t, _ in if case let .page(u) = t { return .found(.page(PageInfo(url: u))) }; return .found(.token(info())) }, set = AppSettings(nil)
-        var has = false, reads = 0
-        let p = PreviewStore(source: s, settings: set, hasKey: { reads += 1; return has }); p.hold = 1; var t = Date(); p.now = { t }
+    @Test func 代币连着两次没取到_先显示后面的链接() async {
+        let s = FakeSource { t, n in if case let .page(u) = t { return .found(.page(PageInfo(url: u))) }; return n == 3 ? .found(.token(info())) : .failed }, p = store(s); p.hold = 1; var t = Date(); p.now = { t }
         let pair = [coin, page]
-        #expect(p.keyMissing && p.current(pair) == page && p.current([coin]) == nil); p.look(pair); p.want(coin); await until { p.card(pair) != nil }
+        p.look(pair); await until { s.asked.count == 1 && p.idle }; try? await Task.sleep(for: .milliseconds(20)); #expect(p.current(pair) == coin && p.card(pair) == nil, "只失败一次：再等等")
+        t += 61; p.look(pair); await until { p.current(pair) == page }; #expect(s.asked == [coin, coin])
+        p.look(pair); await until { p.card(pair) != nil }; #expect(p.layout(pair) == p.layout(page))
+        // 后面照样再试，取到了换回代币
+        t += 61; p.look(pair); await until { p.current(pair) == coin }; #expect(p.card(pair)?.preview == .token(info()) && p.layout(pair) == p.layout(coin))
+        // 取到过的，后来刷新失败多少次都不让位
+        for n in 4...6 { t += 200; p.look(pair); await until { s.asked.filter { $0 == coin }.count == n && p.idle }; #expect(p.current(pair) == coin && p.found(coin) != nil) }
+    }
+    /// 单写一个合约地址的消息：没取到、或者还没收录时重画过一次，后来取到了也要再叫它重画
+    @Test func 后来才取到的_行会跟着重画() async {
+        final class Flag: @unchecked Sendable { private let l = NSLock(); private var v = false; func set() { l.withLock { v = true } }; var on: Bool { l.withLock { v } } }
+        for miss in [PreviewResult.failed, .nothing] {
+            let s = FakeSource { _, n in n <= 2 ? miss : .found(.token(info())) }, p = store(s); p.hold = 1; var t = Date(); p.now = { t }
+            for n in 1...2 { p.look([coin]); await until { s.asked.count == n && p.idle }; try? await Task.sleep(for: .milliseconds(20)); t += 400 }
+            #expect(p.current([coin]) == nil)
+            let told = Flag(); withObservationTracking { #expect(p.card([coin]) == nil) } onChange: { told.set() }
+            p.look([coin]); await until { p.found(coin) != nil }; #expect(told.on, "\(miss)")
+        }
+    }
+    @Test func 关着代币_直接用链接() async {
+        let s = FakeSource { t, _ in if case let .page(u) = t { return .found(.page(PageInfo(url: u))) }; return .found(.token(info())) }, set = AppSettings(nil)
+        set.setFlag(PreviewStore.tokenFlag, false)
+        let p = PreviewStore(source: s, settings: set); p.hold = 1
+        let pair = [coin, page]
+        #expect(p.current(pair) == page && p.current([coin]) == nil); p.look(pair); p.want(coin); await until { p.card(pair) != nil }
         #expect(s.asked == [page] && p.layout(pair) == p.layout(page))
-        for _ in 0..<50 { p.look(pair); _ = p.layout(pair) }; #expect(reads <= 2, "不能每行都去读文件：读了 \(reads) 次")
-        // 放好了 key：过一会儿自己发现，不用重开
-        has = true; t += PreviewStore.keyEvery + 1; p.look(pair); await until { p.found(coin) != nil }
-        #expect(!p.keyMissing && p.card(pair)?.preview == .token(info()))
+        set.setFlag(PreviewStore.tokenFlag, true); p.look(pair); await until { p.found(coin) != nil }; #expect(p.card(pair)?.preview == .token(info()))
         set.setFlag(PreviewStore.tokenFlag, false); #expect(p.current(pair) == page && p.layout(pair) == p.layout(page))
-        p.reset(s, hasKey: { false }); #expect(p.keyMissing)
     }
     @Test func 窗口看不见时不取_不在前台时只取没取过的() async {
         let s = FakeSource { _, _ in .found(.token(info())) }, p = store(s); var t = Date(), sight = PreviewStore.Sight.hidden
@@ -258,13 +276,9 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         let app = AppModel(); app.previews.stage(coin, .token(info())); #expect(app.previews.any)
         app.ui.reset(); #expect(!app.previews.any && app.previews.found(coin) == nil)
     }
-    @Test func key从文件读() throws {
-        let f = FileManager.default.temporaryDirectory.appendingPathComponent("AveChatTest-\(UUID().uuidString).key")
-        #expect(PreviewSources.savedKey(f) == nil, "没有这个文件")
-        defer { try? FileManager.default.removeItem(at: f) }
-        try " example-key\n".write(to: f, atomically: true, encoding: .utf8); #expect(PreviewSources.savedKey(f) == "example-key")
-        try "\n".write(to: f, atomically: true, encoding: .utf8); #expect(PreviewSources.savedKey(f) == nil)
-        #expect(PreviewSources.make(demo: true, key: { nil }) is DemoPreviews && PreviewSources.make(demo: false, key: { nil }) is LivePreviews)
+    @Test func 演示数据不联网() {
+        let api = ChatAPI(base: .production)
+        #expect(PreviewSources.make(demo: true, api: api) is DemoPreviews && PreviewSources.make(demo: false, api: api) is LivePreviews)
     }
     @Test func 图片缩到要画的两倍() async {
         let s = PreviewSamples(base: DemoPreviews()), d = await s.image("sample:pic")!
@@ -345,7 +359,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         #expect(AppModel.clicks(mouse(1)) == 1 && AppModel.clicks(mouse(2)) == 2 && AppModel.clicks(key) == 0 && AppModel.clicks(nil) == 0, "键盘事件不能去读点了几下")
     }
     @Test func 设置里的说明() {
-        #expect(!PrivacyPage.tokenNote(keyMissing: false).contains("key") && PrivacyPage.tokenNote(keyMissing: true).hasSuffix("本机没有配置数据 key，暂时不会显示。"))
+        #expect(PrivacyPage.tokenNote.contains("mkt.ave.ai 代查") && !PrivacyPage.tokenNote.contains("key"))
         for w in ["FxTwitter", "直接问 X", "头像和图片直接从 X 取", "网络地址"] { #expect(PrivacyPage.linkNote.contains(w)) }
     }
     @Test func 涨跌地址链名() {

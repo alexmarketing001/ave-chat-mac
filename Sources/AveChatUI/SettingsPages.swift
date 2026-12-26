@@ -139,7 +139,7 @@ struct NotificationsPage: View {
 // ---- 隐私与安全 ----
 struct PrivacyPage: View {
     @Environment(AppModel.self) private var app
-    static func tokenNote(keyMissing: Bool) -> String { "消息里有合约地址时，在下面显示这个代币的价格、市值、流动性。数据来自 Ave，代币图标从它所在的网站直接取。" + (keyMissing ? "本机没有配置数据 key，暂时不会显示。" : "") }
+    static let tokenNote = "消息里有合约地址时，在下面显示这个代币的价格、市值、流动性。数据来自 Ave，由 mkt.ave.ai 代查；代币图标从它所在的网站直接取。"
     static let linkNote = "消息里有推文、网页链接时，在下面显示内容。推文内容经 FxTwitter 这个公开服务取，取不到时直接问 X；头像和图片直接从 X 取；网页由这台电脑直接去取。这些网站都会看到你的网络地址。"
     var body: some View {
         let set = app.settings, store = app.store
@@ -161,7 +161,7 @@ struct PrivacyPage: View {
             }
             PassLockSection()
             SettingsSection(title: "链接预览", footer: "关掉就不再去取，已经显示的卡片马上收起。") {
-                SettingsToggle(title: "代币卡片", detail: Self.tokenNote(keyMissing: app.previews.keyMissing), isOn: tokens)
+                SettingsToggle(title: "代币卡片", detail: Self.tokenNote, isOn: tokens)
                 SettingsToggle(title: "链接预览", detail: Self.linkNote, isOn: links)
             }
             SettingsSection(title: "登录") {
@@ -174,7 +174,7 @@ struct PrivacyPage: View {
                 SettingsRow(title: "保存的位置", detail: "~/Library/Application Support/AveChat") { PushButton(title: "在访达里显示", height: 26) { SettingsActions.revealLocalFolder(app) } }
                 SettingsValue(title: "里面有什么", detail: "置顶、免打扰、分组、表情回应、置顶消息、收藏、备注名、常用话术。这些功能接口里没有，只存在这台电脑上，别人看不到。", value: "去清理", chevron: true) { app.ui.settingsPage = "data" }
             }
-        }.onAppear { app.previews.checkKey() }
+        }
     }
 }
 

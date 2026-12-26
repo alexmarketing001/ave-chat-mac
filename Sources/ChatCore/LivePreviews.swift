@@ -1,18 +1,18 @@
 import Foundation
 import ImageIO
 
-/// 正式的预览来源：代币问 Ave Data API，推文问 fxtwitter（取不到退回 X 官方的嵌入接口），别的直接取网页。
+/// 正式的预览来源：代币问自己的服务器（它再去查 Ave 的数据），推文问 fxtwitter（取不到退回 X 官方的嵌入接口），别的直接取网页。
 /// 取回来的字全是别人写的，进界面之前统一去掉控制字符、方向控制符，再截短
 public final class LivePreviews: PreviewSource, @unchecked Sendable {
-    private let key: @Sendable () -> String?
+    private let api: ChatAPI
     private let net: SafeFetch
-    /// Ave Data API 每秒最多 20 次、按次计费，一个代币要问 3 次：同时最多查 3 个。网页、图片也别一窝蜂
+    /// 都别一窝蜂地去取
     private let tokenGate = Gate(3), pageGate = Gate(6), imageGate = Gate(6)
     private let previews = Flights<PreviewTarget, PreviewResult>(), images = Flights<String, Data?>()
 
-    /// key：Ave Data API 的 key，每次要用时现问（设置里可能刚改过）；回 nil 或空串就不查代币。protocols：测试用的假网络
-    public convenience init(key: @escaping @Sendable () -> String?, protocols: [AnyClass] = []) { self.init(key: key, net: SafeFetch(protocols: protocols)) }
-    init(key: @escaping @Sendable () -> String?, net: SafeFetch) { self.key = key; self.net = net }
+    /// api：聊天用的那一个，登录状态跟着它走。protocols：测试用的假网络
+    public convenience init(api: ChatAPI, protocols: [AnyClass] = []) { self.init(api: api, net: SafeFetch(protocols: protocols)) }
+    init(api: ChatAPI, net: SafeFetch) { self.api = api; self.net = net }
 
     public func preview(_ t: PreviewTarget) async -> PreviewResult {
         // EVM 地址大小写写法不同也是同一个
@@ -66,36 +66,20 @@ public final class LivePreviews: PreviewSource, @unchecked Sendable {
 
     // ---- 取 JSON ----
     /// 只认 200 和 JSON 对象；不跟跳转（这几个接口都不跳，跳了就不是我们要的东西了）
-    private func json(_ s: String, headers: [String: String] = [:], max: Int = 2 << 20) async -> (status: Int, json: JSONValue)? {
-        guard let u = URL(string: s), let r = try? await net.get(u, agent: Self.appAgent, accept: "application/json", headers: headers, follow: false, limit: .fail(max)) else { return nil }
+    private func json(_ s: String) async -> (status: Int, json: JSONValue)? {
+        guard let u = URL(string: s), let r = try? await net.get(u, agent: Self.appAgent, accept: "application/json", follow: false, limit: .fail(2 << 20)) else { return nil }
         return (r.status, r.status == 200 ? (try? JSONValue(data: r.data)) ?? .null : .null)
     }
 
     // ---- 代币 ----
-    private static let aveBase = "https://prod.ave-api.com/v2"
-    /// key 只放在这一个请求头里，只发给上面这个主机（json 不跟跳转）；出错也只回「没取到」，不带任何内容
-    private func ave(_ path: String, _ key: String) async -> JSONValue? {
-        guard let r = await json(Self.aveBase + path, headers: ["X-API-KEY": key], max: 4 << 20), r.status == 200, r.json["status"].int == 1 else { return nil }
-        return r.json["data"]
-    }
+    /// 三路（搜索、详情、合约检测）由服务器查好拼成一份，还没收录的回 hit: null。没登录、查得太快、服务器没连上都算「没取到」，过一会儿再问
     private func token(_ address: String, _ chain: String?) async -> PreviewResult {
         guard PreviewTarget.isEVM(address) || PreviewTarget.isBase58(address) else { return .nothing }
-        guard let key = key()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty, key.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return .failed }
-        guard let found = await ave("/tokens?keyword=\(address)&limit=20", key) else { return .failed }
-        guard let hit = Self.pick(found.list, address: address, chain: chain) else { return .nothing }
-        let at = "\(ChatAPI.encode(hit["token"].text))-\(ChatAPI.encode(hit["chain"].text))"
-        // 这两个缺了只是少几行字，不影响出卡片；缺了哪个记在卡片里
-        async let detail = ave("/tokens/\(at)", key)
-        async let contract = ave("/contracts/\(at)", key)
-        return .found(.token(Self.tokenInfo(hit, detail: await detail, contract: await contract)))
-    }
-    /// 搜索会带回名字像的别的币：只要地址一模一样的。同一个 EVM 地址在几条链上都有时，选 24 小时成交额最大的——
-    /// 别的链上多半是照抄地址的空壳，成交额接近 0
-    static func pick(_ list: [JSONValue], address: String, chain: String?) -> JSONValue? {
-        let evm = PreviewTarget.isEVM(address)
-        let same = list.filter { let t = $0["token"].text; return !$0["chain"].text.isEmpty && (evm ? t.lowercased() == address.lowercased() : t == address) && (chain == nil || $0["chain"].text.lowercased() == chain!.lowercased()) }
-        func rank(_ j: JSONValue) -> (Double, Double) { (amount(j["tx_volume_u_24h"]) ?? -1, positive(j["market_cap"]) ?? -1) }
-        return same.max { rank($0) < rank($1) }
+        guard let j = try? await api.tokenCard(address, chain: chain), j["ok"].bool else { return .failed }
+        let hit = j["hit"]
+        guard hit.isObject else { return .nothing }
+        // 详情、合约缺了只是少几行字，不影响出卡片；缺了哪个记在卡片里
+        return .found(.token(Self.tokenInfo(hit, detail: j["detail"], contract: j["contract"])))
     }
     /// detail、contract：nil 或者不是一个对象 = 这一路没取到
     static func tokenInfo(_ hit: JSONValue, detail: JSONValue?, contract: JSONValue?) -> TokenInfo {

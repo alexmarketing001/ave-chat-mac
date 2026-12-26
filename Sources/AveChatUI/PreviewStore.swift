@@ -67,14 +67,16 @@ import ChatCore
     static let again: [TimeInterval] = [60, 300, 1800, 1800]
     /// 价格过了这么久还没刷新成功，就标成旧价
     static let oldAfter: TimeInterval = 300
-    /// 有没有查代币的 key 隔多久看一次
-    static let keyEvery: TimeInterval = 30
     static let tokenFlag = "previewTokens", linkFlag = "previewLinks"
 
     private struct Item {
         var found: LinkPreview?
         /// 确定没有；连着说了几次没有
         var nothing = false, nones = 0
+        /// 一次都没取到过，连着失败了几次
+        var fails = 0
+        /// 先看后面的候选：确定没有，或者连着两次没取到（服务器忙、没连上）。后一种照样会再试，取到了再换回来
+        var skipped: Bool { nothing || found == nil && fails >= 2 }
         /// 手里的数是什么时候取到的
         var at: Date
         /// 什么时候可以再问；nil = 不再问
@@ -83,12 +85,10 @@ import ChatCore
     }
     private var contents = 0
     private var layouts = 0
-    /// 某个候选「确定没有」了（或者又有了）：有后备候选的行才看它，别的行不用跟着动
+    /// 某个候选让给后面的了（或者又有了）：有后备候选的行才看它，别的行不用跟着动
     private var settled = 0
     /// 应用回到前台、窗口重新看得见时加一：屏幕上的行马上补要一次
     private(set) var wake = 0
-    /// 有没有查代币的 key。没有就当没有代币这个候选，直接看后面的链接。不在画的时候现查：查出来不一样时行高也得一起重新量
-    private var keyed = true
     @ObservationIgnored private var items: [PreviewTarget: Item] = [:]
     @ObservationIgnored private var running: Set<PreviewTarget> = []
     /// 排队的：后来的先取（刚滚到的那几行才是现在要看的）
@@ -105,8 +105,6 @@ import ChatCore
     @ObservationIgnored var hold = 120
     /// 现在几点。测试里换成假的
     @ObservationIgnored var now: () -> Date = { Date() }
-    @ObservationIgnored private var hasKey: () -> Bool
-    @ObservationIgnored private var keyAt: Date?
     /// 窗口被挡住或收起来了 / 看得见但应用不在前台 / 就在前台
     enum Sight: Int { case hidden, behind, front }
     @ObservationIgnored var sight: () -> Sight = { .front }
@@ -114,26 +112,14 @@ import ChatCore
     /// 屏幕上的行隔多久来要一次（旧没旧、该不该重试由 want 判断）
     @ObservationIgnored var every: Duration = .seconds(45)
 
-    init(source: PreviewSource, settings: AppSettings, hasKey: @escaping () -> Bool = { true }) { self.source = source; self.settings = settings; self.hasKey = hasKey; images = PreviewImages(source); checkKey(force: true) }
+    init(source: PreviewSource, settings: AppSettings) { self.source = source; self.settings = settings; images = PreviewImages(source) }
 
     /// 从头来：换数据源、退出登录后调
-    func reset(_ s: PreviewSource, hasKey: (() -> Bool)? = nil) {
+    func reset(_ s: PreviewSource) {
         round += 1; source = s; images = PreviewImages(s)
         items = [:]; running = []; queue = []; arrived = []; flushing = false
-        if let hasKey { self.hasKey = hasKey }
-        checkKey(force: true)
         contents += 1; layouts += 1
     }
-    /// 再看一眼有没有 key（要读文件，所以隔一阵才看一次）。刚放好、刚拿走时卡片会出来或收起，行高跟着重新量
-    func checkKey(force: Bool = false) {
-        if !force, let k = keyAt, abs(now().timeIntervalSince(k)) < Self.keyEvery { return }
-        keyAt = now()
-        let has = hasKey()
-        if has != keyed { keyed = has; contents += 1; layouts += 1 }
-    }
-    /// 本机没有查代币的 key（设置页写一句说明）
-    var keyMissing: Bool { !keyed }
-
     /// 盯着应用在不在前台、窗口看不看得见。正式打开时调；截图检查和测试里窗口常被别的挡着，不盯
     func watch() {
         sight = { Self.appSight() }
@@ -150,14 +136,15 @@ import ChatCore
     /// 设置里这一类开着没有
     func on(_ t: PreviewTarget) -> Bool { if case .token = t { return settings.flag(Self.tokenFlag, true) }; return settings.flag(Self.linkFlag, true) }
 
-    /// 这个目标现在用得上：开着，代币还得有 key
-    private func usable(_ t: PreviewTarget) -> Bool { guard on(t) else { return false }; if case .token = t { return keyed }; return true }
-    /// 几个候选里现在轮到哪个：前一个确定没有才看下一个（没取到的不算，过一阵会再试）。
+    /// 几个候选里现在轮到哪个：前一个确定没有、或者连着两次没取到，才看下一个。
     /// 画卡片、量行高、去要预览都从这里走，三处才不会对不上
-    func current(_ c: [PreviewTarget]) -> PreviewTarget? { if c.count > 1 { _ = settled }; return c.first { usable($0) && items[$0]?.nothing != true } }
+    func current(_ c: [PreviewTarget]) -> PreviewTarget? { if c.count > 1 { _ = settled }; return c.first { on($0) && items[$0]?.skipped != true } }
     /// 现在该画的卡片，和里面的数是什么时候取的（只有代币的数会变，别的回 nil）
     func card(_ c: [PreviewTarget]) -> (preview: LinkPreview, at: Date?)? {
-        guard !c.isEmpty, let t = current(c), let p = found(t) else { return nil }
+        guard !c.isEmpty else { return nil }
+        // 先登记「内容变了叫我」：现在没有卡片的行也要登记，不然后来取到了，行高变了、卡片却没画出来
+        _ = contents
+        guard let t = current(c), let p = found(t) else { return nil }
         if case .token = p { return (p, items[t]?.at) }
         return (p, nil)
     }
@@ -172,15 +159,14 @@ import ChatCore
 
     /// 屏幕上的行来要（刚出现时一次，之后隔一阵一次）。窗口看不见时不取；应用不在前台时只取没取过的，不刷新：接口按次计费
     func look(_ c: [PreviewTarget]) {
-        checkKey()
         let s = sight()
         guard s != .hidden else { return }
-        for t in c where usable(t) { want(t, refresh: s == .front); if items[t]?.nothing != true { return } }
+        for t in c where on(t) { want(t, refresh: s == .front); if items[t]?.skipped != true { return } }
     }
     /// 已经有的、正在取的、确定没有的都不再取；代币的数旧了悄悄刷新，查不到的过一阵再问
     func want(_ t: PreviewTarget) { want(t, refresh: true) }
     private func want(_ t: PreviewTarget, refresh: Bool) {
-        guard usable(t) else { return }
+        guard on(t) else { return }
         if var it = items[t] {
             uses += 1; it.used = uses; items[t] = it
             guard refresh, let next = it.next, now() >= next else { return }
@@ -194,7 +180,7 @@ import ChatCore
     private func pump() {
         while running.count < Self.parallel, let t = queue.popLast() {
             // 排着队的时候开关被关掉了：不再去取
-            guard usable(t) else { continue }
+            guard on(t) else { continue }
             running.insert(t)
             let source = source, round = round
             Task { let r = await source.preview(t); self.arrive(t, r, round) }
@@ -215,26 +201,28 @@ import ChatCore
             uses += 1
             var it = items[t] ?? Item(at: now(), used: uses)
             it.used = uses
+            let was = it.skipped
             switch r {
             case var .found(p):
                 // 刷新时有一路没取到：沿用上一次的，尤其是貔貅提醒不能因为这次没查到就没了
                 if case let .token(new) = p, case let .token(old)? = it.found { p = .token(new.keeping(old)) }
                 let shape = Self.shape(p)
-                drawn = drawn || it.found != p; moved = moved || it.layout != shape; turned = turned || it.nothing
-                it.found = p; it.layout = shape; it.at = now(); it.nothing = false; it.nones = 0; it.next = nil
+                drawn = drawn || it.found != p; moved = moved || it.layout != shape
+                it.found = p; it.layout = shape; it.at = now(); it.nothing = false; it.nones = 0; it.fails = 0; it.next = nil
                 // 数没变，「几点的价格」也变了：要重画
                 if case let .token(i) = p { drawn = true; it.next = now() + (i.detailMissing || i.contractMissing ? Self.retryAfter : Self.stale) }
             // 刷新时没取到：手里旧的照样显示，过一阵再试
-            case .failed: it.next = now() + Self.retryAfter
+            case .failed: it.next = now() + Self.retryAfter; if it.found == nil { it.fails += 1 }
             case .nothing:
                 var coin = false; if case .token = t { coin = true }
                 if it.found != nil { it.next = now() + Self.stale }
-                else { it.next = coin && it.nones < Self.again.count ? now() + Self.again[it.nones] : nil; it.nones += 1; turned = turned || !it.nothing; it.nothing = true }
+                else { it.next = coin && it.nones < Self.again.count ? now() + Self.again[it.nones] : nil; it.nones += 1; it.nothing = true }
             }
+            turned = turned || it.skipped != was
             items[t] = it
         }
         if items.count > Self.keep {
-            for (t, it) in items.sorted(by: { $0.value.used < $1.value.used }).prefix(items.count - Self.keep) { items[t] = nil; if it.layout != 0 { drawn = true; moved = true }; turned = turned || it.nothing }
+            for (t, it) in items.sorted(by: { $0.value.used < $1.value.used }).prefix(items.count - Self.keep) { items[t] = nil; if it.layout != 0 { drawn = true; moved = true }; turned = turned || it.skipped }
         }
         if turned { settled += 1 }
         if drawn { contents += 1 }
@@ -325,14 +313,6 @@ actor Turns {
 
 /// 预览从哪来
 enum PreviewSources {
-    /// 演示数据用编好的，不联网；连正式站时直接去取。key 每次查代币时现读，放好文件不用重开应用；没有 key 就没有代币卡片，推文、网页照常
-    static func make(demo: Bool, key: @escaping @Sendable () -> String? = { savedKey() }) -> PreviewSource { demo ? DemoPreviews() : LivePreviews(key: key) }
-    /// 有没有查代币的 key。演示数据不用 key
-    static func hasKey(demo: Bool) -> () -> Bool { demo ? { true } : { savedKey() != nil } }
-    static var keyFile: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AveChat/data-api.key") }
-    /// 查代币用的 key 放在本机的一个文件里，不写进代码。文件不存在、是空的 = 没有 key
-    static func savedKey(_ file: URL = keyFile) -> String? {
-        guard let s = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
-        return s
-    }
+    /// 演示数据用编好的，不联网。连正式站时：代币问自己的服务器，推文、网页直接去取
+    static func make(demo: Bool, api: ChatAPI) -> PreviewSource { demo ? DemoPreviews() : LivePreviews(api: api) }
 }

@@ -72,9 +72,9 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
     private static let neverSent: Set<URLError.Code> = [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet, .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate]
 
     /// sending：发消息的请求。它断在半路、回 5xx 网关页、回看不懂的内容，都算「结果未知」
-    func call(_ path: String, body: [String: Any]? = nil, sending: Bool = false) async throws -> JSONValue {
+    func call(_ path: String, body: [String: Any]? = nil, sending: Bool = false, seconds: Double? = nil) async throws -> JSONValue {
         let data: Data, res: URLResponse
-        do { (data, res) = try await session.data(for: request(path, body: body)) } catch let e as URLError {
+        do { var r = try request(path, body: body); if let seconds { r.timeoutInterval = seconds }; (data, res) = try await session.data(for: r) } catch let e as URLError {
             if e.code == .cancelled { throw CancellationError() }
             if sending, !Self.neverSent.contains(e.code) { throw ChatError.unknownOutcome }
             throw e.code == .timedOut ? ChatError.failed("服务器没有响应，稍后再试") : .offline
@@ -132,6 +132,9 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
         return (j["members"].list.map(Member.init).filter { !$0.id.isEmpty }, j["hasMore"].bool)
     }
     public func markRead(_ gid: String, seq: Int) async throws { _ = try await call(inGroup(gid, "read"), body: ["seq": seq]) }
+
+    /// 合约地址对应的代币：服务端代查，本机不需要数据接口的 key。hit 是 null = 没有这个代币。服务端最多等 8 秒就回，这里 12 秒没回就算没取到
+    func tokenCard(_ address: String, chain: String?) async throws -> JSONValue { try await call("/social/api/chat/token?address=\(Self.encode(address))" + (chain.map { "&chain=\(Self.encode($0))" } ?? ""), seconds: 12) }
 
     public enum MediaKind: String, Sendable { case image = "", video, audio }
     /// 图片、视频、语音都走本站中转。回 nil：地址不在白名单，不发请求

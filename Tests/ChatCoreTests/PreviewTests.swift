@@ -37,9 +37,13 @@ private final class Web: URLProtocol, @unchecked Sendable {
 private func json(_ s: String, _ status: Int = 200) -> Web.Page { Web.Page(status: status, body: Data(s.utf8)) }
 private func html(_ s: String, type: String = "text/html; charset=utf-8", status: Int = 200) -> Web.Page { Web.Page(status: status, type: type, body: Data(s.utf8)) }
 private func jump(_ to: String) -> Web.Page { Web.Page(status: 302, type: "text/html", headers: ["Location": to]) }
-private let SECRET = "test-key-not-real"
+private let SECRET = "test-session-not-real"
 private func net(seconds: Double = 12, dns: @escaping SafeFetch.Resolver = { _ in ["93.184.216.34"] }) -> SafeFetch { SafeFetch(protocols: [Web.self], seconds: seconds, resolve: dns) }
-private func live(key: String? = SECRET, dns: @escaping SafeFetch.Resolver = { _ in ["93.184.216.34"] }, _ h: @escaping @Sendable (URL) -> Web.Page) -> LivePreviews { Web.reset(h); return LivePreviews(key: { key }, net: net(dns: dns)) }
+private func live(dns: @escaping SafeFetch.Resolver = { _ in ["93.184.216.34"] }, _ h: @escaping @Sendable (URL) -> Web.Page) -> LivePreviews {
+    Web.reset(h); let api = ChatAPI(base: .production, protocols: [Web.self]); api.setToken(SECRET); return LivePreviews(api: api, net: net(dns: dns))
+}
+/// 服务器代查以后拼成的一份
+private func coin(_ hit: String, _ detail: String = "null", _ contract: String = "null") -> Web.Page { json(#"{"ok":true,"hit":\#(hit),"detail":\#(detail),"contract":\#(contract)}"#) }
 private func target(_ s: String) -> PreviewTarget? { URL(string: s).flatMap(PreviewTarget.of(url:)) }
 
 private let EVM = "0x6982508145454Ce325dDbE47a25d4ec3d2311933", SOL = "So11111111111111111111111111111111111111112"
@@ -183,19 +187,15 @@ private func drawn(_ type: String, _ w: Int = 16, _ h: Int = 16) -> Data {
     }
 
     // ---- 代币 ----
-    private static let search = #"""
-        {"status":1,"data":[
-        {"token":"0x6982508145454ce325ddbe47a25d4ec3d2311933","chain":"pulsechain","name":"Pepe","symbol":"PEPE","tx_volume_u_24h":"20947.9","market_cap":"785931","main_pair":"0xb"},
-        {"token":"0x6982508145454ce325ddbe47a25d4ec3d2311933","chain":"eth","name":" Pe\npe ","symbol":"PEPE","logo_url":"https://img.example.com/p.webp","current_price_usd":"0.0000039386","price_change_24h":"0.09","market_cap":"1629683714.2","fdv":"1","tvl":"30945471168112853000","main_pair":"0xA","tx_volume_u_24h":"688715.1","holders":591926,"created_at":1760422080,"launch_at":null,"description":"","website":"javascript:alert(1)","twitter":null,"appendix":"{\"twitter\":\"https://x.com/pepe\",\"website\":\"https://www.example.com/\"}"},
-        {"token":"0x6982508145454ce325ddbe47a25d4ec3d2311933","chain":"unichain","name":"Pepe","symbol":"PEPE","tx_volume_u_24h":null},
-        {"token":"0x1111111111111111111111111111111111111111","chain":"bsc","name":"Fake Pepe","symbol":"PEPE","tx_volume_u_24h":"99999999"}]}
+    private static let hit = #"""
+        {"token":"0x6982508145454ce325ddbe47a25d4ec3d2311933","chain":"eth","name":" Pe\npe ","symbol":"PEPE","logo_url":"https://img.example.com/p.webp","current_price_usd":"0.0000039386","price_change_24h":"0.09","market_cap":"1629683714.2","fdv":"1","tvl":"30945471168112853000","main_pair":"0xA","tx_volume_u_24h":"688715.1","holders":591926,"created_at":1760422080,"launch_at":null,"description":"","website":"javascript:alert(1)","twitter":null,"appendix":"{\"twitter\":\"https://x.com/pepe\",\"website\":\"https://www.example.com/\"}"}
         """#
     private static let detail = #"""
-        {"status":1,"data":{"token":{"token":"0x6982508145454ce325ddbe47a25d4ec3d2311933","token_tx_volume_usd_24h":"629229.1","token_buy_tx_count_24h":316,"token_sell_tx_count_24h":"340","token_buy_tx_volume_usd_24h":"271494.5","token_sell_tx_volume_usd_24h":"357734.6","headline_cn":"第一只青蛙币"},
-        "pairs":[{"pair":"0xc","amm":"other","reserve0":"1","reserve1":"1","token0_price_usd":"1","token1_price_usd":"1","created_at":1690000000},{"pair":"0xa","amm":"uniswapv2","reserve0":"3000000000000","reserve1":"7500","token0_price_usd":"0.000004","token1_price_usd":"1600","created_at":1681492871}]}}
+        {"token":{"token":"0x6982508145454ce325ddbe47a25d4ec3d2311933","token_tx_volume_usd_24h":"629229.1","token_buy_tx_count_24h":316,"token_sell_tx_count_24h":"340","token_buy_tx_volume_usd_24h":"271494.5","token_sell_tx_volume_usd_24h":"357734.6","headline_cn":"第一只青蛙币"},
+        "pairs":[{"pair":"0xc","amm":"other","reserve0":"1","reserve1":"1","token0_price_usd":"1","token1_price_usd":"1","created_at":1690000000},{"pair":"0xa","amm":"uniswapv2","reserve0":"3000000000000","reserve1":"7500","token0_price_usd":"0.000004","token1_price_usd":"1600","created_at":1681492871}]}
         """#
-    @Test func 代币选对链也拼得全() async throws {
-        let s = live { u in u.path == "/v2/tokens" ? json(Self.search) : u.path.hasPrefix("/v2/tokens/") ? json(Self.detail) : json(#"{"status":1,"data":{"is_honeypot":0,"buy_tax":0,"sell_tax":"3.5"}}"#) }
+    @Test func 代币拼得全() async throws {
+        let s = live { _ in coin(Self.hit, Self.detail, #"{"is_honeypot":0,"buy_tax":0,"sell_tax":"3.5"}"#) }
         guard case let .found(.token(i)) = await s.preview(.token(address: EVM, chain: nil)) else { Issue.record("没有卡片"); return }
         #expect(i.chain == "eth" && i.address == EVM.lowercased() && i.name == "Pe pe" && i.symbol == "PEPE" && i.logo == "https://img.example.com/p.webp")
         #expect(i.price == 0.0000039386 && i.change24h == 0.09 && i.marketCap == 1629683714.2 && i.volume24h == 629229.1 && i.holders == 591926)
@@ -205,10 +205,8 @@ private func drawn(_ type: String, _ w: Int = 16, _ h: Int = 16) -> Data {
         #expect(i.riskKnown && !i.capIsFDV && !i.detailMissing && !i.contractMissing, "都取到了，也查过没事")
         #expect(!i.honeypot && i.buyTax == 0 && i.sellTax == 3.5 && i.createdAt == 1681492871, "收录日期比交易对还晚，取早的")
         #expect(i.webURL?.absoluteString == "https://ave.ai/token/\(EVM.lowercased())-eth")
-        #expect(Web.seen.count == 3 && Web.seen.allSatisfy { $0.url?.host == "prod.ave-api.com" && $0.value(forHTTPHeaderField: "X-API-KEY") == SECRET && !$0.url!.absoluteString.contains(SECRET) })
-        guard case let .found(.token(b)) = await s.preview(.token(address: EVM, chain: "pulsechain")) else { Issue.record("没有卡片"); return }
-        #expect(b.chain == "pulsechain", "链接里写了哪条链就用哪条")
-        #expect(await s.preview(.token(address: EVM, chain: "base")) == .nothing)
+        #expect(Web.urls == ["https://mkt.ave.ai/social/api/chat/token?address=\(EVM.lowercased())"], "只问自己的服务器，一次就够")
+        _ = await s.preview(.token(address: SOL, chain: "Solana")); #expect(Web.urls.last == "https://mkt.ave.ai/social/api/chat/token?address=\(SOL)&chain=solana")
     }
     @Test func 代币缺东少西和离谱的数() async throws {
         func info(_ hit: String, _ detail: String = "{}", _ contract: String = "{}") throws -> TokenInfo { LivePreviews.tokenInfo(try JSONValue(data: Data(hit.utf8)), detail: try JSONValue(data: Data(detail.utf8)), contract: try JSONValue(data: Data(contract.utf8))) }
@@ -248,18 +246,20 @@ private func drawn(_ type: String, _ w: Int = 16, _ h: Int = 16) -> Data {
     }
     /// 三路里有一路没取到，别的照常；没取到哪一路要说出来，刷新时才知道该沿用上一次的
     @Test func 详情和合约各自没取到() async throws {
-        let safe = #"{"status":1,"data":{"is_honeypot":0,"buy_tax":0,"sell_tax":0}}"#
-        func ask(detail: Web.Page, contract: Web.Page) async throws -> TokenInfo {
-            let s = live { u in u.path == "/v2/tokens" ? json(Self.search) : u.path.hasPrefix("/v2/tokens/") ? detail : contract }
-            guard case let .found(.token(i)) = await s.preview(.token(address: EVM, chain: nil)) else { throw URLError(.unknown) }
+        let safe = #"{"is_honeypot":0,"buy_tax":0,"sell_tax":0}"#
+        func ask(_ detail: String, _ contract: String) async throws -> TokenInfo {
+            guard case let .found(.token(i)) = await live({ _ in coin(Self.hit, detail, contract) }).preview(.token(address: EVM, chain: nil)) else { throw URLError(.unknown) }
             return i
         }
-        for (n, bad) in [Web.Page(error: URLError(.networkConnectionLost)), json("{}", 429), json("<html>", 502), json("不是 JSON"), json(#"{"status":0,"msg":"busy"}"#), json(#"{"status":1,"data":null}"#)].enumerated() {
-            let c = try await ask(detail: json(Self.detail), contract: bad)
-            #expect(c.contractMissing && !c.riskKnown && !c.honeypot && c.buyTax == nil && !c.detailMissing && c.buys24h == 316, "第 \(n) 种")
-            let d = try await ask(detail: bad, contract: json(safe))
-            #expect(d.detailMissing && d.buys24h == nil && !d.contractMissing && d.riskKnown && d.buyTax == 0, "第 \(n) 种")
+        for bad in ["null", "[]", "\"x\""] {
+            let c = try await ask(Self.detail, bad)
+            #expect(c.contractMissing && !c.riskKnown && !c.honeypot && c.buyTax == nil && !c.detailMissing && c.buys24h == 316, "\(bad)")
+            let d = try await ask(bad, safe)
+            #expect(d.detailMissing && d.buys24h == nil && !d.contractMissing && d.riskKnown && d.buyTax == 0, "\(bad)")
         }
+        // 详情和合约都坏了：搜索到的照样出卡片
+        let i = try await ask("null", "null")
+        #expect(i.chain == "eth" && i.volume24h == 688715.1 && i.liquidity == nil && i.buyTax == nil && i.detailMissing && i.contractMissing && !i.riskKnown)
     }
     @Test func 刷新时沿用上一次的() {
         func info(_ set: (inout TokenInfo) -> Void) -> TokenInfo { var i = TokenInfo(); i.address = "a"; i.chain = "bsc"; set(&i); return i }
@@ -281,32 +281,26 @@ private func drawn(_ type: String, _ w: Int = 16, _ h: Int = 16) -> Data {
     }
     @Test func 代币取不到的几种() async {
         let ask = PreviewTarget.token(address: EVM, chain: nil)
-        for k in [nil, "", "  ", "a\nb"] { #expect(await live(key: k) { _ in json("{}") }.preview(ask) == .failed); #expect(Web.seen.isEmpty, "没有 key 就不问") }
-        #expect(await live { _ in json(#"{"status":1,"msg":"SUCCESS: token not found","data":[]}"#) }.preview(ask) == .nothing)
-        #expect(await live { _ in json(#"{"status":0,"data":[]}"#) }.preview(ask) == .failed)
-        #expect(await live { _ in json("{}", 429) }.preview(ask) == .failed)
-        #expect(await live { _ in Web.Page(error: URLError(.notConnectedToInternet)) }.preview(ask) == .failed)
-        // 详情和合约都坏了：搜索到的照样出卡片
-        guard case let .found(.token(i)) = await live({ $0.path == "/v2/tokens" ? json(Self.search) : json("<html>", 500) }).preview(ask) else { Issue.record("没有卡片"); return }
-        #expect(i.chain == "eth" && i.volume24h == 688715.1 && i.liquidity == nil && i.buyTax == nil && i.detailMissing && i.contractMissing && !i.riskKnown)
-        // Solana 的地址分大小写
-        let s = live { $0.path == "/v2/tokens" ? json(#"{"status":1,"data":[{"token":"\#(SOL.lowercased())","chain":"solana","name":"x"}]}"#) : json("{}") }
-        #expect(await s.preview(.token(address: SOL, chain: nil)) == .nothing)
+        #expect(await live { _ in coin("null") }.preview(ask) == .nothing)
+        // 没登录、问得太快、服务器查不了、还没有这个接口：都是过一会儿再问，不当成没有这个币
+        for (n, bad) in [json(#"{"ok":false,"error":"需要登录"}"#, 401), json(#"{"ok":false,"error":"查得太快了"}"#, 429), json(#"{"ok":false}"#, 503), json(#"{"ok":false}"#, 404), json("<html>", 502), json("不是 JSON"), json("{}"), Web.Page(error: URLError(.notConnectedToInternet))].enumerated() {
+            #expect(await live { _ in bad }.preview(ask) == .failed, "第 \(n) 种")
+        }
     }
-    @Test func 带key的请求不跟跳转() async {
-        let s = live { $0.host == "prod.ave-api.com" ? jump("https://evil.example.com/steal") : json(Self.search) }
+    @Test func 登录状态只发给自己的服务器_不跟跳转() async {
+        let s = live { $0.host == "mkt.ave.ai" ? jump("https://evil.example.com/steal") : coin(Self.hit) }
         #expect(await s.preview(.token(address: EVM, chain: nil)) == .failed)
-        #expect(Web.urls.allSatisfy { $0.hasPrefix("https://prod.ave-api.com/") } && Web.seen.count == 1)
-        // 别的请求里从来没有 key
+        #expect(Web.seen.count == 1 && Web.seen[0].url?.host == "mkt.ave.ai" && Web.seen[0].value(forHTTPHeaderField: "Cookie") == "kol_session=\(SECRET)" && !Web.urls[0].contains(SECRET))
+        // 取网页、推文、图片的请求里从来没有登录状态
         let p = live { _ in html("<title>a</title>") }
         _ = await p.preview(.page(URL(string: "https://example.com/")!)); _ = await p.preview(.post(id: "20", url: URL(string: "https://x.com/jack/status/20")!)); _ = await p.image("https://example.com/a.png")
         #expect(Web.seen.count == 4 && Web.seen.allSatisfy { r in !(r.allHTTPHeaderFields ?? [:]).values.contains { $0.contains(SECRET) } })
     }
     @Test func 同一个只问一次同时最多三个() async {
-        let s = live { u in var p = u.path == "/v2/tokens" ? json(#"{"status":1,"data":[]}"#) : json("{}"); p.delay = 0.15; return p }
+        let s = live { _ in var p = coin("null"); p.delay = 0.15; return p }
         await withTaskGroup(of: Void.self) { g in for i in 0..<10 { g.addTask { _ = await s.preview(.token(address: i % 2 == 0 ? EVM : EVM.lowercased(), chain: nil)) } } }
         #expect(Web.seen.count == 1)
-        Web.reset { _ in var p = json(#"{"status":1,"data":[]}"#); p.delay = 0.1; return p }
+        Web.reset { _ in var p = coin("null"); p.delay = 0.1; return p }
         await withTaskGroup(of: Void.self) { g in for i in 0..<9 { g.addTask { _ = await s.preview(.token(address: "0x" + String(repeating: "\(i)", count: 40), chain: nil)) } } }
         #expect(Web.seen.count == 9 && Web.most <= 3, "同时 \(Web.most) 个")
     }
