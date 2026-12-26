@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import ChatCore
 
-/// 右边的聊天区。从下往上叠：聊天背景（在 DetailArea 里，换会话时不重建）→ 消息列表（铺满）→ 浮着的顶栏一列（顶栏、搜索条、置顶条、断线提示）和输入区。
+/// 右边的聊天区。从下往上叠：聊天背景（在 DetailArea 里，换会话时不重建）→ 消息列表（铺满）→ 浮着的顶栏一列（顶栏、搜索条、置顶条）和输入区。
 /// 顶栏和输入区是盖在消息上面的：消息从它们下面滚过去，所以列表的头尾各垫一行空白让开位置
 struct ConversationPane: View {
     // 没写 private 的几样，消息列表那一半（ConversationList.swift）也要用
@@ -31,7 +31,7 @@ struct ConversationPane: View {
     }
     var store: ChatStore { app.store }
     private var conv: Conversation { store.conversations[group.id] ?? Conversation() }
-    /// 截图检查时摆出平时摆不出来的样子（setting:probe.offline=1 断线条、setting:probe.error=1 取不到消息）；平时不起作用
+    /// 截图检查时摆出平时摆不出来的样子（setting:probe.loading=1 还在取、setting:probe.error=1 取不到消息）；平时不起作用
     private func probe(_ flag: String) -> Bool { app.probing && app.settings.flag(flag) }
 
     var body: some View {
@@ -64,11 +64,6 @@ struct ConversationPane: View {
             GlassGroup(spacing: 6) {
                 VStack(spacing: 8) {
                     if app.ui.chatSearch != nil { ConversationSearchBar(chat: group.id, compact: width < 640).glassID("search", in: space).transition(.opacity) }
-                    // 排在置顶条前面：「已在本机删除」小条和置顶列表都从置顶条底下往下挂，排在后面会被它们压住，同一组里叠着的玻璃会粘成一块
-                    if store.disconnected || probe("probe.offline") {
-                        HStack(spacing: 7) { Image(systemName: "wifi.exclamationmark"); Text("连接中断：新消息暂时取不到，恢复后自动继续").lineLimit(1) }
-                            .font(.system(size: 12.5)).foregroundStyle(Theme.warn).padding(.horizontal, 14).frame(height: 30).background(Theme.warnSoft, in: .capsule).glass(Capsule())
-                    }
                     PinnedBar(chat: group.id)
                 }
             }.allowsHitTesting(!moreOpen)
@@ -105,18 +100,18 @@ struct ConversationPane: View {
                 Text("原因：\(e)").font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                 Button { Task { await store.loadLatest(group.id) } } label: { Text("重试").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 18).frame(height: 30).background(Theme.accentSolid, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).padding(.top, 4)
             }
-        } else if !c.loaded {
-            ProgressView().controlSize(.small).padding(12).glass(Circle()).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !c.loaded || probe("probe.loading") {
+            Skeleton(.bubbles(top: topInset, bottom: bottomInset), tone: .wall)
         } else if rows.isEmpty {
             note {
                 Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.faint)
                 Text(group.isDirect ? "还没有聊过" : "这个群还没有消息").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
                 Text(store.canWrite ? "在下面写一句，打个招呼" : "有人发言后会出现在这里").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
-            }
+            }.transition(ConversationLayout.arrive)
         } else {
             // 列表不伸进窗口最上面的标题栏那一条：伸进去的话系统会给滚动区加它自己的标题栏效果（macOS 26），窗口截图也会整张变空。
             // 顶栏本身比这一条高，消息照样是从顶栏下面滚过去的
-            list(rows, ends, c).padding(.top, ConversationLayout.titleBar)
+            list(rows, ends, c).padding(.top, ConversationLayout.titleBar).transition(ConversationLayout.arrive)
         }
     }
     /// 中间的一小块说明（取不到、空群）
@@ -203,6 +198,8 @@ enum ConversationLayout {
     @MainActor static func grow(_ corner: UnitPoint) -> AnyTransition {
         Motion.reduced ? .opacity : .asymmetric(insertion: .scale(scale: PanelGrow.from, anchor: corner).animation(PanelGrow.come), removal: .opacity.animation(PanelGrow.go))
     }
+    /// 消息取到了：骨架在淡出去，消息淡进来。打开时手里就有的不走这一下（那是整块换上来的）
+    @MainActor static var arrive: AnyTransition { .asymmetric(insertion: .opacity.animation(.easeOut(duration: Waiting.come)), removal: .identity) }
     /// 多选条和输入区互相换：从下面浮上来、沉下去。不用缩放：输入框是系统的文字框，缩放过会留下半个点的偏移
     @MainActor static var swap: AnyTransition { Motion.reduced ? .opacity : .offset(y: 12).combined(with: .opacity) }
     /// 列表头尾垫的空白行。借用「日期」这一种行（高度写在 label 里，变了列表会重新量），

@@ -51,6 +51,8 @@ public struct Viewing: Equatable {
     public var thumb: String?; public var full: String; public var title: String
     /// 谁的、在哪条消息里。不知道的留空：打开时会按地址到手里的消息里找一遍
     var from = ViewSource()
+    /// 最小那一档的中转地址：别的都还没有时，拿它糊成底
+    var small: String? = nil
 }
 /// 一张图的来历：左下角写的那几个字、点名字去哪、「回到这条消息」、关掉时飞回哪一张缩略图都看它
 struct ViewSource: Equatable {
@@ -239,6 +241,11 @@ public enum CoverPage: Hashable, Sendable {
     }
 }
 
+/// 演示数据里发一张图装成传多久。只在真的应用启动时设，测试里不设
+public enum DemoUpload {
+    public static func pace() { let env = ProcessInfo.processInfo.environment; DemoBackend.uploadSeconds = env["AVE_CHAT_UPLOAD"].flatMap(Double.init) ?? (env["AVE_CHAT_DO"] == nil ? 1.6 : 0) }
+}
+
 @MainActor @Observable public final class AppModel {
     public internal(set) var store: ChatStore
     public private(set) var local: LocalState
@@ -310,18 +317,25 @@ public enum CoverPage: Hashable, Sendable {
             let api = ChatAPI(base: DemoBackend.base, protocols: [DemoBackend.self])
             let local = LocalState(file: memoryOnly ? nil : dir.appendingPathComponent("local-demo.json"))
             local.othersReactions = DemoBackend.demoReactions
-            return (ChatStore(api: api, vault: MemoryVault("demo")), local, ImageLoader(api: api))
+            return linked(ChatStore(api: api, vault: MemoryVault("demo")), local, ImageLoader(api: api))
         }
         // 默认连正式站（默认只读）；AVE_CHAT_BASE 只认本机地址，给 mock/server.mjs 用
         let base = env["AVE_CHAT_BASE"].flatMap(ServerBase.init) ?? .production
         let api = ChatAPI(base: base)
         let preset = base.isLocal ? env["AVE_CHAT_SESSION"].flatMap { $0.isEmpty ? nil : $0 } : nil
-        let store = ChatStore(api: api, vault: base.isLocal ? MemoryVault(preset) : KeychainVault(account: base.url.host ?? ""))
+        // 只有真的用起来才听系统的网络：截图检查、本机假服务器都当一直有网
+        let store = ChatStore(api: api, vault: base.isLocal ? MemoryVault(preset) : KeychainVault(account: base.url.host ?? ""), link: memoryOnly || base.isLocal ? nil : LinkWatch(SystemLink()))
         if !memoryOnly, !base.isLocal {
             store.readBook = ReadBook(file: dir.appendingPathComponent("read-\(base.url.host ?? "x").json"))
             store.draftBox = DraftBox(file: dir.appendingPathComponent("drafts-\(base.url.host ?? "x").json"))
         }
-        return (store, LocalState(file: memoryOnly || base.isLocal ? nil : dir.appendingPathComponent("local-\(base.url.host ?? "x").json")), ImageLoader(api: api))
+        return linked(store, LocalState(file: memoryOnly || base.isLocal ? nil : dir.appendingPathComponent("local-\(base.url.host ?? "x").json")), ImageLoader(api: api))
+    }
+    /// 我发的图回到群里时，手里那张交给取图的那一边；网回来了，没取到的图补上
+    private static func linked(_ store: ChatStore, _ local: LocalState, _ loader: ImageLoader) -> (ChatStore, LocalState, ImageLoader) {
+        store.onBack = { [weak loader] in loader?.revive() }
+        store.onLanded = { [weak store] o, m in if let store { OutgoingThumb.hand(o, to: m, store, loader) } }
+        return (store, local, loader)
     }
 
     /// 看到哪了、草稿：没写完的马上写进本机文件
@@ -331,7 +345,8 @@ public enum CoverPage: Hashable, Sendable {
         guard demo != self.demo else { return }
         // 连正式站一律从只读开始：演示里打开过的两个写开关不带过去，要用得到正式站后自己再开
         if !demo { settings.allowSend = false; settings.allowRead = false }
-        store.stop(); flush()
+        // 换下来的那一套不许再发：界面里已经看不到它了
+        store.allowSend = false; store.allowRead = false; store.stop(); flush()
         let made = Self.make(demo: demo, memoryOnly: probing)
         store = made.0; local = made.1; loader = made.2; self.demo = demo
         ui.reset()

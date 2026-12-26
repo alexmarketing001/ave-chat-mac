@@ -152,7 +152,7 @@ struct PinnedBar: View {
         }
         .padding(.leading, 14).padding(.trailing, 8).frame(height: 46).glassPanel(14).glassID("pin", in: space)
     }
-    private static func thumb(_ p: Piece) -> String? { switch p { case let .image(thumb, _, _, _): return thumb; case let .video(cover, _, _, _, _): return cover.isEmpty ? nil : cover; default: return nil } }
+    private static func thumb(_ p: Piece) -> String? { switch p { case let .image(thumb, _, _, _, _): return thumb; case let .video(cover, _, _, _, _, _): return cover.isEmpty ? nil : cover; default: return nil } }
     /// 置顶条上那一行摘要：消息不在手里（太早，还没取到）就如实写
     static func summary(_ m: ChatMessage?) -> String { m.map { "\($0.name)：\($0.summary.replacingOccurrences(of: "\n", with: " "))" } ?? "较早的消息" }
 }

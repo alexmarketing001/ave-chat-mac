@@ -44,10 +44,15 @@ private let zero = CGPoint.zero
         let s = acts(.sending); #expect(s.map(\.action) == [.copyText, .discard] && s.last?.blocked != nil)
         #expect(acts(.sent).map(\.action) == [.copyText] && acts(.sent, image: Data([1])).isEmpty)
     }
+    @Test func 还能取消的_删除换成取消发送() {
+        let t = MenuTarget.outgoing(out("a", .sending, image: Data([1])), "g", zero), l = MenuBuilder.items(t, MenuContext(canWrite: true, cancels: true, now: 0))
+        #expect(l.map(\.action) == [.cancelSend] && l[0].title == "取消发送" && l[0].blocked == nil && !l[0].needsConfirm && l[0].danger)
+        #expect(MenuBuilder.items(.outgoing(out("a", .failed("x")), "g", zero), MenuContext(canWrite: true, cancels: true, now: 0)).last?.action == .discard, "停下来的还是删除")
+    }
     @Test func 图片视频能存_存鼠标在的那张() {
         let m = message(1, [text("看"), pic("a"), pic("b"), film])
         let item = MenuBuilder.items(m, mine: false, c()).first { $0.action == .saveMedia }; #expect(item?.title == "存到「下载」" && item?.shortcut == "⌘S")
-        func name(_ at: Int?) -> String { switch MenuBuilder.media(m, at: at) { case let .image(_, full, _, _): return full; case .video: return "视频"; default: return "-" } }
+        func name(_ at: Int?) -> String { switch MenuBuilder.media(m, at: at) { case let .image(_, full, _, _, _): return full; case .video: return "视频"; default: return "-" } }
         #expect(name(2).contains("/b_") && name(3) == "视频" && name(nil).contains("/a_") && name(0).contains("/a_"), "点在字上：第一张")
         #expect(MenuBuilder.media(message(2, [text("没图"), voice])) == nil && !MenuBuilder.items(message(2, [voice]), mine: false, c()).contains { $0.action == .saveMedia })
         #expect(MenuActions.pictures([m, message(3, [pic("c")])]).count == 3, "多选存图不带视频")

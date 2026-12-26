@@ -39,9 +39,11 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
     private let lock = NSLock()
     private var token: String?
     private var session: URLSession!
+    /// 请求都由进程里的演示数据回：系统不会报往上传了多少
+    private let staged: Bool
 
     public init(base: ServerBase, protocols: [AnyClass] = []) {
-        self.base = base
+        self.base = base; staged = protocols.contains { $0 == DemoBackend.self }
         super.init()
         // 临时会话：不落磁盘缓存；Cookie 不交给系统管，只由下面 request() 自己加在请求头上
         let c = URLSessionConfiguration.ephemeral
@@ -71,10 +73,12 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
 
     private static let neverSent: Set<URLError.Code> = [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet, .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate]
 
-    /// sending：发消息的请求。它断在半路、回 5xx 网关页、回看不懂的内容，都算「结果未知」
-    func call(_ path: String, body: [String: Any]? = nil, sending: Bool = false, seconds: Double? = nil) async throws -> JSONValue {
+    /// sending：发消息的请求。它断在半路、回 5xx 网关页、回看不懂的内容，都算「结果未知」。
+    /// watch：盯着请求体传了多少，还能从它那里半路停下
+    func call(_ path: String, body: [String: Any]? = nil, sending: Bool = false, seconds: Double? = nil, watch: TransferWatch? = nil) async throws -> JSONValue {
         let data: Data, res: URLResponse
-        do { var r = try request(path, body: body); if let seconds { r.timeoutInterval = seconds }; (data, res) = try await session.data(for: r) } catch let e as URLError {
+        if staged, let watch { try await DemoBackend.pretend(watch) }
+        do { var r = try request(path, body: body); if let seconds { r.timeoutInterval = seconds }; watch?.size = Int64(r.httpBody?.count ?? 0); (data, res) = try await session.data(for: r, delegate: watch) } catch let e as URLError {
             if e.code == .cancelled { throw CancellationError() }
             if sending, !Self.neverSent.contains(e.code) { throw ChatError.unknownOutcome }
             throw e.code == .timedOut ? ChatError.failed("服务器没有响应，稍后再试") : .offline
@@ -121,8 +125,9 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
         return n > 0 ? n : nil
     }
     /// 发图片：内容要先压到 imageMax 以内（JPG / PNG / GIF / WebP）
-    public func sendImage(_ gid: String, label: String, item: Outgoing) async throws -> Int? {
-        let n = try await call(inGroup(gid, "image"), body: ["data": (item.image ?? Data()).base64EncodedString(), "requestId": item.id, "label": label], sending: true)["data"]["msg_seq"].int
+    public func sendImage(_ gid: String, label: String, item: Outgoing) async throws -> Int? { try await sendImage(gid, label: label, item: item, watch: nil) }
+    func sendImage(_ gid: String, label: String, item: Outgoing, watch: TransferWatch?) async throws -> Int? {
+        let n = try await call(inGroup(gid, "image"), body: ["data": (item.image ?? Data()).base64EncodedString(), "requestId": item.id, "label": label], sending: true, watch: watch)["data"]["msg_seq"].int
         return n > 0 ? n : nil
     }
     /// 撤回自己发的（7 天内）。text 只进操作记录
@@ -148,8 +153,9 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
     public func mediaRequest(_ path: String) -> URLRequest? { try? request(path) }
     /// 视频：用自己的会话边收边写到临时文件（不占内存；和别的请求一样不跟跳转、会话只发给本站），是 200 和 video/* 才交出去。
     /// 回的临时文件归调用的人：挪走或者用完自己删
-    public func mediaFile(path: String) async throws -> (file: URL, mime: String) {
-        let (got, r) = try await session.download(for: request(path))
+    /// size：一共多少字节，知道了就回一次；progress：走了多少（0…1）。都不在主线程上
+    public func mediaFile(path: String, size: (@Sendable (Int64) -> Void)? = nil, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (file: URL, mime: String) {
+        let (got, r) = try await session.download(for: request(path), delegate: progress.map { TransferWatch(.down, total: size, $0) })
         // 系统给的那份随时可能被收走：先挪到自己起名的地方
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("AveChatDownload-\(UUID().uuidString)")
         do { try FileManager.default.moveItem(at: got, to: file) } catch { try? FileManager.default.removeItem(at: got); throw ChatError.failed("内容取不到") }
@@ -158,13 +164,14 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
         return (file, mime)
     }
     /// 任意类型的中转内容（语音、小视频整段取下来）
-    public func mediaData(path: String) async throws -> (data: Data, mime: String) {
-        let (d, r) = try await session.data(for: request(path))
+    public func mediaData(path: String, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (data: Data, mime: String) {
+        let (d, r) = try await session.data(for: request(path), delegate: progress.map { TransferWatch(.down, $0) })
         guard let h = r as? HTTPURLResponse, (200..<300).contains(h.statusCode) else { throw ChatError.failed("内容取不到") }
         return (d, h.mimeType ?? "")
     }
-    public func media(path: String) async throws -> Data {
-        let (d, r) = try await session.data(for: request(path))
+    /// progress：下载走了多少（0…1），不在主线程上回。对方没报大小时一次都不回
+    public func media(path: String, progress: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
+        let (d, r) = try await session.data(for: request(path), delegate: progress.map { TransferWatch(.down, $0) })
         guard let h = r as? HTTPURLResponse, h.statusCode == 200, h.mimeType?.hasPrefix("image/") == true else { throw ChatError.failed("图片取不到") }
         return d
     }

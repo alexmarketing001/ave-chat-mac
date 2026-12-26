@@ -171,6 +171,52 @@ struct Flow: Layout {
     }
 }
 
+/// 发送中的小钟：一个圈两根针，长的 1 秒一圈、短的 6 秒一圈，由图层自己转，不用整行跟着重算。
+/// 停 1 秒才开始：发得快时看不到它动，动起来就是真的在等
+struct SendClock: NSViewRepresentable {
+    static let wait = 1.0, minute = 1.0, hour = 6.0, line: CGFloat = 1.1
+    let color: Color
+    func makeNSView(context: Context) -> V { let v = V(); v.ink = NSColor(color); return v }
+    func updateNSView(_ v: V, context: Context) { v.ink = NSColor(color) }
+    @MainActor final class V: NSView {
+        static let key = "ave.tick"
+        let ring = CAShapeLayer(), long = CAShapeLayer(), short = CAShapeLayer()
+        var ink = NSColor.gray { didSet { if ink != oldValue { needsDisplay = true } } }
+        override var isFlipped: Bool { true }
+        override var wantsUpdateLayer: Bool { true }
+        override func hitTest(_ p: NSPoint) -> NSView? { nil }
+        init() {
+            super.init(frame: .zero); wantsLayer = true; setAccessibilityElement(false)
+            for x in [ring, long, short] { x.fillColor = nil; x.lineWidth = SendClock.line; x.lineCap = .round; layer?.addSublayer(x) }
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        /// 颜色跟着深浅色变，所以在画的时候才定
+        override func updateLayer() {
+            CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+            effectiveAppearance.performAsCurrentDrawingAppearance { for x in [ring, long, short] { x.strokeColor = ink.cgColor } }
+        }
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+            let d = min(bounds.width, bounds.height) - SendClock.line, r = d / 2, c = CGPoint(x: bounds.midX, y: bounds.midY)
+            guard r > 1 else { return }
+            ring.frame = bounds; ring.path = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: d, height: d), transform: nil)
+            // 针绕着自己那一层的正中转：层以圆心为中心，从 12 点、3 点的样子开始
+            func hand(_ l: CAShapeLayer, _ to: CGPoint) { l.bounds = CGRect(x: 0, y: 0, width: d, height: d); l.position = c; let p = CGMutablePath(); p.move(to: CGPoint(x: r, y: r)); p.addLine(to: CGPoint(x: r + to.x, y: r + to.y)); l.path = p }
+            hand(long, CGPoint(x: 0, y: -r * 0.62)); hand(short, CGPoint(x: r * 0.46, y: 0))
+        }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); turn() }
+        private func turn() {
+            guard window != nil, !Motion.reduced else { long.removeAnimation(forKey: Self.key); short.removeAnimation(forKey: Self.key); return }
+            for (l, lap) in [(long, SendClock.minute), (short, SendClock.hour)] where l.animation(forKey: Self.key) == nil {
+                let a = CABasicAnimation(keyPath: "transform.rotation.z"); a.fromValue = 0; a.toValue = Double.pi * 2; a.duration = lap; a.repeatCount = .infinity
+                a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + SendClock.wait
+                l.add(a, forKey: Self.key)
+            }
+        }
+    }
+}
+
 /// 时间（自己的消息后面带一个小对勾）。画在气泡右下角，或者压在图片上
 struct Stamp: View {
     let time: String
@@ -179,13 +225,21 @@ struct Stamp: View {
     var onMedia = false
     /// 顶替对勾的图标（发送中的小钟、失败的感叹号）
     var icon: String? = nil
+    static let clock = "clock"
     var tint: Color? = nil
     /// 指定字的颜色（红包这种深色底上用白字）
     var color: Color? = nil
     var body: some View {
         HStack(spacing: 3) {
             Text(time).font(.system(size: 11).monospacedDigit())
-            if let icon { Image(systemName: icon).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(tint ?? ink) }
+            if let icon {
+                let mark = Image(systemName: icon).font(.system(size: 9.5, weight: .semibold))
+                // 会转的小钟占的地方照原来的图标，时间不挪位
+                if icon == Self.clock { mark.hidden().overlay { SendClock(color: tint ?? ink) } }
+                // 压在图片上的底一直是深的：红色、橙色用深色模式那一档，才看得清
+                else if onMedia { mark.foregroundStyle(tint ?? ink).environment(\.colorScheme, .dark) }
+                else { mark.foregroundStyle(tint ?? ink) }
+            }
             else if mine { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)) }
         }
         .foregroundStyle(ink).fixedSize()
@@ -229,9 +283,24 @@ struct Stamp: View {
     private var expiring: [Int: Double] = [:]
     /// 下面可能接预览卡片的消息 → 可以预览什么。存的是候选：现在轮到哪个要看取到了什么，由 PreviewStore 定
     private var targets: [Int: [PreviewTarget]] = [:]
+    /// 引用的是图片、视频的：会话 → 原消息的序号 → 小图的地址。放在这里先找好：引用块自己去会话里翻的话，每一行都会订阅整个会话。
+    /// 按会话分开放：预览别的会话时也会来重排，不能把正开着的这个换掉
+    private var pictures: [String: [Int: String]] = [:]
     /// 被刷屏折叠收起来的消息 → 它前面还画着的那一条（同一段话的第一条）
     private var stand: [Int: Int] = [:]
 
+    /// 消息按序号排着，对半找：几千条的群里引用很多时，一条条翻太慢
+    private func findPictures(_ c: Conversation, _ app: AppModel) {
+        var out: [Int: String] = [:], asked = Set<Int>()
+        for q in c.messages.lazy.compactMap(\.quote) + c.outgoing.compactMap(\.quote) where !q.recalled && asked.insert(q.seq).inserted {
+            var a = 0, b = c.messages.count
+            while a < b { let m = (a + b) / 2; if c.messages[m].seq < q.seq { a = m + 1 } else { b = m } }
+            guard a < c.messages.count, c.messages[a].seq == q.seq, let p = QuoteBar.picture(q, in: [c.messages[a]]).flatMap({ app.store.mediaPath($0) }) else { continue }
+            out[q.seq] = p
+        }
+        if pictures.count > 40 { pictures = [:] }
+        pictures[chat] = out.isEmpty ? nil : out
+    }
     /// 两个数组是不是同一块存储：我们手里留着一份，数据层一改就得另起一块，所以地址一样 = 内容一样
     private static func same(_ a: [ChatMessage], _ b: [ChatMessage]) -> Bool {
         a.count == b.count && a.withUnsafeBufferPointer { x in b.withUnsafeBufferPointer { y in x.baseAddress == y.baseAddress } }
@@ -239,11 +308,15 @@ struct Stamp: View {
     /// 聊天区要画的行，和每一组的最后一条（头像、气泡的小尾巴只画在它上面）
     func rows(_ chat: String, app: AppModel) -> (rows: [Row], ends: Set<String>) { refresh(chat, app); return (list, ends) }
     /// 这个会话里有没有「高度还看行外东西」的消息；没有的话 outside 一律是 0，不用逐行问
-    var hasOutside: Bool { !naming.isEmpty || !expiring.isEmpty }
+    var hasOutside: Bool { !naming.isEmpty || !expiring.isEmpty || pictures[chat] != nil }
     /// 不在行内容里、却会让这一行变高变矮的东西，合成一个数：变了就要重新量。先调过 rows 再用
     func outside(_ seq: Int, names: Int, now: Double) -> Int {
         (naming.contains(seq) ? names &* 2 &+ 1 : 0) &* 2 &+ (expiring[seq].map { $0 < now } == true ? 1 : 0)
     }
+    /// 引用块里的小图。没有原消息、已经撤回、引用的不是图的回 nil
+    func picture(_ q: Quote, chat: String) -> String? { q.recalled ? nil : pictures[chat]?[q.seq] }
+    /// 引用块带不带小图，也合进那个数里：原消息晚到（往上翻才取到）时，这一行要重画、重新量
+    func outside(quoting q: Quote?) -> Int { q.flatMap { picture($0, chat: chat) } == nil ? 0 : 1 << 40 }
     /// 这条消息下面可以预览什么。先调过 rows 再用
     func targets(_ seq: Int) -> [PreviewTarget] { targets[seq] ?? [] }
     /// 要跳到某条消息时用：它要是被折叠收起来了，列表里没有它那一行，就跳到同一段话还画着的那一条
@@ -265,6 +338,7 @@ struct Stamp: View {
                 let t = PreviewPick.targets(m); if !t.isEmpty { targets[m.seq] = t }
                 for case let .template(t) in m.pieces where t.expiresAt > 0 { expiring[m.seq] = t.expiresAt }
             }
+            findPictures(c, app)
             var last = 0
             for r in rows {
                 if case let .message(m, _, _, _) = r { last = m.seq } else if case let .folded(_, ms, _) = r, last > 0 { for m in ms { stand[m.seq] = last } }

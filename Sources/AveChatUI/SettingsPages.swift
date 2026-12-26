@@ -15,7 +15,10 @@ import ChatCore
             guard !app.probing else { app.toast("截图检查时只用演示数据，不连正式站"); return }
             Confirm.ask("退出演示，连正式站？", "连上以后看到的是真实的群和消息。默认只读，不会发出任何东西；还没登录的话会先到登录页。", ok: "连正式站") { app.switchMode(demo: false) }
         } else {
-            Confirm.ask("换成演示数据？", "换成一套编好的示例群和消息，不联网，随便点、随便发都不影响正式站。之后可以再换回来，不用重新登录。", ok: "用演示数据") { app.switchMode(demo: true) }
+            // 还有没发完的先不换：换过去以后看不到它们，也停不下来
+            func busy() -> Bool { let n = QuitAsk.left(app.store); if n > 0 { app.toast("还有 \(n) 条没发完，发完再换") }; return n > 0 }
+            guard !busy() else { return }
+            Confirm.ask("换成演示数据？", "换成一套编好的示例群和消息，不联网，随便点、随便发都不影响正式站。之后可以再换回来，不用重新登录。", ok: "用演示数据") { if !busy() { app.switchMode(demo: true) } }
         }
     }
     static func signOut(_ app: AppModel) {

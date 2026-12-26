@@ -15,7 +15,7 @@ private func custom(_ data: String, desc: String = "") -> ChatMessage {
 @Suite struct 解析 {
     @Test func 图片取中图预览取原图() {
         let m = parse(#"{"msg_seq":1,"body":[{"MsgType":"TIMImageElem","MsgContent":{"ImageInfoArray":[{"Type":1,"URL":"https://a/1","Width":1200,"Height":800},{"Type":3,"URL":"https://a/3","Width":1,"Height":1},{"Type":2,"URL":"https://a/2","Width":2,"Height":2}]}}]}"#)
-        #expect(m.pieces == [.image(thumb: "https://a/2", full: "https://a/1", width: 1200, height: 800)])
+        #expect(m.pieces == [.image(thumb: "https://a/2", full: "https://a/1", width: 1200, height: 800, small: "https://a/3")])
     }
     @Test func 自定义消息() {
         #expect(custom(#"{"type":"red_packet_notice","notice":"claimed_by","actor":{"nickname":"mika"}}"#).isTip)

@@ -19,8 +19,8 @@ enum PieceParser {
             // 网页版列表里用缩略图（3 → 2 → 1）；Mac 是 2 倍屏，先取中图更清楚
             guard let thumb = by([2, 3, 1]), let full = by([1, 2, 3]) else { return .unknown("[图片]") }
             func side(_ k: String) -> Double { let a = full[k].number ?? 0; return a > 0 ? a : max(0, thumb[k].number ?? 0) }
-            return .image(thumb: thumb["URL"].text, full: full["URL"].text, width: side("Width"), height: side("Height"))
-        case "TIMVideoFileElem": return .video(cover: c["ThumbUrl"].text, url: c["VideoUrl"].text, width: max(0, c["ThumbWidth"].number ?? 0), height: max(0, c["ThumbHeight"].number ?? 0), seconds: max(0, c["VideoSecond"].int))
+            return .image(thumb: thumb["URL"].text, full: full["URL"].text, width: side("Width"), height: side("Height"), small: { let t = by([3])?["URL"].text ?? ""; return t == thumb["URL"].text ? "" : t }())
+        case "TIMVideoFileElem": return .video(cover: c["ThumbUrl"].text, url: c["VideoUrl"].text, width: max(0, c["ThumbWidth"].number ?? 0), height: max(0, c["ThumbHeight"].number ?? 0), seconds: max(0, c["VideoSecond"].int), bytes: max(0, c["VideoSize"].int))
         case "TIMSoundElem": return .voice(url: c["Url"].text, seconds: { let s = c["Second"].number ?? 0; return s.isFinite ? Int(min(max(0, s), 86400).rounded()) : 0 }())
         case "TIMFileElem": return .file(name: c["FileName"].text.trimmed, size: max(0, c["FileSize"].int), url: c["Url"].text)
         case "TIMFaceElem": return .unknown("[表情]")

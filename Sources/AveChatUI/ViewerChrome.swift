@@ -40,10 +40,10 @@ struct MediaViewer: View {
         .onChange(of: m.video.phase) { stage.videoReady() }
     }
 
-    /// 取得慢才出转圈；取不到写清楚，给一个「再试一次」
+    /// 取得慢才出进度环；取不到写清楚，给一个「再试一次」
     @ViewBuilder private var waiting: some View {
         switch model.phase {
-        case .loading: if model.slow { ProgressView().controlSize(.large).padding(18).background(.black.opacity(0.35), in: .circle).allowsHitTesting(false) }
+        case .loading: if model.slow { QuietRing(state: app.loader.state(model.item.full), wait: 0).transition(.opacity) }
         case .failed:
             VStack(spacing: 12) {
                 Image(systemName: "photo").font(.system(size: 34, weight: .light)).foregroundStyle(.white.opacity(0.7))

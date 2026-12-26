@@ -76,6 +76,8 @@ struct NoticeView: View {
                 Image(systemName: "exclamationmark.icloud").font(.system(size: 38, weight: .light)).foregroundStyle(Theme.warn)
                 Text(title).font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.text).multilineTextAlignment(.center).padding(.top, 14)
                 if !detail.isEmpty { Text(detail).font(.system(size: 13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.top, 7) }
+                // 电脑没网才写：有网而服务器不通时不会自己重来，不能这么说
+                if app.store.waitsLink { Text("连上网后会自动继续").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 4) }
                 HStack(spacing: 10) {
                     PushButton(title: "退出登录", height: 36, wide: true) { SettingsActions.signOut(app) }
                     PushButton(title: "再试一次", kind: .main, height: 36, wide: true) { Task { await app.store.retryEnter() } }

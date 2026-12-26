@@ -59,11 +59,11 @@ struct GroupInfoPage: View {
                     Section {
                         switch tab {
                         case "members": GroupInfoMembers(group: group, found: found)
-                        case _ where sliding: ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 180).slice(first: true, last: true)
-                        case "media": GroupInfoMedia(group: group, shelf: shelf, feed: feed, sweep: sweep)
-                        case "files": GroupInfoFiles(group: group, shelf: shelf, feed: feed)
-                        case "voice": GroupInfoVoices(group: group, shelf: shelf, feed: feed)
-                        default: GroupInfoLinks(group: group, shelf: shelf, feed: feed)
+                        // hold：还在滑进来，数据到了也先不排，画骨架
+                        case "media": GroupInfoMedia(group: group, shelf: shelf, feed: feed, sweep: sweep, hold: sliding)
+                        case "files": GroupInfoFiles(group: group, shelf: shelf, feed: feed, hold: sliding)
+                        case "voice": GroupInfoVoices(group: group, shelf: shelf, feed: feed, hold: sliding)
+                        default: GroupInfoLinks(group: group, shelf: shelf, feed: feed, hold: sliding)
                         }
                     } header: {
                         InfoTabs(options: Self.tabs(direct: group.isDirect, voice: voice), now: tab) { id in
@@ -250,7 +250,7 @@ struct GroupInfoMembers: View {
                 InfoFoot(text: "找到 \(found.count) 位")
             } else if found != nil {
                 note { Text(verbatim: "没有找到昵称里带「\(query)」的成员").font(.system(size: 13)).foregroundStyle(Theme.muted) }
-            } else { note { ProgressView().controlSize(.small) } }
+            } else { note { Spinner() } }
         } else {
             let all = Contacts.ordered(list.items), waiting = list.loading || !list.loaded
             rows(all, open: list.error != nil || waiting || list.hasMore)
@@ -262,9 +262,12 @@ struct GroupInfoMembers: View {
                         PushButton(title: "再试一次", height: 28, disabled: list.loading) { Task { await store.loadMembers(group.id, more: list.loaded) } }.environment(\.flatButtons, true)
                     }.padding(.horizontal, 20)
                 }
+            } else if waiting, all.isEmpty {
+                // 第一页还没到：六行和真的一样高的骨架，到了只换里面。后面几页还是底下转圈
+                Skeleton(.members(6)).overlay(alignment: .top) { VStack(spacing: 0) { ForEach(0..<5, id: \.self) { _ in Color.clear.frame(height: 52).overlay(alignment: .bottom) { CardLine(inset: 62) } } } }.slice(last: true)
             } else if waiting || list.hasMore {
                 // 滚到这一行才取下一页；每取完一次换一个 id，它才会再出现一次
-                note { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在取成员…").font(.system(size: 12)).foregroundStyle(Theme.muted) } }
+                note { HStack(spacing: 8) { Spinner(size: .line); Text("正在取成员…").font(.system(size: 12)).foregroundStyle(Theme.muted) } }
                     .id("more-\(list.turn)").onAppear { if !waiting { Task { await store.loadMembers(group.id, more: true) } } }
             } else if all.isEmpty {
                 note { Text("这个群没有取到成员").font(.system(size: 13)).foregroundStyle(Theme.muted) }

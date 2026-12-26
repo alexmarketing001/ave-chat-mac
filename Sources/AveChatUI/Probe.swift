@@ -97,7 +97,7 @@ import ChatCore
             case "forwardpick": ui.selecting = true; ui.selection = Set(ms.suffix(n).map(\.seq)); MenuActions.forwardSelection(id, app)
             case "viewlast":
                 // 最近一张图片，直接点开看大图
-                for x in all.reversed() { for p in x.pieces { if case let .image(thumb, full, _, _) = p, let f = store.mediaPath(full) { ui.viewer = Viewing(thumb: store.mediaPath(thumb), full: f, title: x.nickname); await pause(1.5); return } } }
+                for x in all.reversed() { for p in x.pieces { if case let .image(thumb, full, _, _, _) = p, let f = store.mediaPath(full) { ui.viewer = Viewing(thumb: store.mediaPath(thumb), full: f, title: x.nickname); await pause(1.5); return } } }
             default: print("PROBE 最近的消息：" + ms.suffix(12).map { "\($0.seq)=\($0.plainText.prefix(14))" }.joined(separator: " ｜ "))
             }
             await pause(0.6)

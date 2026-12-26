@@ -79,7 +79,7 @@ struct DayPicker: View {
             .allowsHitTesting(jump.busy == nil).opacity(jump.busy == nil ? 1 : 0.4)
             HStack(spacing: 8) {
                 if let b = jump.busy {
-                    ProgressView().controlSize(.small)
+                    Spinner(size: .line, tone: Theme.text2)
                     Text(b.asked > 0 ? "正在找\(b.name)，看了 \(b.asked) 处" : "正在找\(b.name)").font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.text2).lineLimit(1)
                     Spacer(minLength: 0)
                     PushButton(title: "取消", height: 26) { jump.cancel() }

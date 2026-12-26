@@ -72,40 +72,46 @@ struct ConversationDrop: DropDelegate {
     }
 }
 
-/// 把一批图发出去：一张张压好、一张张发，前一张有了结果再发下一张，群里的先后才跟选的顺序一样。
+/// 把一批图发出去：点了发送就全部（连同跟着的正文）摆进会话，再一张张压好、一张张发，前一张有了结果再发下一张，群里的先后才跟选的顺序一样。
 /// 输入框的发送、拖进来的「直接发送」共用；都要过只读这道检查，真正发的时候数据层还会再查一次
 @MainActor enum ImageSend {
     /// 跟在图后面的正文
     struct Tail { var text: String, quote: Quote?, at: [String], atAll: Bool, mentions: DraftBox.Mentions }
-    /// 前一张有了结果才发下一张。半路发不了了（关了「允许发送」、登录过期、群不在了）就停下，
-    /// 剩下的图放回待发区、正文放回输入框，并说一声还剩多少
+    /// 前一张有了结果才发下一张。没轮到的可以直接取消，后面的照发。半路发不了了（关了「允许发送」、登录过期、群不在了）就停下，
+    /// 没发的从会话里收回来：图放回待发区、正文放回输入框，并说一声还剩多少
     static func run(_ images: [PendingImage], to chat: String, _ app: AppModel, tail: Tail? = nil) async {
         let data = app.store
         guard data.canWrite else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发图片"); return }
         // 草稿和账号先拿住：登录过期以后再问，就不是原来那个人的了
         let limit = data.imageMax, who = data.me, draft = ComposerMemory.draft(chat, store: data)
-        let line = SendLine.shared.hold(images.count + (tail == nil ? 0 : 1)); defer { line.close() }
-        var failed = 0, rest: [PendingImage] = [], stopped = false
-        for (i, img) in images.enumerated() {
-            let raw = img.data
-            guard let small = await Task.detached(priority: .userInitiated, operation: { ImageSqueeze.fit(raw, limit: limit) }).value else { failed += 1; line.take(); continue }
-            line.take()
-            if await data.sendImage(small, to: chat, wait: false) == .none { rest = Array(images[i...]); stopped = true; break }
+        // 摆进去的都算「没发完」（见 ChatStore.sending），退出时会问，不用再记进 SendLine
+        let ids = data.lineUp(images.map { .image($0.data) } + (tail.map { [.text($0.text, quote: $0.quote, at: $0.at, atAll: $0.atAll)] } ?? []), to: chat)
+        // 原图可能很大：压好之前先画待发区那张小图，占的地方按原图的宽高算
+        for (id, img) in zip(ids, images) { OutgoingThumb.put(id, img.thumb, size: OutgoingThumb.pixels(img.data) ?? img.thumb.size) }
+        var failed = 0, rest = ids.isEmpty ? images : [], stopped = ids.isEmpty
+        for (i, img) in images.enumerated() where !stopped {
+            let id = ids[i], raw = img.data
+            if data.calledOff(id) { continue }
+            let small = await Task.detached(priority: .userInitiated) { ImageSqueeze.fit(raw, limit: limit).map { ($0, OutgoingThumb.decode($0)) } }.value
+            guard let (bytes, shot) = small else { if !data.calledOff(id) { failed += 1; data.withdraw([id]) }; continue }
+            if let shot { OutgoingThumb.put(id, shot.image, size: shot.size) }
+            if await data.takeTurn(id, image: bytes, wait: false) == .none { stopped = true; rest = zip(ids, images).dropFirst(i).filter { !data.calledOff($0.0) }.map(\.1) }
         }
-        if let tail {
-            line.take()
-            if !stopped { stopped = await data.post(tail.text, to: chat, quote: tail.quote, at: tail.at, atAll: tail.atAll, wait: false) == .none }
-            if stopped {
-                draft.mentions.add(tail.mentions)
-                data.putBack(tail.text, quote: tail.quote, mentions: tail.mentions, to: chat, of: who)
-            }
+        var words = tail
+        if tail != nil, let id = ids.last {
+            if !stopped { stopped = await data.takeTurn(id, wait: false) == .none }
+            if data.calledOff(id) { words = nil }
         }
-        if stopped {
-            draft.images = rest + draft.images
-            // 已经退出来了：@ 的名单跟着草稿存好了，手里的不能留给下一个登录的人
-            if data.me != who { data.draftMentions[chat] = nil }
-            app.toast(left(rest.count, text: tail != nil, why: data.me != who ? "登录过期了" : data.canWrite ? "这个群发不了了" : "「允许发送」关了"))
-        } else if failed > 0 { app.toast("有 \(failed) 张图片压不到 \(limit / 1024) KB 以内，没有发出去") }
+        guard stopped else { if failed > 0 { app.toast("有 \(failed) 张图片压不到 \(limit / 1024) KB 以内，没有发出去") }; return }
+        data.withdraw(ids)
+        if let words {
+            draft.mentions.add(words.mentions)
+            data.putBack(words.text, quote: words.quote, mentions: words.mentions, to: chat, of: who)
+        }
+        draft.images = rest + draft.images
+        // 已经退出来了：@ 的名单跟着草稿存好了，手里的不能留给下一个登录的人
+        if data.me != who { data.draftMentions[chat] = nil }
+        if !rest.isEmpty || words != nil { app.toast(left(rest.count, text: words != nil, why: data.me != who ? "登录过期了" : data.canWrite ? "这个群发不了了" : "「允许发送」关了")) }
     }
     static func left(_ images: Int, text: Bool, why: String) -> String {
         let what = [images > 0 ? "\(images) 张图片" : nil, text ? "后面的文字" : nil].compactMap { $0 }.joined(separator: "和")

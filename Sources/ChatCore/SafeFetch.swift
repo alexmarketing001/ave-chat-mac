@@ -47,7 +47,7 @@ final class SafeFetch: @unchecked Sendable {
 
     /// wants：看响应类型决定要不要收正文（不要的话 data 是空的，status、mime 照给）；非 2xx 的正文一律不收。
     /// follow = false：不跟跳转，3xx 原样回给调用的人。headers 只发给第一个地址，跳走以后不再带
-    func get(_ first: URL, agent: String, accept: String, headers: [String: String] = [:], follow: Bool = true, limit: Limit, wants: @escaping @Sendable (String) -> Bool = { _ in true }) async throws -> Reply {
+    func get(_ first: URL, agent: String, accept: String, headers: [String: String] = [:], follow: Bool = true, limit: Limit, progress: @escaping @Sendable (Double) -> Void = { _ in }, wants: @escaping @Sendable (String) -> Bool = { _ in true }) async throws -> Reply {
         let until = Date().addingTimeInterval(seconds)
         guard var url = Self.upgraded(first) else { throw Failure.blocked }
         for hop in 0...Self.maxRedirects {
@@ -62,7 +62,7 @@ final class SafeFetch: @unchecked Sendable {
             // 压缩过的正文系统会先整块解开才交给我们，几百字节能解出几百 MB，「边收边数」来不及拦：说好不要压缩，对方硬要压的不收（见 Collector）
             r.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             if hop == 0 { for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) } }
-            let c = Collector(limit: limit, wants: wants)
+            let c = Collector(limit: limit, progress: progress, wants: wants)
             let (reply, location) = try await c.run(session, r, seconds: left)
             guard follow, (300..<400).contains(reply.status), let location else { return reply }
             guard let to = URL(string: location, relativeTo: url)?.absoluteURL, let next = Self.upgraded(to) else { throw Failure.blocked }
@@ -160,11 +160,12 @@ final class SafeFetch: @unchecked Sendable {
 
     /// 收一个请求。跳转不跟（交给上面检查过再去），服务器证书自己验，别的认证一律不理
     private final class Collector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-        private let limit: Limit, wants: @Sendable (String) -> Bool
+        private let limit: Limit, progress: @Sendable (Double) -> Void, wants: @Sendable (String) -> Bool
+        private var all: Int64 = -1, told = 0.0
         private let lock = NSLock()
         private var k: CheckedContinuation<(Reply, String?), Error>?
         private var reply: Reply?, location: String?, failure: Failure?, enough = false
-        init(limit: Limit, wants: @escaping @Sendable (String) -> Bool) { self.limit = limit; self.wants = wants }
+        init(limit: Limit, progress: @escaping @Sendable (Double) -> Void, wants: @escaping @Sendable (String) -> Bool) { self.limit = limit; self.progress = progress; self.wants = wants }
 
         func run(_ s: URLSession, _ r: URLRequest, seconds: Double) async throws -> (Reply, String?) {
             let task = s.dataTask(with: r); task.delegate = self
@@ -199,7 +200,7 @@ final class SafeFetch: @unchecked Sendable {
             if go, !packed.isEmpty, packed != "identity" { fail(.network); go = false }
             if go, case let .fail(n) = limit, h.expectedContentLength > Int64(n) { fail(.tooLarge); go = false }
             lock.withLock {
-                reply = Reply(status: h.statusCode, mime: mime, charset: h.textEncodingName, url: u); location = h.value(forHTTPHeaderField: "Location")
+                reply = Reply(status: h.statusCode, mime: mime, charset: h.textEncodingName, url: u); location = h.value(forHTTPHeaderField: "Location"); all = go ? h.expectedContentLength : -1
                 if !go { enough = true }
             }
             completionHandler(go ? .allow : .cancel)
@@ -221,7 +222,10 @@ final class SafeFetch: @unchecked Sendable {
                     enough = true; return true
                 }
             }
-            if stop { dataTask.cancel() }
+            if stop { dataTask.cancel(); return }
+            // 走了不到百分之二不报
+            let p = lock.withLock { () -> Double? in guard let r = reply, let p = TransferWatch.share(Int64(r.data.count), all), p - told >= 0.02 || p >= 1 && told < 1 else { return nil }; told = p; return p }
+            if let p { progress(p) }
         }
         /// 真正连到的地址（走代理的不看：那是代理的地址）
         func urlSession(_ s: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {

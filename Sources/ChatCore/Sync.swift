@@ -2,6 +2,7 @@ import Foundation
 
 /// 取新消息的办法和网页版一样：从「最新一条往回 50 条」取起按序号合并，晚到的补得上、这一段里撤回的也会更新
 public enum Sync {
+    static func photo(_ m: ChatMessage) -> Bool { !m.pieces.isEmpty && m.pieces.allSatisfy { if case .image = $0 { return true }; return false } }
     public static let overlap = 50
     public enum Result: Equatable { case unchanged, merged([ChatMessage], added: Int), gap }
 
@@ -37,14 +38,24 @@ public enum Sync {
     }
 
     /// 发出去的和镜像回来的对上了就收起
-    public static func settle(_ out: [Outgoing], with messages: [ChatMessage], me: String) -> [Outgoing] {
-        var used = Set(out.compactMap(\.seq))
-        return out.filter { it in
-            if let s = it.seq { return !messages.contains { $0.seq == s } }
-            guard it.state == .unknown || it.state == .sent else { return true }
-            guard let hit = messages.first(where: { !used.contains($0.seq) && $0.senderID == me && !$0.recalled && $0.seq > it.after && $0.plainText == Emoji.replace(it.text) }) else { return true }
-            used.insert(hit.seq); return false
+    public static func settle(_ out: [Outgoing], with messages: [ChatMessage], me: String) -> [Outgoing] { var none = Set<Int>(); return settle(out, with: messages, me: me, claimed: &none) }
+    /// claimed：这个会话里已经认过主的序号，收起来的也留着。不留的话，没发出去的那张会把别的图当成自己、悄悄收掉。
+    /// 没拿到序号的只能猜，宁可多留一会儿让人自己看：图片只认纯图片消息；一样的还有在路上的先不猜；几张都说不准、群里的又不够数时，分不清是哪张，都留着
+    public static func settle(_ out: [Outgoing], with messages: [ChatMessage], me: String, claimed: inout Set<Int>) -> [Outgoing] {
+        claimed.formUnion(out.compactMap(\.seq))
+        func loose(_ o: Outgoing) -> Bool { o.seq == nil && (o.state == .unknown || o.state == .sent) }
+        func alike(_ a: Outgoing, _ b: Outgoing) -> Bool { a.image != nil || b.image != nil ? a.image != nil && b.image != nil : a.text == b.text }
+        func own(_ m: ChatMessage, after: Int, _ taken: Set<Int>) -> Bool { m.seq > after && m.senderID == me && !m.recalled && !taken.contains(m.seq) }
+        let pictures = out.filter { loose($0) && $0.image != nil }, from = pictures.map(\.after).min() ?? 0
+        let enough = pictures.count < 2 || messages.count { own($0, after: from, claimed) && photo($0) } >= pictures.count
+        var left: [Outgoing] = []
+        for it in out {
+            if let s = it.seq { if !messages.contains(where: { $0.seq == s }) { left.append(it) }; continue }
+            guard loose(it), it.image == nil || enough, !out.contains(where: { $0.id != it.id && $0.state == .sending && !$0.waiting && $0.seq == nil && alike($0, it) }),
+                  let hit = messages.first(where: { own($0, after: it.after, claimed) && (it.image != nil ? photo($0) : $0.plainText == Emoji.replace(it.text)) }) else { left.append(it); continue }
+            claimed.insert(hit.seq)
         }
+        return left
     }
 }
 

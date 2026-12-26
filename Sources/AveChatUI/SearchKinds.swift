@@ -98,7 +98,7 @@ struct SearchKindResults: View {
                         }.padding(.bottom, ChatListPane.tabBarRoom + 4)
                     }.scrollIndicators(.never).id(kind)
                 }
-            } else { ProgressView().controlSize(.small) }
+            } else { Spinner() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: turn) { await shelf.look(kind, query, app) }

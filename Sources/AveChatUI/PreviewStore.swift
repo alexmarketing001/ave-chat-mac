@@ -269,23 +269,30 @@ import ChatCore
     private let cache = NSCache<NSString, NSImage>()
     private var running: [String: Task<NSImage?, Never>] = [:]
     private var failed: [String: Date] = [:]
+    private var states: [String: LoadState] = [:]
     init(_ s: PreviewSource) { source = s; cache.totalCostLimit = 60 << 20 }
     private static func key(_ url: String, _ box: CGSize) -> String { "\(Int(box.width))x\(Int(box.height))|\(url)" }
     func cached(_ url: String, _ box: CGSize) -> NSImage? { cache.object(forKey: Self.key(url, box) as NSString) }
+    func state(_ url: String, _ box: CGSize) -> LoadState {
+        let key = Self.key(url, box); if let s = states[key] { return s }
+        if states.count > 1000 { states = states.filter { $0.value.phase == .loading } }
+        let s = LoadState(); states[key] = s; return s
+    }
     func load(_ url: String, _ box: CGSize) async -> NSImage? {
         guard !url.isEmpty else { return nil }
         if let hit = cached(url, box) { return hit }
         let key = Self.key(url, box)
         if let at = failed[key] { if Date().timeIntervalSince(at) < PreviewStore.retryAfter { return nil }; failed[key] = nil }
         if let t = running[key] { return await t.value }
-        let source = source
+        let source = source, state = state(url, box)
+        state.share = 0; state.phase = .loading
         let t = Task.detached(priority: .utility) { () -> NSImage? in
-            guard let d = await source.image(url), let cg = await Self.decoding.run({ Self.shrink(d, box) }) else { return nil }
+            guard let d = await source.image(url, progress: { p in Task { @MainActor in if state.phase == .loading, p > state.share { state.share = p } } }), let cg = await Self.decoding.run({ Self.shrink(d, box) }) else { return nil }
             return NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / 2, height: CGFloat(cg.height) / 2))
         }
         running[key] = t
         let img = await t.value
-        running[key] = nil
+        running[key] = nil; state.phase = img == nil ? .off : .idle
         if let img { cache.setObject(img, forKey: key as NSString, cost: Int(img.size.width * img.size.height * 16)) } else { if failed.count > 500 { failed = [:] }; failed[key] = Date() }
         return img
     }

@@ -20,4 +20,6 @@ struct AveChatApp: App {
 UserDefaults.standard.set(0, forKey: "AppleFontSmoothing")
 // 截图检查一律待在后台（平时什么都不做）
 MainActor.assumeIsolated { Backstage.enter() }
+// 演示数据里发图不真的上传：装成传一两秒，进度环、取消才看得到。截图检查默认不装，要看时用 AVE_CHAT_UPLOAD=秒数
+DemoUpload.pace()
 AveChatApp.main()

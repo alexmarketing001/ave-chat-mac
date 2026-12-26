@@ -93,7 +93,9 @@ public struct Outgoing: Identifiable, Equatable, Sendable {
     public var seq: Int?
     /// 出现过一次「结果未知」就一直记着：之后重发明确失败了，上一次也可能已经进群
     public var maybeSent = false
-    /// 发的是图片时：已经压好的图片内容（text 为空）
+    /// 点了发送、还没轮到（一次发好几张时）：state 也是 sending，但请求还没发出去，可以直接拿掉
+    public var waiting = false
+    /// 发的是图片时：已经压好的图片内容（text 为空）。还没轮到的是没压过的原图
     public var image: Data? = nil
     public var atIDs: [String] = []
     public var atAll = false

@@ -15,30 +15,35 @@ struct MediaPiece: View {
 
     var body: some View {
         switch piece {
-        case let .image(thumb, full, w, h):
-            picture(thumb, RowStyle.fit(w, h, maxWidth: ctx.inPanel ? 240 : 300, maxHeight: ctx.inPanel ? 260 : 340), help: "点开看大图", label: "图片") {
+        case let .image(thumb, full, w, h, small):
+            picture(thumb, RowStyle.fit(w, h, maxWidth: ctx.inPanel ? 240 : 300, maxHeight: ctx.inPanel ? 260 : 340), help: "点开看大图", label: "图片", small: small) {
                 if let f = store.mediaPath(full) { app.ui.viewer = MediaGallery.viewing(ctx, thumb: store.mediaPath(thumb), full: f, app) } else { app.toast("这张图片的地址不在允许的范围里，打不开") }
             }
-        case let .video(cover, url, w, h, seconds):
-            picture(cover, RowStyle.fit(w, h, maxWidth: ctx.inPanel ? 240 : 300, maxHeight: ctx.inPanel ? 260 : 340, fallback: CGSize(width: 220, height: 140)), help: "播放视频", label: "视频") {
+        case let .video(cover, url, w, h, seconds, bytes):
+            let own = RowStyle.fit(w, h, maxWidth: ctx.inPanel ? 240 : 300, maxHeight: ctx.inPanel ? 260 : 340, fallback: CGSize(width: 220, height: 140)), tag = Self.videoTag(seconds, bytes, roomy: cell == nil && own.width >= 150)
+            picture(cover, own, help: "播放视频", label: "视频") {
                 if let f = store.mediaPath(url, kind: .video) { app.ui.viewer = MediaGallery.viewing(ctx, thumb: store.mediaPath(cover), full: f, app) } else { app.toast("这个视频的地址不在允许的范围里，打不开") }
             }
-            .overlay { Image(systemName: "play.fill").font(.system(size: 20)).foregroundStyle(.white).offset(x: 1.5).frame(width: 48, height: 48).background(.black.opacity(0.46), in: .circle).scaleEffect(cell == nil ? 1 : 0.75).allowsHitTesting(false) }
-            .overlay(alignment: .topLeading) { if seconds > 0 { Text(PieceFormat.clock(seconds)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.white).padding(.horizontal, 6).frame(height: 18).background(RowStyle.onMedia, in: .capsule).padding(7).allowsHitTesting(false) } }
+            .overlay { Image(systemName: "play.fill").font(.system(size: 20)).foregroundStyle(.white).offset(x: 1.5).frame(width: 48, height: 48).background(.black.opacity(0.46), in: .circle).overlay { if let p = store.mediaPath(cover) { MediaRing(path: p, side: 48, around: true).id(p) } }.scaleEffect(cell == nil ? 1 : 0.75).allowsHitTesting(false) }
+            .overlay(alignment: .topLeading) { if !tag.isEmpty { Text(tag).font(.system(size: 11).monospacedDigit()).foregroundStyle(.white).padding(.horizontal, 6).frame(height: 18).background(RowStyle.onMedia, in: .capsule).padding(7).allowsHitTesting(false) } }
         case let .sticker(url, w, h):
             let size = RowStyle.fit(w, h, maxWidth: 128, maxHeight: 128, fallback: CGSize(width: 120, height: 120))
-            RemoteImage(path: store.mediaPath(url), fill: false, animated: true) { placeholder("face.smiling", "表情包") }
+            RemoteImage(path: store.mediaPath(url), fill: false, animated: true, ringed: true) { StickerWait(path: store.mediaPath(url)) }
                 .frame(width: size.width, height: size.height)
                 .overlay(alignment: .bottomTrailing) { stamp }.accessibilityLabel("表情包")
         default: EmptyView()
         }
     }
+    /// 视频左上角的字：多长、多大。整段取完才能放，点之前先知道要等多少；地方小就只写多长
+    static func videoTag(_ seconds: Int, _ bytes: Int, roomy: Bool) -> String {
+        [seconds > 0 ? PieceFormat.clock(seconds) : "", roomy && bytes > 0 ? PieceFormat.size(bytes) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
     /// 点开的大图从这里飞出来、关掉飞回来
     private var spot: String? {
         if ctx.seq > 0 { return Viewing.spot(chat: ctx.chat, seq: ctx.seq, piece: ctx.index) }
         switch piece {
-        case let .image(_, full, _, _): return store.mediaPath(full).map(Viewing.spot(full:))
-        case let .video(_, url, _, _, _): return store.mediaPath(url, kind: .video).map(Viewing.spot(full:))
+        case let .image(_, full, _, _, _): return store.mediaPath(full).map(Viewing.spot(full:))
+        case let .video(_, url, _, _, _, _): return store.mediaPath(url, kind: .video).map(Viewing.spot(full:))
         default: return nil
         }
     }
@@ -46,15 +51,18 @@ struct MediaPiece: View {
         ZStack { Theme.chip; VStack(spacing: 4) { Image(systemName: icon).font(.system(size: 20, weight: .light)); Text(text).font(.system(size: 11)) }.foregroundStyle(Theme.faint) }
     }
     /// 按消息里带的宽高先占好位置，图片晚到时列表不跳
-    private func picture(_ url: String, _ own: CGSize, help: String, label: String, _ tap: @escaping () -> Void) -> some View {
+    private func picture(_ url: String, _ own: CGSize, help: String, label: String, small: String = "", _ tap: @escaping () -> Void) -> some View {
         let shape = UnevenRoundedRectangle(cornerRadii: cell?.corners ?? .init(topLeading: corner, bottomLeading: corner, bottomTrailing: corner, topTrailing: corner))
+        let path = store.mediaPath(url), video = label == "视频"
         let face = Button(action: tap) {
-            RemoteImage(path: store.mediaPath(url)) { placeholder(label == "视频" ? "film" : "photo", label) }
+            // 图没到之前：有小图就垫糊的，没有就是一块底色；地址不能取的才写上是什么
+            RemoteImage(path: path, ringed: true) { SoftBase(path: store.mediaPath(small), main: path) { if path == nil { placeholder(video ? "film" : "photo", label) } else { Theme.chip } } }
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipShape(shape).flies(spot, corner: cell == nil ? corner : AlbumGrid.inner)
                 .overlay(shape.strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
                 .overlay(alignment: .bottomTrailing) { stamp.padding(6) }
                 .contentShape(shape)
         }.buttonStyle(.plain).help(help).accessibilityLabel(label)
+            .overlay { if let path, !video { MediaRing(path: path, side: cell == nil ? LoadRing.big : LoadRing.small).id(path) } }
         return Group { if cell == nil { FitCells(size: own, frames: [CGRect(origin: .zero, size: own)]) { face } } else { face } }
     }
 }

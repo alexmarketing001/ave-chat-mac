@@ -37,6 +37,8 @@ import ChatCore
     static let most = 5
     /// 一口气取着
     private(set) var busy = false
+    /// 停在这一栏以后，往前找过一口气了
+    private(set) var tried = false
     /// 离底不到一屏
     @ObservationIgnored private(set) var near = false
     /// 停稳了、停着的是要翻消息的那几栏，才许取
@@ -48,7 +50,7 @@ import ChatCore
 
     nonisolated static func near(bottom: CGFloat, height: CGFloat) -> Bool { bottom < height * 2 }
     func set(near n: Bool) { guard near != n else { return }; near = n; if n { pull() } }
-    func set(on o: Bool) { on = o; if o, near { pull() } }
+    func set(on o: Bool) { on = o; if !o, tried { tried = false }; if o, near { pull() } }
     /// 开始一口气
     func pull() {
         guard on, !busy else { return }
@@ -61,7 +63,7 @@ import ChatCore
                 // 等新来的排好，才知道离底还有多远
                 try? await Task.sleep(for: .milliseconds(80))
             } while near && on && pages < Self.most
-            busy = false
+            busy = false; tried = true
         }
     }
     /// 往前取一页消息。序号没变就是没取到

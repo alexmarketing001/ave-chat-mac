@@ -38,7 +38,8 @@ public struct RootView: View {
         let store = app.store
         Group {
             switch store.phase {
-            case .checking: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
+            // 钥匙串还没读到：不知道有没有登录，只转圈，不画主界面的架子（那是 ShellGate 的事）
+            case .checking: ZStack { if !store.known { Spinner(size: .page) } }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
             case let .loggedOut(reason):
                 LoginView(reason: reason)
                     // 退出那一刻要说的话（等着的转发没有发出去）：主界面已经不在了，在这里说
@@ -50,6 +51,7 @@ public struct RootView: View {
             case .ready: AppShell()
             }
         }
+        .overlay { ShellGate() }
         // 面板挂在最外面这一层（要在 .environment 之前，面板里才拿得到 app）：没登录时「关于」「快捷键一览」也打得开
         .modifier(SheetHost(app: app))
     }

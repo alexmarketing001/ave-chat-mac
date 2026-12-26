@@ -27,7 +27,7 @@ private func message(_ seq: Int, _ from: String, _ body: String?, at: Int, quote
         #expect(element("TIMImageElem", ["ImageInfoArray": [["Type": 1, "URL": ""]]]) == .unknown("[图片]"))
     }
     @Test func 视频语音文件() {
-        #expect(element("TIMVideoFileElem", ["ThumbUrl": "https://a/c", "VideoUrl": "https://a/v", "ThumbWidth": 360, "ThumbHeight": "640", "VideoSecond": 16]) == .video(cover: "https://a/c", url: "https://a/v", width: 360, height: 640, seconds: 16))
+        #expect(element("TIMVideoFileElem", ["ThumbUrl": "https://a/c", "VideoUrl": "https://a/v", "ThumbWidth": 360, "ThumbHeight": "640", "VideoSecond": 16, "VideoSize": 2048]) == .video(cover: "https://a/c", url: "https://a/v", width: 360, height: 640, seconds: 16, bytes: 2048))
         #expect(element("TIMSoundElem", ["Url": "https://a/s", "Second": 6.6]) == .voice(url: "https://a/s", seconds: 7))
         #expect(element("TIMSoundElem", ["Url": "https://a/s", "Second": -3])?.summary == "[语音]")
         // 时长是别人写的：超大数、inf、nan 都不能崩

@@ -50,8 +50,8 @@ struct QuoteBar: View, Equatable {
         guard !q.recalled, let m = messages.last(where: { $0.seq == q.seq }), !m.recalled else { return nil }
         for p in m.pieces {
             switch p {
-            case let .image(thumb, full, _, _): return thumb.isEmpty ? full : thumb
-            case let .video(cover, _, _, _, _): if !cover.isEmpty { return cover }
+            case let .image(thumb, full, _, _, _): return thumb.isEmpty ? full : thumb
+            case let .video(cover, _, _, _, _, _): if !cover.isEmpty { return cover }
             default: continue
             }
         }

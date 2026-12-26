@@ -3,7 +3,7 @@ import AppKit
 import ChatCore
 
 /// 会话列表、分组、标签栏、快捷键的截图检查命令：
-/// - offline: → 摆出连不上服务器的样子（左下角的圆钮）；offline:open 展开着
+/// - offline: → 摆出连不上服务器的样子（左下角的圆钮、顶栏第二行）；offline:wait 电脑没网；offline:update 刚连上正在补；offline:open 圆钮展开着
 /// - archive:名字 → 归档名字里带这几个字的会话（下面出撤销条）；undo: 点「撤销」
 /// - recent:名字,名字 → 当作刚打开过这几个；switcher:n → 打开 ⌃Tab 切换器，再往后挪 n 个；switcher:go 松开
 /// - words:词,词 → 摆出最近搜过的词；searchfocus: → 光标进搜索框
@@ -29,7 +29,7 @@ extension Probe {
         let store = app.store
         let parts = arg.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
         switch cmd {
-        case "offline": app.settings.setFlag("probe.offline", arg != "off"); if arg == "open" { app.settings.setFlag("probe.offline.open", true) }; await wait(1.6)
+        case "offline": app.settings.setFlag("probe.offline", arg != "off"); app.settings.extra["probe.offline.as"] = arg; if arg == "open" { app.settings.setFlag("probe.offline.open", true) }; await wait(0.6)
         case "archive": if let id = find(arg) { ListActions.archive(id, app); await wait(0.5) }
         case "undo": UndoCenter.shared.undo(); await wait(0.5)
         case "recent": for n in parts.reversed() { if let id = find(n) { RecentChats.shared.note(id) } }

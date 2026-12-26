@@ -139,7 +139,7 @@ enum Contacts {
     static func ordered(_ ms: [Member]) -> [Member] { ms.enumerated().sorted { (rank($0.element.role), $0.offset) < (rank($1.element.role), $1.offset) }.map(\.element) }
 
     // ---- 从手里的消息里找图片、文件、链接 ----
-    struct Media: Identifiable, Equatable { var id: String; var seq: Int; var thumb: String, full: String; var video: Bool; var seconds: Int; var sender: String; var at: Int }
+    struct Media: Identifiable, Equatable { var id: String; var seq: Int; var thumb: String, full: String; var video: Bool; var seconds: Int; var sender: String; var at: Int; var small = "" }
     struct FileItem: Identifiable, Equatable { var id: String; var seq: Int; var name: String; var size: Int; var url: String; var sender: String; var at: Int }
     struct Link: Identifiable, Equatable { var id: String; var seq: Int; var url: URL; var sender: String; var at: Int }
 
@@ -156,8 +156,8 @@ enum Contacts {
         usable(ms, hidden).flatMap { m in
             m.pieces.enumerated().compactMap { i, p -> Media? in
                 switch p {
-                case let .image(thumb, full, _, _): return Media(id: "\(m.seq)-\(i)", seq: m.seq, thumb: thumb, full: full, video: false, seconds: 0, sender: m.senderID, at: m.sentAt)
-                case let .video(cover, url, _, _, sec): return Media(id: "\(m.seq)-\(i)", seq: m.seq, thumb: cover, full: url, video: true, seconds: sec, sender: m.senderID, at: m.sentAt)
+                case let .image(thumb, full, _, _, small): return Media(id: "\(m.seq)-\(i)", seq: m.seq, thumb: thumb, full: full, video: false, seconds: 0, sender: m.senderID, at: m.sentAt, small: small)
+                case let .video(cover, url, _, _, sec, _): return Media(id: "\(m.seq)-\(i)", seq: m.seq, thumb: cover, full: url, video: true, seconds: sec, sender: m.senderID, at: m.sentAt)
                 default: return nil
                 }
             }

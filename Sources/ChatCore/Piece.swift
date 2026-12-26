@@ -3,8 +3,10 @@ import Foundation
 /// 一条消息里的一段。和网页版 chatPiece 同一套分类
 public enum Piece: Equatable, Sendable {
     case text(String)
-    case image(thumb: String, full: String, width: Double, height: Double)
-    case video(cover: String, url: String, width: Double, height: Double, seconds: Int)
+    /// small：最小的那一档，几 KB。只拿来糊成底，等 thumb 到
+    case image(thumb: String, full: String, width: Double, height: Double, small: String = "")
+    /// bytes：文件多大，没说就是 0
+    case video(cover: String, url: String, width: Double, height: Double, seconds: Int, bytes: Int = 0)
     case voice(url: String, seconds: Int)
     case file(name: String, size: Int, url: String)
     /// 画不出专门样子的卡片：种类 + 标题 + 一行说明（靠它自带的摘要「[直播] 标题」拆出来）

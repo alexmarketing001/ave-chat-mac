@@ -85,7 +85,7 @@ import AppKit
     /// 同一张图的原图到了：接着现在的倍数、位置，淡入
     func sharpen(_ image: CGImage, size: CGSize) {
         let was = natural == .zero; natural = size
-        if was || main.contents != nil { let t = CATransition(); t.type = .fade; t.duration = ViewerMath.fade; main.add(t, forKey: "fade") }
+        if was || main.contents != nil || move == nil { let t = CATransition(); t.type = .fade; t.duration = ViewerMath.fade; main.add(t, forKey: "fade") }
         put(image, on: main)
         if var m = move { if m.to.back > 0 { m.to = rest; move = m } } else { pose = rest; apply() }
     }

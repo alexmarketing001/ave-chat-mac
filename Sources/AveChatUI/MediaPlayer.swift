@@ -28,8 +28,8 @@ enum MediaFile {
         let e = (URL(string: raw)?.pathExtension ?? "").lowercased()
         return (1...4).contains(e.count) && e.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? e : fallback
     }
-    static func fetch(api: ChatAPI, path: String, fallback: String) async throws -> URL {
-        let got = try await api.mediaData(path: path)
+    static func fetch(api: ChatAPI, path: String, fallback: String, progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
+        let got = try await api.mediaData(path: path, progress: progress)
         guard !got.data.isEmpty else { throw ChatError.failed("内容是空的") }
         let url = dir.appendingPathComponent(UUID().uuidString + "." + ext(mime: got.mime, path: path, fallback: fallback))
         try got.data.write(to: url, options: .atomic)
@@ -102,6 +102,8 @@ enum VoiceShape {
     private(set) var elapsed = 0.0
     private(set) var duration = 0.0
     private(set) var rate: Float = 1
+    /// 正在取的那条走了多少
+    private(set) var share = 0.0
     /// 解出来的真波形：地址 → 64 段
     private(set) var peaks: [String: [Float]] = [:]
     /// 测试里调成 0：不出声
@@ -126,12 +128,12 @@ enum VoiceShape {
         stop()
         key = k
         guard let path else { phase = .failed("地址不在允许的范围里，播不了"); return }
-        phase = .loading
+        phase = .loading; share = 0
         let mine = turn
         if let store, let chat = store.selected { watch(store, chat: chat, turn: mine) }
         job = Task {
             do {
-                let url = try await MediaFile.fetch(api: api, path: path, fallback: "m4a")
+                let url = try await MediaFile.fetch(api: api, path: path, fallback: "m4a") { [weak self] p in Task { @MainActor in if let self, self.turn == mine, p > self.share { self.share = p } } }
                 guard mine == turn else { MediaFile.remove(url); return }
                 file = url
                 let p = try AVAudioPlayer(contentsOf: url)
@@ -185,6 +187,26 @@ enum VoiceShape {
     nonisolated func audioPlayerDecodeErrorDidOccur(_ p: AVAudioPlayer, error: Error?) { Task { @MainActor in if self.player === p { self.fail("这种格式播不了") } } }
 }
 
+/// 波形的那一排竖条。高度能渐变：真波形解出来时从编的那副长过去
+struct WaveBars: Shape {
+    var heights: [CGFloat]
+    var animatableData: Heights { get { Heights(v: heights) } set { heights = newValue.v } }
+    struct Heights: VectorArithmetic {
+        var v: [CGFloat]
+        static let zero = Heights(v: [])
+        private static func mix(_ a: Heights, _ b: Heights, _ f: (CGFloat, CGFloat) -> CGFloat) -> Heights { Heights(v: (0..<max(a.v.count, b.v.count)).map { f($0 < a.v.count ? a.v[$0] : 0, $0 < b.v.count ? b.v[$0] : 0) }) }
+        static func + (a: Heights, b: Heights) -> Heights { mix(a, b, +) }
+        static func - (a: Heights, b: Heights) -> Heights { mix(a, b, -) }
+        mutating func scale(by k: Double) { v = v.map { $0 * k } }
+        var magnitudeSquared: Double { v.reduce(0) { $0 + Double($1 * $1) } }
+    }
+    func path(in r: CGRect) -> Path {
+        var p = Path(); let step = r.width / CGFloat(max(1, heights.count))
+        for (i, h) in heights.enumerated() { let bar = max(3, h * r.height); p.addRoundedRect(in: CGRect(x: CGFloat(i) * step, y: (r.height - bar) / 2, width: 2.5, height: bar), cornerSize: CGSize(width: 1.25, height: 1.25)) }
+        return p
+    }
+}
+
 /// 语音条：圆形播放钮 + 波形 + 时长 + 倍速。点了才去取内容；大小固定，播放、出错都不会让行高变
 struct VoiceBar: View {
     let url: String, seconds: Int, mine: Bool
@@ -199,22 +221,18 @@ struct VoiceBar: View {
                 ZStack {
                     Circle().fill(Theme.accent)
                     switch phase {
-                    case .loading: ProgressView().controlSize(.small).tint(.white).colorScheme(.dark)
+                    case .loading: ButtonRing(share: p.share, side: 36)
                     case .playing: Image(systemName: "pause.fill").font(.system(size: 14))
                     case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .semibold))
                     default: Image(systemName: "play.fill").font(.system(size: 14)).offset(x: 1)
                     }
                 }.foregroundStyle(.white).frame(width: 36, height: 36).contentShape(.circle)
-            }.buttonStyle(.plain).help(phase == .playing ? "暂停" : "播放语音").accessibilityLabel(phase == .playing ? "暂停语音" : "播放语音，\(seconds) 秒")
+            }.buttonStyle(.plain).help(phase == .playing ? "暂停" : phase == .loading ? "取消" : "播放语音").accessibilityLabel(phase == .playing ? "暂停语音" : phase == .loading ? "取消播放" : "播放语音，\(seconds) 秒")
             VStack(alignment: .leading, spacing: 4) {
-                Canvas { ctx, size in
-                    let step = size.width / CGFloat(max(1, heights.count))
-                    for (i, h) in heights.enumerated() {
-                        let bar = max(3, h * size.height)
-                        ctx.fill(Path(roundedRect: CGRect(x: CGFloat(i) * step, y: (size.height - bar) / 2, width: 2.5, height: bar), cornerRadius: 1.25),
-                                 with: .color(Double(i) + 0.5 < progress * Double(heights.count) ? Theme.accent : Theme.accent.opacity(0.32)))
-                    }
-                }
+                // 播过的是同一副竖条的深色版，按进度从左往右露出来，不一格一格跳
+                WaveBars(heights: heights).fill(Theme.accent.opacity(0.32))
+                    .overlay(alignment: .leading) { if progress > 0 { WaveBars(heights: heights).fill(Theme.accent).frame(width: width, height: 22).frame(width: width * progress, alignment: .leading).clipped() } }
+                    .animation(Motion.row, value: heights)
                 .frame(width: width, height: 22)
                 // 点波形：正在播的跳到那一段，没在播的开始播。分成十二段各盖一个看不见的按钮（按钮比手势稳，不抢表格的滚动）
                 .overlay { HStack(spacing: 0) { ForEach(0..<12, id: \.self) { k in Button { if on, p.duration > 0 { p.seek((Double(k) + 0.02) / 12) } else { toggle() } } label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain) } }.accessibilityHidden(true) }

@@ -63,7 +63,7 @@ struct ViewerFilm: View {
 private struct FilmCell: View {
     let v: Viewing, on: Bool
     var body: some View {
-        RemoteImage(path: v.thumb ?? (MediaGallery.isVideo(v) ? nil : v.full)) { Color(white: 0.22) }
+        RemoteImage(path: v.thumb ?? (MediaGallery.isVideo(v) ? nil : v.full)) { SoftBase(path: v.small, fetch: false) { Color(white: 0.22) } }
             .frame(width: on ? FilmMath.on : FilmMath.off, height: FilmMath.height)
             .overlay { if MediaGallery.isVideo(v) { Image(systemName: "play.fill").font(.system(size: on ? 15 : 10)).foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 2) } }
             .overlay { Color.black.opacity(on ? 0 : FilmMath.dim) }

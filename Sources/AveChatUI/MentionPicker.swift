@@ -131,7 +131,7 @@ struct MentionPicker: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("选择要 @ 的人").font(.system(size: 11.5, weight: .regular)).foregroundStyle(Theme.muted)
-                if loading { ProgressView().controlSize(.mini) }
+                if loading { Spinner(size: .line) }
                 Spacer()
             }.padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 5)
             if options.isEmpty {

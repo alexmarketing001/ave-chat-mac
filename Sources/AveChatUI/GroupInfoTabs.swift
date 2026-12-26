@@ -16,9 +16,9 @@ struct GroupInfoLoadedNote: View {
         let c = app.store.conversations[group.id] ?? Conversation(), picking = app.ui.mediaPicking
         HStack(spacing: 10) {
             // verbatim：字面量直接放进 Text 会给数字加千分位（1,150 条），和上面的「5000 位成员」写法对不上
-            Text(verbatim: Self.text(c, found: found)).font(.system(size: 12.5)).foregroundStyle(Theme.muted).lineLimit(1)
+            Text(verbatim: c.loaded ? Self.text(c, found: found) : "只包含已加载的消息").font(.system(size: 12.5)).foregroundStyle(Theme.muted).lineLimit(1)
             Spacer(minLength: 0)
-            if feed.busy || c.loadingOlder || !c.loaded && c.error == nil { ProgressView().controlSize(.small) }
+            if feed.busy || c.loadingOlder || !c.loaded && c.error == nil { Spinner(size: .line) }
             else if c.hasOlder { PushButton(title: "再往前取一些", height: 26) { feed.pull() }.environment(\.flatButtons, true) }
             else if c.loaded { Text("更早的已经没有了").font(.system(size: 12)).foregroundStyle(Theme.faint).lineLimit(1) }
             if pickable { PushButton(title: picking ? "完成" : "选择", height: 26) { withAnimation(Motion.row) { if picking { app.ui.stopPicking() } else { app.ui.mediaPicking = true } } }.environment(\.flatButtons, true) }
@@ -26,6 +26,26 @@ struct GroupInfoLoadedNote: View {
     }
     static func text(_ c: Conversation, found: String, _ t: Timeline = Timeline()) -> String {
         "只包含已加载的消息：\(c.messages.count) 条里\(found)" + (c.messages.first.map { $0.sentAt > 0 ? "，已查到 \(Contacts.day($0.sentAt, t))" : "" } ?? "")
+    }
+}
+
+/// 一栏里还一样都没有时，是真的没有，还是还没找完
+enum InfoWait: Equatable {
+    /// first：第一页还没到；more：手里的找过了没有，还在往前取
+    case none, first, more
+    @MainActor static func now(_ c: Conversation?, _ feed: InfoFeed, hold: Bool) -> InfoWait {
+        guard let c, !hold else { return .first }
+        if !c.loaded { return c.error == nil ? .first : .none }
+        // 停稳了才开始往前取：还没开始的那一小会儿也算在找，不然先闪一下「没有」
+        return feed.busy || c.loadingOlder || c.hasOlder && !feed.tried ? .more : .none
+    }
+    func found(_ none: String) -> String { self == .none ? none : "还没有找到" }
+}
+/// 文件、链接、语音三栏空着时：第一页没到画三行骨架，还在往前取写「正在往前找…」，都找完了才说没有
+private struct InfoEmptyOr: View {
+    let wait: InfoWait, icon: String, text: String
+    var body: some View {
+        if wait == .first { Skeleton(.files(3)).padding(.vertical, 3).slice(last: true) } else { GroupInfoEmpty(icon: icon, text: wait == .more ? "正在往前找…" : text) }
     }
 }
 
@@ -43,29 +63,35 @@ struct GroupInfoEmpty: View {
 }
 
 struct GroupInfoFiles: View {
+    @Environment(AppModel.self) private var app
     let group: ChatGroup, shelf: InfoShelf, feed: InfoFeed
+    var hold = false
     var body: some View {
-        let items = shelf.files
-        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? "没有文件" : "找到 \(items.count) 个")
-        if items.isEmpty { GroupInfoEmpty(icon: "doc", text: "已加载的消息里没有文件") }
+        let items = hold ? [] : shelf.files, wait = InfoWait.now(app.store.conversations[group.id], feed, hold: hold)
+        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? wait.found("没有文件") : "找到 \(items.count) 个")
+        if items.isEmpty { InfoEmptyOr(wait: wait, icon: "doc", text: "已加载的消息里没有文件") }
         ForEach(items) { f in InfoFileRow(item: f, chat: group.id, last: f.id == items.last?.id) }
     }
 }
 struct GroupInfoLinks: View {
+    @Environment(AppModel.self) private var app
     let group: ChatGroup, shelf: InfoShelf, feed: InfoFeed
+    var hold = false
     var body: some View {
-        let items = shelf.links
-        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? "没有链接" : "找到 \(items.count) 个")
-        if items.isEmpty { GroupInfoEmpty(icon: "link", text: "已加载的消息里没有链接") }
+        let items = hold ? [] : shelf.links, wait = InfoWait.now(app.store.conversations[group.id], feed, hold: hold)
+        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? wait.found("没有链接") : "找到 \(items.count) 个")
+        if items.isEmpty { InfoEmptyOr(wait: wait, icon: "link", text: "已加载的消息里没有链接") }
         ForEach(items) { l in InfoLinkRow(item: l, chat: group.id, last: l.id == items.last?.id) }
     }
 }
 struct GroupInfoVoices: View {
+    @Environment(AppModel.self) private var app
     let group: ChatGroup, shelf: InfoShelf, feed: InfoFeed
+    var hold = false
     var body: some View {
-        let items = shelf.voices
-        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? "没有语音" : "找到 \(items.count) 条")
-        if items.isEmpty { GroupInfoEmpty(icon: "waveform", text: "已加载的消息里没有语音") }
+        let items = hold ? [] : shelf.voices, wait = InfoWait.now(app.store.conversations[group.id], feed, hold: hold)
+        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? wait.found("没有语音") : "找到 \(items.count) 条")
+        if items.isEmpty { InfoEmptyOr(wait: wait, icon: "waveform", text: "已加载的消息里没有语音") }
         ForEach(items) { v in InfoVoiceRow(item: v, chat: group.id, last: v.id == items.last?.id) }
     }
 }
@@ -118,7 +144,7 @@ struct InfoVoiceRow: View {
                 ZStack {
                     Circle().fill(Theme.accent)
                     switch phase {
-                    case .loading: ProgressView().controlSize(.small).colorScheme(.dark)
+                    case .loading: ButtonRing(share: p.share, side: 40)
                     case .playing: Image(systemName: "pause.fill").font(.system(size: 15))
                     case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold))
                     default: Image(systemName: "play.fill").font(.system(size: 15)).offset(x: 1)
@@ -135,7 +161,7 @@ struct InfoVoiceRow: View {
             }.padding(.horizontal, 14).frame(height: 52).background(hover ? Theme.hover : .clear).contentShape(.rect)
                 .overlay(alignment: .bottom) { if !last { CardLine(inset: 66) } }
         }
-        .buttonStyle(.plain).onHover { hover = $0 }.help(phase == .playing ? "暂停" : "播放语音").accessibilityLabel(phase == .playing ? "暂停语音" : "播放语音，\(item.seconds) 秒")
+        .buttonStyle(.plain).onHover { hover = $0 }.help(phase == .playing ? "暂停" : phase == .loading ? "取消" : "播放语音").accessibilityLabel(phase == .playing ? "暂停语音" : phase == .loading ? "取消播放" : "播放语音，\(item.seconds) 秒")
         .overlay(alignment: .trailing) { IconButton(icon: "text.bubble", help: "回到这条消息", size: 30) { app.locate(item.seq, in: chat) }.padding(.trailing, 12) }
         .slice(last: last)
     }

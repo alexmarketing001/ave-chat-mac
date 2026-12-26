@@ -123,10 +123,11 @@ struct SweepPlace: NSViewRepresentable {
 struct GroupInfoMedia: View {
     @Environment(AppModel.self) private var app
     let group: ChatGroup, shelf: InfoShelf, feed: InfoFeed, sweep: InfoSweep
+    var hold = false
     var body: some View {
-        let items = shelf.media
-        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? "没有图片和视频" : "找到 \(items.count) 个", pickable: !items.isEmpty)
-        if items.isEmpty { GroupInfoEmpty(icon: "photo.on.rectangle.angled", text: "已加载的消息里没有图片和视频") } else {
+        let items = hold ? [] : shelf.media, wait = InfoWait.now(app.store.conversations[group.id], feed, hold: hold)
+        GroupInfoLoadedNote(group: group, feed: feed, found: items.isEmpty ? wait.found("没有图片和视频") : "找到 \(items.count) 个", pickable: !items.isEmpty)
+        if items.isEmpty, wait != .none { Skeleton(.grid(3)).slice(last: true) } else if items.isEmpty { GroupInfoEmpty(icon: "photo.on.rectangle.angled", text: "已加载的消息里没有图片和视频") } else {
             let last = shelf.months.last?.id
             ForEach(shelf.months) { m in InfoMediaMonth(month: m, chat: group.id, last: m.id == last, months: shelf.months, sweep: sweep) }
         }
@@ -171,7 +172,7 @@ struct InfoMediaCell: View {
             // 图片、视频都在大图里看。地址不是本站中转的（看不了）就回到那条消息
             if let v = MediaGallery.viewing(item, in: chat, app) { app.ui.viewer = v } else { app.locate(item.seq, in: chat) }
         } label: {
-            InfoThumb(item: item).flies(MediaGallery.spot(item, in: chat), corner: 0)
+            InfoThumb(item: item, picking: picking).flies(MediaGallery.spot(item, in: chat), corner: 0)
                 .scaleEffect(on ? Motion.scale(0.92) : 1)
                 .overlay(alignment: .topTrailing) { if picking { PickCircle(on: on).padding(6).transition(Motion.appear(.scale(scale: 0.5))) } }
                 .contentShape(.rect)
@@ -205,10 +206,14 @@ private struct PickCircle: View {
 private struct InfoThumb: View {
     @Environment(AppModel.self) private var app
     let item: Contacts.Media
+    /// 正在多选：点哪儿都是选，正中的重取箭头不接
+    var picking = false
     var body: some View {
+        let path = app.store.mediaPath(item.thumb)
         Color.clear.aspectRatio(1, contentMode: .fit)
-            .overlay { RemoteImage(path: app.store.mediaPath(item.thumb)) { ZStack { Theme.chip; Image(systemName: item.video ? "video" : "photo").font(.system(size: 20)).foregroundStyle(Theme.faint) } } }
+            .overlay { RemoteImage(path: path, ringed: true) { SoftBase(path: app.store.mediaPath(item.small), fetch: false) { ZStack { Theme.chip; if path == nil || item.video { Image(systemName: item.video ? "video" : "photo").font(.system(size: 20)).foregroundStyle(Theme.faint) } } } } }
             .clipped()
+            .overlay { if let path, !item.video { MediaRing(path: path, side: LoadRing.small, quiet: true).id(path).allowsHitTesting(!picking) } }
             .overlay { if item.video { Image(systemName: "play.fill").font(.system(size: 14)).foregroundStyle(.white).offset(x: 1).frame(width: 36, height: 36).background(.black.opacity(0.5), in: .circle) } }
             .overlay(alignment: .topLeading) { if item.video, item.seconds > 0 { Text(PieceFormat.clock(item.seconds)).font(.system(size: 10).monospacedDigit()).foregroundStyle(.white).padding(.horizontal, 5).frame(height: 16).background(.black.opacity(0.6), in: .rect(cornerRadius: 8)).padding(5) } }
             .contentShape(.rect)

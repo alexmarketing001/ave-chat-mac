@@ -1,8 +1,9 @@
 import AppKit
 import ChatCore
 
-/// 点了发送、还排着队没轮到的条数：转发、一次发好几张图、全部重发都是一条有了结果再发下一条。
-/// 只用来在退出时问一句（见 QuitAsk）：没轮到的不在会话里，退出就没了
+/// 点了发送、还排着队没轮到、会话里又看不出来的条数：转发、全部重发都是一条有了结果再发下一条。
+/// 一次发好几张图的不记在这里：它们已经摆在会话里了，ChatStore.sending 数得到，再记就重了。
+/// 只用来在退出时问一句（见 QuitAsk）：没轮到的退出就没了
 @MainActor final class SendLine {
     static let shared = SendLine()
     private(set) var left = 0

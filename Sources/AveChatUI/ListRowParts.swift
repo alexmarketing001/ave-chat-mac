@@ -37,8 +37,8 @@ extension ChatListLogic {
         if let last, !last.recalled {
             for p in last.pieces where t.thumbs.count < 3 {
                 switch p {
-                case let .image(thumb, _, _, _): if !thumb.isEmpty { t.thumbs.append(.init(url: thumb)) }
-                case let .video(cover, _, _, _, _): if !cover.isEmpty { t.thumbs.append(.init(url: cover, video: true)) }
+                case let .image(thumb, _, _, _, _): if !thumb.isEmpty { t.thumbs.append(.init(url: thumb)) }
+                case let .video(cover, _, _, _, _, _): if !cover.isEmpty { t.thumbs.append(.init(url: cover, video: true)) }
                 default: break
                 }
             }

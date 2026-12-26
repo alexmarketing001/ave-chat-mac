@@ -109,4 +109,9 @@ public protocol PreviewSource: Sendable {
     func preview(_ t: PreviewTarget) async -> PreviewResult
     /// 预览里的图。只回图片内容；取不到、太大、不是图片回 nil
     func image(_ url: String) async -> Data?
+    /// progress：走了多少（0…1），不在主线程上；对方没报大小就不回
+    func image(_ url: String, progress: @escaping @Sendable (Double) -> Void) async -> Data?
+}
+public extension PreviewSource {
+    func image(_ url: String, progress: @escaping @Sendable (Double) -> Void) async -> Data? { await image(url) }
 }

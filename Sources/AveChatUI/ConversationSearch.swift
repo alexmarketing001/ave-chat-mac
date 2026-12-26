@@ -73,7 +73,7 @@ struct ConversationSearchBar: View {
                     IconButton(icon: "arrow.up.to.line", help: "再往前取一些：把更早的消息取下来一页，再接着找", size: 28) { Task { await app.store.loadOlder(chat) } }.disabled(loading).opacity(loading ? 0.4 : 1)
                 } else {
                     Button { Task { await app.store.loadOlder(chat) } } label: {
-                        HStack(spacing: 4) { if loading { ProgressView().controlSize(.mini) }; Text("再往前取一些") }.font(.system(size: 12)).foregroundStyle(Theme.accentInk).padding(.horizontal, 9).frame(height: 24).background(Theme.accentSoft, in: .capsule)
+                        HStack(spacing: 4) { if loading { Spinner(size: .line, tone: Theme.accentInk) }; Text("再往前取一些") }.font(.system(size: 12)).foregroundStyle(Theme.accentInk).padding(.horizontal, 9).frame(height: 24).background(Theme.accentSoft, in: .capsule)
                     }.buttonStyle(.plain).disabled(loading).help("把更早的消息取下来一页，再接着找")
                 }
             }

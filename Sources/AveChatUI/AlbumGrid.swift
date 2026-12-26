@@ -119,7 +119,7 @@ enum AlbumRun: Equatable {
         return out
     }
     static func shape(_ p: Piece) -> CGFloat {
-        switch p { case let .image(_, _, w, h), let .video(_, _, w, h, _): return w > 0 && h > 0 ? w / h : 1; default: return 1 }
+        switch p { case let .image(_, _, w, h, _), let .video(_, _, w, h, _, _): return w > 0 && h > 0 ? w / h : 1; default: return 1 }
     }
 }
 

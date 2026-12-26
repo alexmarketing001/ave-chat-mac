@@ -40,7 +40,10 @@ import ChatCore
         let l = app.local, seq = t.message.seq
         var gov: SilenceMenu?
         if case .outgoing = t.kind {} else if !t.mine { gov = GovernActions.menu(t.message.senderID, in: t.chat, role: t.message.role, app) }
-        if case .message = t.kind {} else { return MenuContext(canWrite: canWrite(app), failed: failed(t.chat, app).count, silence: gov, now: Int(now.timeIntervalSince1970)) }
+        if case .message = t.kind {} else {
+            var cancels = false; if case let .outgoing(o) = t.kind { cancels = app.store.canCancel(o.id) }
+            return MenuContext(canWrite: canWrite(app), failed: failed(t.chat, app).count, cancels: cancels, silence: gov, now: Int(now.timeIntervalSince1970))
+        }
         return MenuContext(canWrite: app.store.canWrite, pinned: l.isPinned(t.chat, seq), saved: l.isSaved(t.chat, seq), selected: app.ui.selection.contains(seq),
                            reactions: l.reactions(t.chat, seq).reduce(0) { $0 + $1.count }, mineReacted: !l.myReactions(t.chat, seq).isEmpty, picked: TextPicker.live?.picked?.row == "m\(seq)", governs: app.store.governs(t.chat), silence: gov, now: Int(now.timeIntervalSince1970))
     }
@@ -119,6 +122,8 @@ import ChatCore
         case .resend: if case let .outgoing(o) = t.kind { Task { await app.store.retry(o.id) } }
         case .resendAll: resendAll(chat, app)
         case .discard: if case let .outgoing(o) = t.kind { app.store.discard(o.id) }
+        // 菜单开着的工夫里传完了：说清楚为什么那一条还在
+        case .cancelSend: if case let .outgoing(o) = t.kind, !app.store.cancel(o.id), case .outgoing(let now) = live(t, app).kind, now.state == .sending { app.toast("已经传完了，取消不了：发出去以后可以撤回") }
         }
     }
     private static func nick(_ m: ChatMessage, _ app: AppModel) -> String { app.store.people[m.senderID].flatMap { $0.name.isEmpty ? nil : $0.name } ?? (m.name.isEmpty ? m.senderID : m.name) }
@@ -161,8 +166,8 @@ import ChatCore
         var jobs: [(path: String, video: Bool)] = []
         for p in list {
             switch p {
-            case let .image(thumb, full, _, _): if let u = store.mediaPath(full) ?? store.mediaPath(thumb) { jobs.append((u, false)) }
-            case let .video(_, url, _, _, _): if let u = store.mediaPath(url, kind: .video) { jobs.append((u, true)) }
+            case let .image(thumb, full, _, _, _): if let u = store.mediaPath(full) ?? store.mediaPath(thumb) { jobs.append((u, false)) }
+            case let .video(_, url, _, _, _, _): if let u = store.mediaPath(url, kind: .video) { jobs.append((u, true)) }
             default: break
             }
         }
@@ -331,26 +336,29 @@ import ChatCore
     static func forward(_ list: [Sending], to chats: [String], store: ChatStore, line: SendLine? = nil) async -> Forwarded {
         guard !list.isEmpty else { return Forwarded(failed: chats.count) }
         var all = Forwarded(parts: list.count)
-        await withTaskGroup(of: (ok: Bool, cut: Forwarded.Cut?).self) { group in
+        await withTaskGroup(of: (ok: Bool?, cut: Forwarded.Cut?).self) { group in
             for id in chats {
                 let name = store.group(id)?.name ?? "", line = (line ?? .shared).hold(list.count)
                 group.addTask { @MainActor in
                     defer { line.close() }
-                    var done = 0, ok = true
+                    var done = 0, off = 0, ok = true
                     for x in list {
                         line.take()
                         let r = switch x { case let .text(t): await store.post(t, to: id, wait: false); case let .image(d): await store.sendImage(d, to: id, wait: false) }
                         switch r {
                         case .sent: done += 1
+                        // 自己取消的那一段不算没发成，后面的照发
+                        case .cancelled: off += 1
                         // 没发成的会留在那个会话下面等重发，后面的照发
                         case .failed, .unsure: ok = false
                         case .none: return (false, .init(name: name, done: done))
                         }
                     }
-                    return (ok, nil)
+                    // 一段不剩全取消了：既没发出去，也不是没发成
+                    return (off == list.count ? nil : ok, nil)
                 }
             }
-            for await r in group { if r.ok { all.sent += 1 } else { all.failed += 1 }; if let c = r.cut { all.cut.append(c) } }
+            for await r in group { if let ok = r.ok { if ok { all.sent += 1 } else { all.failed += 1 } }; if let c = r.cut { all.cut.append(c) } }
         }
         return all
     }

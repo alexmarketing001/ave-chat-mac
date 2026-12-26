@@ -66,18 +66,24 @@ private struct FoldedRow: View {
     }
 }
 
-/// 气泡里的引用：竖线 + 名字 + 一行摘要，点了跳到原文
+/// 气泡里的引用：竖线 + 引用的那张图（是图片、视频时）+ 名字 + 一行摘要，点了跳到原文
 struct QuoteBlock: View {
     let quote: Quote, chat: String
     /// 画在红包这种深色底上
     var onDark = false
+    static let side: CGFloat = 30, gap: CGFloat = 6
     @Environment(AppModel.self) private var app
+    /// 原消息晚到时这个数会变：读一下，变了才会重画、把小图添上（见 RowGroups.outside）
+    @Environment(\.rowExtra) private var extra
     var body: some View {
-        let ink = onDark ? Color.white : Theme.accentInk
+        let _ = extra, picture = RowGroups.shared.picture(quote, chat: chat), ink = onDark ? Color.white : Theme.accentInk
         Button { app.jump(to: RowGroups.shared.shown(quote.seq, chat: chat, app: app), in: chat) } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(quote.name.isEmpty ? "—" : quote.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(ink).lineLimit(1)
-                Text(quote.recalled ? "原消息已撤回" : quote.summary.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 12.5)).foregroundStyle(onDark ? Color.white.opacity(0.85) : Theme.text2).lineLimit(1)
+            HStack(spacing: Self.gap) {
+                if let picture { RemoteImage(path: picture) { Theme.chip }.frame(width: Self.side, height: Self.side).clipShape(.rect(cornerRadius: 4)).accessibilityHidden(true) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(quote.name.isEmpty ? "—" : quote.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(ink).lineLimit(1)
+                    Text(quote.recalled ? "原消息已撤回" : quote.summary.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 12.5)).foregroundStyle(onDark ? Color.white.opacity(0.85) : Theme.text2).lineLimit(1)
+                }
             }
             .padding(.leading, 10).padding(.trailing, 9).padding(.vertical, 4)
             .background(ink.opacity(0.10)).overlay(alignment: .leading) { ink.frame(width: 3) }

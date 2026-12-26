@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Accelerate
 import ChatCore
 
 /// 图片只经本站中转取。同一张图同时只取一次；取不到的先歇一会儿（retryAfter 秒）再取，不是这次打开期间都不取：
@@ -16,17 +17,68 @@ import ChatCore
     static let retryAfter: TimeInterval = 60
     /// 现在几点。测试里换成假的
     var now: () -> Date = { Date() }
-    init(api: ChatAPI) { self.api = api; cache.totalCostLimit = 200 << 20; moving.totalCostLimit = 40 << 20 }
-    func cached(_ path: String) -> NSImage? { cache.object(forKey: path as NSString) }
+    /// 有进度环的图各自取到哪了
+    private var states: [String: LoadState] = [:]
+    /// 被人按停的：点「再取一次」之前都不取
+    private var stopped: Set<String> = []
+    /// 糊好的底图，一张几 KB
+    private let softs = NSCache<NSString, NSImage>()
+    init(api: ChatAPI) { self.api = api; softs.countLimit = 600; cache.totalCostLimit = 200 << 20; moving.totalCostLimit = 40 << 20 }
+    /// 还有地方画着的图。看过几张大图以后，小图会被挤出缓存，可列表里明明还画着：从这里认回来，不重下一遍，也不会在清楚的图上冒出进度环
+    private let alive = NSMapTable<NSString, NSImage>.strongToWeakObjects()
+    func cached(_ path: String) -> NSImage? { cache.object(forKey: path as NSString) ?? alive.object(forKey: path as NSString) }
+    private func keep(_ image: NSImage, _ path: String) {
+        cache.setObject(image, forKey: path as NSString, cost: Int(image.size.width * image.size.height * 4)); alive.setObject(image, forKey: path as NSString)
+        let s = state(path); s.phase = .idle; s.got += 1
+    }
+    /// 只给测试用：缓存满了被清掉的样子
+    func evict() { cache.removeAllObjects() }
     /// 忘掉「这张刚才没取到」：用户点了「再试一次」，马上重取
-    func forget(_ path: String) { failed[path] = nil }
+    func forget(_ path: String) { failed[path] = nil; stopped.remove(path) }
+    /// 网回来了：没取到的都可以马上再取，手里没图的 RemoteImage 看着 back.turn 自己重来。被人按停的不算
+    let back = LoadState()
+    func revive() { failed = [:]; back.turn += 1 }
+    func state(_ path: String) -> LoadState {
+        if let s = states[path] { return s }
+        if states.count > 3000 { states = states.filter { $0.value.phase != .idle } }
+        let s = LoadState(); states[path] = s; return s
+    }
+    /// 停下，不取了。等着它的地方都收到「没取到」
+    func stop(_ path: String) {
+        guard let t = running[path] else { let s = state(path); if s.phase == .loading { s.phase = cached(path) == nil ? .off : .idle }; return }
+        stopped.insert(path); running[path] = nil; state(path).phase = .off; t.cancel()
+    }
+    func again(_ path: String) {
+        forget(path); let s = state(path)
+        // 别处已经取到了：直接换上
+        if cached(path) != nil { s.phase = .idle; s.got += 1; return }
+        s.share = 0; s.phase = .loading; s.turn += 1
+        // 自己也取一次（同一张只会取一遍）：等着它的那一行要是已经不在了，环也有人收
+        Task { _ = await load(path) }
+    }
+    /// 手里已经有这张图了（我自己刚发出去的）：直接当成取到了，不再下载一遍
+    func adopt(_ path: String, _ image: NSImage) {
+        guard cached(path) == nil else { return }
+        forget(path); running[path]?.cancel(); running[path] = nil; keep(image, path)
+    }
+    func softened(_ path: String) -> NSImage? { softs.object(forKey: path as NSString) }
+    /// 取最小那一档来糊成底图
+    func soft(_ path: String) async -> NSImage? {
+        if let s = softened(path) { return s }
+        guard let img = await load(path), let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        if let s = softened(path) { return s }
+        guard let out = await Task.detached(priority: .utility, operation: { SoftImage.make(cg) }).value else { return nil }
+        let s = NSImage(cgImage: out, size: NSSize(width: out.width, height: out.height)); softs.setObject(s, forKey: path as NSString); return s
+    }
     func load(_ path: String) async -> NSImage? {
         if let hit = cached(path) { return hit }
-        if let at = failed[path] { if now().timeIntervalSince(at) < Self.retryAfter { return nil }; failed[path] = nil }
-        if let t = running[path] { return await t.value }
-        let api = api
+        if stopped.contains(path) { return nil }
+        if let at = failed[path] { if now().timeIntervalSince(at) < Self.retryAfter { state(path).phase = .off; return nil }; failed[path] = nil }
+        if let t = running[path] { let i = await t.value; return i ?? cached(path) }
+        let api = api, state = state(path)
+        state.share = 0; state.phase = .loading
         let t = Task { () -> NSImage? in
-            guard let d = try? await api.media(path: path) else { return nil }
+            guard let d = try? await api.media(path: path, progress: { p in Task { @MainActor in if state.phase == .loading, p > state.share { state.share = p } } }) else { return nil }
             if d.count < 8 << 20, let s = CGImageSourceCreateWithData(d as CFData, nil), CGImageSourceGetCount(s) > 1 { await MainActor.run { self.moving.setObject(d as NSData, forKey: path as NSString, cost: d.count) } }
             // 在后台解码，滚动时不卡主线程
             return await Task.detached(priority: .utility) { () -> NSImage? in
@@ -36,14 +88,34 @@ import ChatCore
         }
         running[path] = t
         let img = await t.value
-        running[path] = nil
-        if let img { cache.setObject(img, forKey: path as NSString, cost: Int(img.size.width * img.size.height * 4)) } else { if failed.count > 2000 { failed = [:] }; failed[path] = now() }
+        // 按停和取完撞在一起：图已经到手了就用。没到手的不记成失败，也不动后来重新取的那一次
+        if running[path] != t, img == nil { return cached(path) }
+        running[path] = nil; stopped.remove(path)
+        if let img { keep(img, path) } else { state.phase = .off; if failed.count > 2000 { failed = [:] }; failed[path] = now() }
         return img
     }
 }
 
 private struct LoaderKey: EnvironmentKey { static let defaultValue: ImageLoader? = nil }
 extension EnvironmentValues { var imageLoader: ImageLoader? { get { self[LoaderKey.self] } set { self[LoaderKey.self] = newValue } } }
+
+/// 糊图：缩进 90 见方，抹两遍（核 15、核 7），再交给画的人放大。看得出大概的样子和颜色，看不出颗粒
+enum SoftImage {
+    static let most = 90
+    static func make(_ cg: CGImage) -> CGImage? {
+        let k = min(1, Double(most) / Double(max(cg.width, cg.height, 1))), w = max(1, Int((Double(cg.width) * k).rounded())), h = max(1, Int((Double(cg.height) * k).rounded()))
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.interpolationQuality = .high; c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let raw = c.data else { return nil }
+        let spare = UnsafeMutableRawPointer.allocate(byteCount: c.bytesPerRow * h, alignment: 16); defer { spare.deallocate() }
+        for size in [15, 7] as [UInt32] {
+            var from = vImage_Buffer(data: raw, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: c.bytesPerRow), to = vImage_Buffer(data: spare, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: c.bytesPerRow)
+            guard vImageTentConvolve_ARGB8888(&from, &to, nil, 0, 0, size, size, nil, vImage_Flags(kvImageEdgeExtend)) == kvImageNoError else { return nil }
+            raw.copyMemory(from: spare, byteCount: c.bytesPerRow * h)
+        }
+        return c.makeImage()
+    }
+}
 
 /// 一张从中转取的图。手里已经有的直接画；要现取的，到了以后在占位上面淡进来，占位自己不动、等淡完才撤
 struct RemoteImage<Fallback: View>: View {
@@ -53,6 +125,8 @@ struct RemoteImage<Fallback: View>: View {
     var animated = false
     /// 这是谁的图。同一个主人换了地址（换了头像）时，旧的一直画到新的到；不给，或者主人也换了（列表里的行拿去画别人），旧的马上撤掉，不张冠李戴
     var owner: String? = nil
+    /// 上面压着进度环：点了「再取一次」要跟着重来
+    var ringed = false
     @ViewBuilder let fallback: () -> Fallback
     @Environment(\.imageLoader) private var loader
     /// 手里这张
@@ -61,8 +135,14 @@ struct RemoteImage<Fallback: View>: View {
     @State private var old: ImageHeld?
     /// 正在淡进来：底下垫的还不能撤
     @State private var fading = false
+    /// 网回来以后重取过几次。已经有图的不加：task 一重来，正在淡入的会被掐断
+    @State private var again = 0
+    /// 正在等哪一张。只记着，不引起重画
+    @State private var asking = Asking()
+    private final class Asking { var path: String? }
     var body: some View {
-        let now = ImageHeld.pick(path, owner: owner, held: held, cached: path.flatMap { loader?.cached($0) })
+        // 自己正等着的那张到了，由 load 接手淡进来，这里不抢先画
+        let now = ImageHeld.pick(path, owner: owner, held: held, cached: path.flatMap { asking.path == $0 ? nil : loader?.cached($0) })
         ZStack {
             if now == nil || fading { Group { if fading, let old { picture(old) } else { fallback() } }.transition(.identity) }
             // 只有现取回来的才淡入。别处的动画里顺带换成手里有的图时不淡
@@ -71,21 +151,27 @@ struct RemoteImage<Fallback: View>: View {
                 else { picture(now).id(now.path).transition(.identity) }
             }
         }
-        .task(id: path) { await load() }
+        .task(id: Ask(path: path, turn: ringed ? path.flatMap { loader?.state($0).turn } ?? 0 : 0, again: again)) { await load() }
+        .onChange(of: loader?.back.turn) { if path != nil, held?.path != path { again += 1 } }
+        // 别处取到了同一张（大图里点了再试、群资料里先到）
+        .onChange(of: path.flatMap { loader?.state($0).got }) { if let path, asking.path != path, held?.path != path, loader?.cached(path) != nil { again += 1 } }
     }
+    private struct Ask: Equatable { var path: String?, turn: Int, again: Int }
     @ViewBuilder private func picture(_ h: ImageHeld) -> some View {
         Image(nsImage: h.image).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
         if animated, let d = loader?.movingData(h.path) { MovingImage(data: d).id(h.path) }
     }
     private func load() async {
-        fading = false; old = nil
+        fading = false; old = nil; asking.path = nil
         guard let path else { held = nil; return }
         // 滚出去又滚回来：还是这一张，什么都不用动
         if held?.path == path { return }
         if let hit = loader?.cached(path) { held = ImageHeld(path: path, owner: owner, image: hit); return }
+        asking.path = path
         let img = await loader?.load(path)
         // 换了地址，上一张的任务被取消：它晚回来也不能把图换回去
         if Task.isCancelled { return }
+        asking.path = nil
         let last = held.flatMap { $0.owner != nil && $0.owner == owner ? $0 : nil }
         guard let img else { held = last; return }
         old = last

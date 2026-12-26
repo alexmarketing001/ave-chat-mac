@@ -13,14 +13,14 @@ import ChatCore
         var out: [Viewing] = []
         for m in c.held where !m.recalled && !hidden.contains(m.seq) {
             for (i, p) in m.pieces.enumerated() {
-                func add(_ thumb: String, _ full: String?, _ w: Double, _ h: Double) {
+                func add(_ thumb: String, _ full: String?, _ w: Double, _ h: Double, _ small: String = "") {
                     guard let full else { return }
                     let from = ViewSource(uid: m.senderID, name: app.name(of: m.senderID, fallback: m.name), avatar: store.mediaPath(m.avatarURL), chat: chat, seq: m.seq, piece: i, at: m.sentAt, width: w, height: h)
-                    out.append(Viewing(thumb: store.mediaPath(thumb), full: full, title: "\(m.name) · \(line.clock(m.sentAt))", from: from))
+                    out.append(Viewing(thumb: store.mediaPath(thumb), full: full, title: "\(m.name) · \(line.clock(m.sentAt))", from: from, small: small.isEmpty ? nil : store.mediaPath(small)))
                 }
                 switch p {
-                case let .image(thumb, full, w, h): add(thumb, store.mediaPath(full), w, h)
-                case let .video(cover, url, w, h, _): add(cover, store.mediaPath(url, kind: .video), w, h)
+                case let .image(thumb, full, w, h, small): add(thumb, store.mediaPath(full), w, h, small)
+                case let .video(cover, url, w, h, _, _): add(cover, store.mediaPath(url, kind: .video), w, h)
                 default: break
                 }
             }

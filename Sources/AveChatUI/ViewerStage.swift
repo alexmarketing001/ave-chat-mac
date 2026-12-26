@@ -175,7 +175,8 @@ import ChatCore
     private func show(_ v: Viewing, _ app: AppModel) {
         guard let m = model, let c = canvas else { return }
         let item = Self.known(v, app), fresh = m.item != item
-        if fresh { m.video.close() }
+        // 同一个视频连着发了两遍：画面认的是地址，关了就没人再打开，接着放就是
+        if fresh, !(m.isVideo && m.item.full == item.full) { m.video.close() }
         m.item = item; m.menu = nil; m.slow = false; loading?.cancel()
         if let p = MediaGallery.place(app) {
             m.index = p.index; m.total = p.all.count; m.around = p.all
@@ -185,9 +186,9 @@ import ChatCore
         c.stretch = m.isVideo
         let said = CGSize(width: item.from.width, height: item.from.height), loader = app.loader
         func size(_ i: NSImage?) -> CGSize { i?.size ?? .zero }
-        let thumb = item.thumb.flatMap(loader.cached), full = m.isVideo ? nil : loader.cached(item.full)
+        let thumb = item.thumb.flatMap(loader.cached), soft = said.width > 0 ? item.small.flatMap(loader.softened) : nil, full = m.isVideo ? nil : loader.cached(item.full)
         // 原图没到之前先垫着小图，照消息里写的宽高摆
-        c.show(cg(full ?? thumb), size: full.map(\.size) ?? (said.width > 0 ? said : size(thumb)))
+        c.show(cg(full ?? thumb ?? soft), size: full.map(\.size) ?? (said.width > 0 ? said : size(thumb)))
         m.phase = full != nil || m.isVideo ? .ready : .loading
         guard full == nil else { ahead(app); return }
         loading = Task { [weak self, weak m] in
@@ -196,10 +197,21 @@ import ChatCore
                 self?.ahead(app); return
             }
             let wait = Task { try? await Task.sleep(for: .seconds(0.3)); if !Task.isCancelled { m?.slow = true } }
-            // 小图也没有：先把小图取来垫着
-            if thumb == nil, let t = item.thumb, t != item.full, let i = await loader.load(t), !Task.isCancelled, m?.phase == .loading, let g = self?.cg(i) { c.sharpen(g, size: said.width > 0 ? said : i.size) }
+            // 手里什么都没有：最小那一档糊成底，再换列表里那一档。和原图一起取，不排在它前面；原图先到了就不再往回换
+            // 消息没写宽高的不垫糊图：糊图只有几十像素，照它的大小摆，画面会忽小忽大
+            let blur = Task {
+                guard thumb == nil, soft == nil, said.width > 0, let s = item.small else { return }
+                try? await Task.sleep(for: .seconds(0.15))
+                guard !Task.isCancelled, m?.phase == .loading, let i = await loader.soft(s), !Task.isCancelled, m?.phase == .loading, let g = self?.cg(i) else { return }
+                c.sharpen(g, size: said)
+            }
+            let base = Task {
+                guard thumb == nil, let t = item.thumb, t != item.full, let i = await loader.load(t), !Task.isCancelled, m?.phase == .loading, let g = self?.cg(i) else { return }
+                blur.cancel(); c.sharpen(g, size: said.width > 0 ? said : i.size)
+            }
             // 快速来回翻：上一张晚回来也不能改这一张的画面
-            let img = await loader.load(item.full); wait.cancel()
+            let img = await withTaskCancellationHandler { await loader.load(item.full) } onCancel: { blur.cancel(); base.cancel(); wait.cancel() }
+            wait.cancel(); blur.cancel(); base.cancel()
             guard !Task.isCancelled, let m else { return }
             m.slow = false
             if let img, let g = self?.cg(img) { c.sharpen(g, size: img.size); m.phase = .ready } else { m.phase = .failed }
@@ -212,7 +224,7 @@ import ChatCore
     private func ahead(_ app: AppModel) { for v in near.values { let p = MediaGallery.isVideo(v) ? v.thumb : v.full; if let p { Task { _ = await app.loader.load(p) } } } }
     private func neighbour(_ d: Int) -> (image: CGImage?, size: CGSize, stretch: Bool)? {
         guard let v = near[d], let l = app?.loader else { return nil }
-        let video = MediaGallery.isVideo(v), i = (video ? nil : l.cached(v.full)) ?? v.thumb.flatMap(l.cached), said = CGSize(width: v.from.width, height: v.from.height)
+        let video = MediaGallery.isVideo(v), i = (video ? nil : l.cached(v.full)) ?? v.thumb.flatMap(l.cached) ?? (v.from.width > 0 ? v.small.flatMap(l.softened) : nil), said = CGSize(width: v.from.width, height: v.from.height)
         return (cg(i), !video && l.cached(v.full) != nil ? i!.size : said.width > 0 ? said : i?.size ?? .zero, video)
     }
     /// 手里的图多了少了：重新数一遍

@@ -94,7 +94,7 @@ private struct RowExtraKey: EnvironmentKey { static let defaultValue = 0 }
 extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] } set { self[RowExtraKey.self] = newValue } } }
 
 @MainActor final class MessageTableDriver: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    static let side: CGFloat = 20, foot: CGFloat = 14
+    nonisolated static let side: CGFloat = 20, foot: CGFloat = 14
     /// 行数不超过这么多时，宽度一变马上重新量；再多就等宽度稳定下来（见 resized）
     static let measureNow = 300, settleAfter = 0.15
     let scroll: NSScrollView = OverlayScrollView(), table = MessageTableView()

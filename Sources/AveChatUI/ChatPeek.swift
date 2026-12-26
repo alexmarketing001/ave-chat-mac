@@ -120,7 +120,7 @@ private struct PeekCard: View {
             }
         } else if let why = peek.error {
             VStack(spacing: 10) { EmptyNote(icon: "wifi.exclamationmark", title: "没有取到", detail: why).frame(maxHeight: 150); PushButton(title: "再试一次") { peek.open(group.id, app, from: peek.from) } }
-        } else { ProgressView().controlSize(.small) }
+        } else { SpinnerPlate(on: true) }
     }
 }
 

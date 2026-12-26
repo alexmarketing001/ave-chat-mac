@@ -23,6 +23,11 @@ private func framed(_ r: [Row], top: CGFloat = 44, bottom: CGFloat = 54) -> [Row
         #expect(change(old, old + (61...64).map { said($0) }) == nil, "一下来四条：直接到位")
         #expect(change(old, old)?.fresh == [], "没有新的")
     }
+    @Test func 自己一次发好几样_一起升() {
+        let mine = (0..<10).map { sending("p\($0)") }
+        #expect(change(old, old + mine)?.fresh.count == 10 && change(old, old + mine + [sending("多")]) == nil)
+        #expect(change(old, old + [said(61)] + mine)?.fresh.count == 11 && change(old, old + (61...64).map { said($0) } + mine) == nil, "别人的还是最多三条")
+    }
     @Test func 头尾留白变了不影响判断() {
         #expect(RowMotion.change(from: framed(old), to: framed(old + [said(61)], top: 90, bottom: 58))?.fresh == ["m61"])
     }

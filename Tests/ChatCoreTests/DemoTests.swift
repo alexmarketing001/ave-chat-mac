@@ -85,10 +85,10 @@ private func failure(_ f: () async throws -> Void) async -> ChatError? { do { tr
         let g = try await b.group("新人问答"), ms = try await b.all(g)
         let pieces = ms.flatMap(\.pieces)
         func has(_ what: String, _ f: (Piece) -> Bool) { let found = pieces.contains(where: f); #expect(found, "缺：\(what)") }
-        has("横图") { if case let .image(_, _, w, h) = $0 { return w > h * 1.3 }; return false }
-        has("竖图") { if case let .image(_, _, w, h) = $0 { return h > w * 1.3 && h > 1000 }; return false }
-        has("小图") { if case let .image(_, _, w, h) = $0 { return w <= 200 && h <= 200 }; return false }
-        has("视频") { if case let .video(c, u, _, _, s) = $0 { return s == 16 && u.hasSuffix("_16s.mp4") && c.hasSuffix(".png") }; return false }
+        has("横图") { if case let .image(_, _, w, h, _) = $0 { return w > h * 1.3 }; return false }
+        has("竖图") { if case let .image(_, _, w, h, _) = $0 { return h > w * 1.3 && h > 1000 }; return false }
+        has("小图") { if case let .image(_, _, w, h, _) = $0 { return w <= 200 && h <= 200 }; return false }
+        has("视频") { if case let .video(c, u, _, _, s, _) = $0 { return s == 16 && u.hasSuffix("_16s.mp4") && c.hasSuffix(".png") }; return false }
         has("语音") { if case let .voice(u, s) = $0 { return s == 7 && u.hasSuffix("_7s.wav") }; return false }
         has("文件") { if case let .file(n, s, _) = $0 { return n.hasSuffix(".pdf") && s > 0 }; return false }
         // 各类卡片现在各有各的类型（合并 messages 之后），不再是通用的 .card
@@ -332,7 +332,7 @@ private func failure(_ f: () async throws -> Void) async -> ChatError? { do { tr
         #expect(seq == g.lastSeq + 1)
         #expect(try await b.api.sendImage(g.id, label: g.name, item: one) == seq, "重发不重复")
         let m = try #require(try await b.api.messages(g.id, .latest(limit: 1)).messages.last)
-        guard case let .image(thumb, full, w, h) = try #require(m.pieces.first) else { Issue.record("该是图片"); return }
+        guard case let .image(thumb, full, w, h, _) = try #require(m.pieces.first) else { Issue.record("该是图片"); return }
         #expect(m.seq == seq && m.senderID == DemoBackend.me && w == 64 && h == 48)
         #expect(try await b.group("产品反馈").lastText == "我：[图片]")
         // 传上去的能原样取回来（原图和缩略图地址都行）
@@ -481,7 +481,7 @@ private func failure(_ f: () async throws -> Void) async -> ChatError? { do { tr
         let g = try #require(p.groups.first { $0.name.contains("新人问答") })
         for m in try await b.all(g) {
             if !m.avatarURL.isEmpty, m.seq % 7 == 0 { #expect(size(try await b.api.media(path: try media(b, m.avatarURL))) != nil) }
-            for case let .image(thumb, _, _, _) in m.pieces { #expect(size(try await b.api.media(path: try media(b, thumb))) != nil, "\(thumb)") }
+            for case let .image(thumb, _, _, _, _) in m.pieces { #expect(size(try await b.api.media(path: try media(b, thumb))) != nil, "\(thumb)") }
         }
     }
     @Test func 地址不对的不给() async throws {

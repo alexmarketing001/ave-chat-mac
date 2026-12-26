@@ -7,6 +7,8 @@ import ChatCore
 enum RowMotion {
     /// 只多这么几条才动；一下来很多条时逐条升上来反而看不清
     static let most = 3
+    /// 自己一次发的例外：九张图加一段话是一起点出来的，一起升
+    static let batch = PendingImage.maxCount + 1
     /// 自己发的：从输入框那里升上来。别人发的：短一点、幅度小一点
     static let mine = 0.36, others = 0.25
     /// 新气泡比「正好让出的那段」再低多少起步
@@ -29,7 +31,7 @@ enum RowMotion {
         let base = a.count - a.reversed().prefix(while: isOutgoing).count
         // 只比开头一行和末尾几十行：行是按序号排的，这两头对得上中间就没变。几千条的群每次都整个比一遍太费
         let from = max(0, base - 40)
-        guard b.count >= base, b.count - a.count <= most, base == 0 || a.first?.id == b.first?.id,
+        guard b.count >= base, b.count - a.count <= most + batch, base == 0 || a.first?.id == b.first?.id,
               (from..<base).allSatisfy({ a[a.startIndex + $0].id == b[b.startIndex + $0].id }) else { return nil }
         var rest = Array(b[(b.startIndex + base)...]), c = Change()
         for o in a[(a.startIndex + base)...] {
@@ -39,7 +41,8 @@ enum RowMotion {
             guard let i = rest.firstIndex(where: { if case let .message(m, mine, _, _) = $0 { return it.seq.map { $0 == m.seq } ?? mine }; return false }) else { return nil }
             c.renamed[o.id] = rest[i].id; rest.remove(at: i)
         }
-        guard rest.count <= most else { return nil }
+        let mine = rest.count(where: isOutgoing)
+        guard rest.count - mine <= most, mine <= batch else { return nil }
         c.fresh = rest.map(\.id)
         return c
     }

@@ -29,6 +29,8 @@ enum MenuAction: String, Equatable, CaseIterable, Sendable {
     case person, mention, onlyThem, copyName, copyID
     // 没发出去的
     case resend, resendAll, discard
+    // 正在发、还来得及的
+    case cancelSend
 }
 
 /// 三类功能里的哪一类：真功能不标，另外两类在行尾挂小标签
@@ -69,6 +71,8 @@ struct MenuContext: Equatable {
     var picked = false
     /// 这个会话里明确没发出去的有几条（「不确定」的不算）
     var failed = 0
+    /// 正在发的这条还能取消（还没轮到，或者图还没传完）
+    var cancels = false
     /// 能撤回别人的消息（服务端开着群管理，而且是群）
     var governs = false
     /// 对着的这个人能不能禁言、现在有没有被禁言；空 = 不能，不放
@@ -83,7 +87,7 @@ enum MenuBuilder {
     /// 正文里的真网址。合约地址不算：它在气泡里也能点，但那是「点一下复制」用的内部写法（avechat-copy:…），不是链接
     static func links(_ m: ChatMessage) -> [String] { RichText.cached(m.plainText).compactMap { if case let .link(_, u) = $0 { return u.absoluteString }; return nil } }
     static func image(_ m: ChatMessage) -> (thumb: String, full: String)? {
-        for p in m.pieces { if case let .image(thumb, full, _, _) = p { return (thumb, full) } }
+        for p in m.pieces { if case let .image(thumb, full, _, _, _) = p { return (thumb, full) } }
         return nil
     }
 
@@ -117,7 +121,7 @@ enum MenuBuilder {
         if !c.canWrite { for i in out.indices { out[i].blocked = GovernActions.readOnly; out[i].note = "只读" } }
         return out
     }
-    /// 还没从群里回来的一条。正在发的不能删：请求已经出去了，删了这一行群里照样会有
+    /// 还没从群里回来的一条。正在发的不能删：请求已经出去了，删了这一行群里照样会有。还能取消的（没轮到、图没传完）换成「取消发送」
     static func outgoing(_ o: Outgoing, _ c: MenuContext) -> [MenuItem] {
         var out: [MenuItem] = [], bad = false
         switch o.state { case .failed, .unknown: bad = true; default: break }
@@ -132,7 +136,8 @@ enum MenuBuilder {
             if case .failed = o.state, c.failed > 1 { out.append(resend(.resendAll, "全部重发（\(c.failed) 条）", "arrow.clockwise.circle")) }
         }
         if o.image == nil { out.append(MenuItem(action: .copyText, title: "复制文字", icon: "doc.on.doc", group: 1, key: "c")) }
-        if o.state != .sent {
+        if o.state == .sending, c.cancels { out.append(MenuItem(action: .cancelSend, title: "取消发送", icon: "xmark.circle", group: 2, key: "delete", danger: true)) }
+        else if o.state != .sent {
             var del = MenuItem(action: .discard, title: "删除", icon: "trash", group: 2, key: "delete", danger: true)
             if !bad { del.blocked = "正在发送，有了结果再删"; del.note = "正在发送" }
             out.append(del)
@@ -330,7 +335,7 @@ enum ForwardLogic {
     private static func pictures(_ ps: [Piece]) -> [Part] {
         ps.flatMap { p -> [Part] in
             switch p {
-            case let .image(thumb, full, _, _): return [.picture(full: full, thumb: thumb)]
+            case let .image(thumb, full, _, _, _): return [.picture(full: full, thumb: thumb)]
             case let .relay(c): return c.items.flatMap { pictures($0.pieces) }
             default: return []
             }
@@ -368,7 +373,7 @@ enum ForwardLogic {
         return (r.sent > 0 ? "\(r.sent) 个会话转发出去了；" : "") + some + (r.cut.count > 2 ? "，另有 \(r.cut.count - 2) 个会话也没发完" : "") + "。没发的要重新转发"
     }
     static func result(sent: Int, failed: Int) -> String {
-        if failed == 0 { return "已转发到 \(sent) 个会话" }
+        if failed == 0 { return sent == 0 ? "已取消，没有转发出去" : "已转发到 \(sent) 个会话" }
         if sent == 0 { return "没有转发出去：到那个会话里可以看到原因、重发" }
         return "\(sent) 个会话转发出去了，\(failed) 个没有发成：到那个会话里可以看到原因、重发"
     }

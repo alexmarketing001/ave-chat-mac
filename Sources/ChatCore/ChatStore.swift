@@ -53,7 +53,24 @@ public struct Person: Identifiable, Equatable, Sendable {
     public private(set) var selected: String? { didSet { if selected != oldValue { syncListDrafts(); draftBox?.flush() } } }
     public private(set) var me = ""
     public private(set) var myName = ""
-    public private(set) var disconnected = false
+    /// 电脑有没有网（见 LinkWatch）
+    @ObservationIgnored public let link: LinkWatch
+    /// 有网，但服务器连着 3 次没取到
+    private var refused = false
+    /// 网回来了，断着时漏下的还没补完
+    private var catching = false
+    public enum LinkState: Equatable, Sendable { case fine, waiting, connecting, updating }
+    /// 顶栏第二行、左下角的小圆钮都看这一个：等网络、连不上服务器、正在补
+    public var linkState: LinkState { link.down ? .waiting : refused ? .connecting : catching ? .updating : .fine }
+    public var disconnected: Bool { link.down || refused }
+    /// 手里有登录信息、正拿着它进去。钥匙串还没读到时是假的：没登录的人不该看到主界面的架子
+    public private(set) var known = false
+    /// 停在「没有连上」那一页
+    private var shutOut = false
+    /// 停在那一页是因为电脑没网：网一回来自己进去
+    public var waitsLink: Bool { shutOut && !link.online }
+    /// 连上了（网回来了、服务器又通了）：没取到的图可以再取了
+    @ObservationIgnored public var onBack: (() -> Void)?
     public internal(set) var members: [String: MemberList] = [:]
     public private(set) var people: [String: Person] = [:]
     public private(set) var imageMax = 368_640
@@ -73,6 +90,8 @@ public struct Person: Identifiable, Equatable, Sendable {
     @ObservationIgnored public var draftMentions: [String: DraftBox.Mentions] = [:] { didSet { draftBox?.touch() } }
     /// 一条消息真的发出去了（服务器收下了）。发送成功的提示音听这个
     @ObservationIgnored public var onSent: (() -> Void)?
+    /// 我发的图回到群里了，而且序号对得上：要赶在界面换行之前告诉它，手里的图直接给正式那一条用，不重新下载
+    @ObservationIgnored public var onLanded: ((Outgoing, ChatMessage) -> Void)?
     /// 没看过的 @：会话 → 序号，从早到晚（见 UnseenMentions）
     public internal(set) var mentions: [String: [Int]] = [:] { didSet { for id in Set(mentions.keys).union(oldValue.keys) where mentions[id] != oldValue[id] { keep(id) } } }
     @ObservationIgnored var book = UnseenMentions()
@@ -131,16 +150,73 @@ public struct Person: Identifiable, Equatable, Sendable {
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var polling = Set<String>()
     /// 回到前台：在后台期间取到的消息这时才算看过，先补记一次（poll 没有新内容时走不到 noteRead），再取新的
-    @ObservationIgnored public var window: PollPace.Window = .active { didSet { if window == .active, oldValue != .active { Task { if let id = selected { await noteRead(id) }; await poll(); await refreshGroups() } } } }
+    @ObservationIgnored public var window: PollPace.Window = .active { didSet { if window == .active, oldValue != .active { Task { mend(); if let id = selected { await noteRead(id) }; await poll(); await refreshGroups() } } else if window == .visible, oldValue == .hidden { mend() } } }
     /// 发完以后隔多久各补取一次（秒）：镜像回来要一点时间
     @ObservationIgnored public var afterSend: [Double] = [0.6, 0.9, 1.5]
 
-    public init(api: ChatAPI, vault: SessionVault, canWrite: Bool? = nil) { self.api = api; self.vault = vault; if let canWrite { allowSend = canWrite; allowRead = canWrite } }
+    public init(api: ChatAPI, vault: SessionVault, canWrite: Bool? = nil, link: LinkWatch? = nil) {
+        self.api = api; self.vault = vault; self.link = link ?? LinkWatch(); if let canWrite { allowSend = canWrite; allowRead = canWrite }
+        self.link.back = { [weak self] in self?.linked($0) }
+    }
+
+    // ---- 断网、网回来 ----
+    /// 两次补取之间至少隔多久（秒）。信号不好时网几秒钟断一次、好一次，每次都马上补的话，比平时取得还勤，服务端有限额
+    @ObservationIgnored var calm = 15.0
+    @ObservationIgnored private var missed = false
+    @ObservationIgnored private var caughtAt: Date?
+    @ObservationIgnored private var later: Task<Void, Never>?
+    @ObservationIgnored private var naps = Naps()
+    /// 正看着的会话还没取到，或者没取成
+    private var broken: Bool { guard phase == .ready, let id = selected else { return false }; let c = conversations[id]; return c?.error != nil || c?.loaded != true && loading[id] == nil }
+    /// 正看着的会话没取成：再取一次。轮询不碰没取成的会话，只有这里会自己再来
+    private func mend() { if broken, window != .hidden, let id = selected, loading[id] == nil { Task { await loadLatest(id) } } }
+    /// 真的取到东西了：断线的说法都收掉，欠着的图这时才去补（网刚回来那一下，代理往往还没通，补了也白补）
+    private func through() {
+        failures = 0; link.proved(); if catching { catching = false }
+        let was = refused; if was { refused = false }
+        if was || owesImages { owesImages = false; onBack?() }
+    }
+    /// 网回来了，图还没补
+    @ObservationIgnored private var owesImages = false
+    /// 补的那一次没成：不等数满三次，马上照实说还没连上
+    private func fellShort() { if catching { catching = false; if !refused { refused = true } } }
+    /// 补的那一次没成，隔多久（秒）再试。网回来以后代理、VPN 常要晚几秒才通。只在网刚回来以后用，次数有限
+    @ObservationIgnored var steps = [5.0, 15, 30]
+    @ObservationIgnored private var chase: Task<Void, Never>?
+    private func linked(_ was: Bool) {
+        // 断了一下、什么都没耽误：照平常的节奏走，不多取
+        missed = missed || was || failures > 0 || shutOut || broken
+        let bad = was || refused; failures = 0; if refused { refused = false }
+        // 正在进去：这一次没成的话，enter 自己会再来一次
+        guard missed, phase != .checking else { return }
+        owesImages = true; if bad, phase == .ready { catching = true }
+        later?.cancel(); later = nil
+        let rest = caughtAt.map { calm - Date().timeIntervalSince($0) } ?? 0
+        if rest <= 0 { catchUp() } else { later = Task { [weak self] in try? await Task.sleep(for: .seconds(rest)); if !Task.isCancelled, let self, self.link.online { self.catchUp() } } }
+    }
+    /// 补一次：没进来的进来；进来了的，叫醒两个循环，各取一次。后台时照样不取消息
+    private func catchUp() {
+        // 正在进去：不掐断它。没成的话，原来那一串会接着试
+        guard phase != .checking else { return }
+        missed = false; caughtAt = Date(); chase?.cancel()
+        if !shutOut { naps.wake(); guard broken else { return } }
+        chase = Task { [weak self] in
+            var waits = self?.steps ?? []
+            while let self, !Task.isCancelled, self.link.online, self.shutOut || self.broken {
+                if self.shutOut { await self.enterAgain() } else if self.window != .hidden, let id = self.selected { await self.loadLatest(id); if self.broken { self.fellShort() } }
+                guard !waits.isEmpty else { return }
+                try? await Task.sleep(for: .seconds(waits.removeFirst()))
+            }
+        }
+    }
+    /// 轮询取得动消息：不在后台、开着会话、那个会话取到过
+    private var polls: Bool { guard window != .hidden, let c = selected.flatMap({ conversations[$0] }) else { return false }; return c.loaded && !c.aside && c.error == nil }
 
     // ---- 登录 ----
     public func start() async {
+        known = false; shutOut = false
         switch vault.read() {
-        case let .token(t): vaultShut = false; api.setToken(t); await enter()
+        case let .token(t): vaultShut = false; known = true; api.setToken(t); await enter()
         case .none: vaultShut = false; phase = .loggedOut(nil)
         case let .blocked(locked):
             vaultShut = true; resumes = locked
@@ -152,22 +228,24 @@ public struct Person: Identifiable, Equatable, Sendable {
     @ObservationIgnored private var resumes = false
     /// 电脑解锁了、窗口回到前面：因为锁屏没读到登录信息的，这时再读一次。问过没放行的不反复弹
     public func resume() async { guard vaultShut, resumes else { return }; resumes = false; phase = .checking; await start() }
-    public func signedIn(token: String) async { vault.save(token); api.setToken(token); vaultShut = false; draftBox?.belongs(to: ""); phase = .checking; await enter() }
+    public func signedIn(token: String) async { vault.save(token); api.setToken(token); vaultShut = false; known = true; draftBox?.belongs(to: ""); phase = .checking; await enter() }
     public func signOut() async {
         // 先记下是谁：等服务器回话的工夫里，轮询可能先收到「登录过期」把账号清掉，那时再问就不知道该删谁的草稿了。
         // 停在「没有连上」那一页时这里是空的：由 DraftBox 照上次进来的那个账号删
         let who = me
         await api.logout(); draftBox?.forget(who); drop(reason: nil)
     }
-    /// 换数据源时停掉轮询（不动服务器上的会话）
-    public func stop() { loops.forEach { $0.cancel() }; loops = []; warming?.cancel(); warming = nil }
+    /// 换数据源时停掉轮询（不动服务器上的会话）。网回来了也不再管
+    public func stop() { halt(); later?.cancel(); later = nil; chase?.cancel(); chase = nil; link.back = { _ in } }
+    private func halt() { loops.forEach { $0.cancel() }; loops = []; warming?.cancel(); warming = nil }
 
     /// 进来以后先打开哪个会话（上次停在的那个）。没有、或者已经不在群列表里，就打开最上面的
     @ObservationIgnored public var startWith: String?
     private func enter() async {
+        let turn = link.turn, mine = login; shutOut = false
         do {
             // 群列表、上次那个会话的消息、自己的名字一起去取：排着队取的话，刚打开要等三个来回才看得到消息
-            let last = startWith, mine = login
+            let last = startWith
             async let head = firstPage(last)
             async let name = try? api.displayName()
             let p = try await api.groups()
@@ -193,11 +271,17 @@ public struct Person: Identifiable, Equatable, Sendable {
             if !called.isEmpty { myName = called }
             warmUp()
         } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") }
-        catch let e as ChatError { phase = .notice(title: "没有连上", detail: e.text) }
-        catch { phase = .notice(title: "没有连上", detail: "") }
+        catch {
+            // 这一次被人换掉了（退出了登录、又点了一次）：不能再把页面改回「没有连上」
+            guard mine == login, !Task.isCancelled else { return }
+            shutOut = true; phase = .notice(title: "没有连上", detail: (error as? ChatError)?.text ?? "")
+            // 就在取的这一会儿里网又有了：那一下没人接着，这里补上
+            if link.turn != turn, link.online { linked(false) }
+        }
     }
     private func firstPage(_ id: String?) async -> MessagePage? { guard let id else { return nil }; return try? await api.messages(id, .latest(limit: Self.page)) }
-    public func retryEnter() async { phase = .checking; if vaultShut { await start() } else { await enter() } }
+    public func retryEnter() async { later?.cancel(); later = nil; chase?.cancel(); chase = nil; await enterAgain() }
+    private func enterAgain() async { phase = .checking; if vaultShut { await start() } else { await enter() } }
 
     /// 退出、过期、停用：会话和手里的消息都清掉
     func drop(reason: String?) {
@@ -206,9 +290,9 @@ public struct Person: Identifiable, Equatable, Sendable {
         // 还在路上的结果是上一个账号的，回来了也不要
         // 账号先清：后面清掉的是手里的，不能当成「都看完了」记进本机
         me = ""; looking = nil; gap = [:]; told = [:]
-        stop(); login += 1; loading = [:]; warmed = [:]; owed = nil; book = UnseenMentions(); mentions = [:]; listShown = nil; lineUsed = [:]; unseen = [:]; forgotten = [:]; away = nil
+        halt(); later?.cancel(); later = nil; chase?.cancel(); chase = nil; owesImages = false; claimed = [:]; missed = false; catching = false; known = false; shutOut = false; login += 1; loading = [:]; warmed = [:]; owed = nil; book = UnseenMentions(); mentions = [:]; listShown = nil; lineUsed = [:]; unseen = [:]; forgotten = [:]; away = nil
         vault.clear(); api.setToken(nil)
-        groups = []; conversations = [:]; selected = nil; myName = ""; drafts = [:]; quotes = [:]; draftMentions = [:]; readSeq = [:]; failures = 0; disconnected = false; search = ""; members = [:]; people = [:]
+        groups = []; conversations = [:]; selected = nil; myName = ""; drafts = [:]; quotes = [:]; draftMentions = [:]; readSeq = [:]; failures = 0; refused = false; search = ""; members = [:]; people = [:]
         govern = false; silences = [:]; governIDs = [:]
         phase = .loggedOut(reason)
     }
@@ -250,7 +334,8 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
     public func refreshGroups() async {
         guard phase == .ready else { return }
-        do { apply(try await api.groups()); if phase == .ready { warmUp() } } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") } catch {}
+        // 轮询跑得动时由它说了算：群列表通、消息不通的话，两边一起管，顶栏会来回跳
+        do { apply(try await api.groups()); if phase == .ready { if !polls { through() }; mend(); warmUp() } } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") } catch { if !polls { fellShort() } }
     }
     /// 标成看过。没开「同步已读」时只在这台电脑上算，不告诉服务器
     public func markRead(_ id: String) async {
@@ -437,7 +522,7 @@ public struct Person: Identifiable, Equatable, Sendable {
             c.messages = p.messages; c.hasOlder = p.hasMore
         }
         c.error = nil; c.loaded = true; c.lastNewAt = Date()
-        c.outgoing = Sync.settle(c.outgoing, with: c.messages, me: me)
+        c.outgoing = settled(c.outgoing, c.messages, in: id)
         line(&c, id)
         // 上次退出前没看完的，服务器那边可能已经没有未读了（开着「同步已读」）：分界线照样画在没看到的那条上面
         if first, id == selected, c.unreadAfter == nil, let from = unseen[id] {
@@ -458,7 +543,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         let box = Box()
         let t = Task { [weak self] in
             guard let self else { return }
-            do { let p = try await self.api.messages(id, .latest(limit: Self.page)); if self.login == mine { self.adopt(p, in: id); self.arrange(self.groups); box.ok = true } }
+            do { let p = try await self.api.messages(id, .latest(limit: Self.page)); if self.login == mine { self.adopt(p, in: id); self.arrange(self.groups); box.ok = true; if !quiet { self.through() } } }
             catch _ where self.login != mine {}
             catch ChatError.unauthorized { self.drop(reason: "登录已失效，请重新登录") }
             catch { if !quiet { self.conversations[id, default: Conversation()].error = (error as? ChatError)?.text ?? "没有取到，请重试" } }
@@ -508,10 +593,10 @@ public struct Person: Identifiable, Equatable, Sendable {
     public func poll() async {
         guard phase == .ready, let id = selected, let c = conversations[id], c.loaded, !c.aside, c.error == nil, polling.insert(id).inserted else { return }
         defer { polling.remove(id) }
-        let q = Sync.query(have: c.messages), upTo = group(id)?.lastSeq ?? 0
+        let turn = link.turn, q = Sync.query(have: c.messages), upTo = group(id)?.lastSeq ?? 0
         do {
             let p = try await api.messages(id, q)
-            failures = 0; disconnected = false
+            through()
             guard var now = conversations[id], !now.aside else { return }
             switch Sync.merge(now.messages, p, query: q) {
             case .unchanged: settleLine(id); settleEnd(id, upTo); await noteRead(id); return
@@ -519,7 +604,7 @@ public struct Person: Identifiable, Equatable, Sendable {
             case let .merged(list, added):
                 now.messages = list
                 if added > 0 { now.lastNewAt = Date() }
-                now.outgoing = Sync.settle(now.outgoing, with: list, me: me)
+                now.outgoing = settled(now.outgoing, list, in: id)
                 line(&now, id); noteMentions(id, now.messages)
                 conversations[id] = now; note(p.messages, in: id); letGo(id)
                 if added > 0 { noteLatest(id) }
@@ -527,7 +612,8 @@ public struct Person: Identifiable, Equatable, Sendable {
             await noteRead(id)
         } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") }
         catch is CancellationError {}
-        catch { failures += 1; if failures >= 3 { disconnected = true } }
+        // 断网之前就在路上的那次，不算补取没成
+        catch { failures += 1; if turn == link.turn { fellShort() }; if failures >= 3, !refused { refused = true } }
     }
 
     public func loadOlder(_ gid: String? = nil) async {
@@ -561,11 +647,11 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
 
     private func startLoops() {
-        stop()
+        halt(); let naps = Naps(); self.naps = naps
         // 两个任务都只弱拿着 store：没人用了（没调 stop 就丢掉的）下一次醒来自己停，不一直取到进程结束
         loops = [
-            Task { [weak self] in while !Task.isCancelled { guard let wait = self?.pace() else { return }; try? await Task.sleep(for: .seconds(wait.messages ?? 5)); if Task.isCancelled { return }; if wait.messages != nil { await self?.poll() } } },
-            Task { [weak self] in while !Task.isCancelled { guard let wait = self?.pace() else { return }; try? await Task.sleep(for: .seconds(wait.groups)); if Task.isCancelled { return }; await self?.refreshGroups() } },
+            Task { [weak self] in while !Task.isCancelled { guard let wait = self?.pace() else { return }; await naps.rest(0, wait.messages ?? 5); if Task.isCancelled { return }; if self?.pace().messages != nil { await self?.poll() } } },
+            Task { [weak self] in while !Task.isCancelled { guard let wait = self?.pace() else { return }; await naps.rest(1, wait.groups); if Task.isCancelled { return }; await self?.refreshGroups() } },
         ]
     }
     private func pace() -> PollPace { PollPace.pace(window, quiet: Date().timeIntervalSince(selected.flatMap { conversations[$0]?.lastNewAt } ?? Date()), failures: failures) }
@@ -681,16 +767,16 @@ public struct Person: Identifiable, Equatable, Sendable {
         if quotes[id] == nil { quotes[id] = quote }
         draftBox?.flush()
     }
-    /// 一条发完是什么结果。none：没有留下记录，会话里看不到、也没法重发（只读、群不在手里、登录过期）
-    public enum SendResult: Equatable, Sendable { case sent, failed, unsure, none }
-    /// 正在路上、还没有结果的有几条
+    /// 一条发完是什么结果。none：没有留下记录，会话里看不到、也没法重发（只读、群不在手里、登录过期）；cancelled：没发出去就被人取消了，那一条已经拿掉
+    public enum SendResult: Equatable, Sendable { case sent, failed, unsure, none, cancelled }
+    /// 还没有结果的有几条：正在路上的，和一次发好几样时还没轮到的
     public var sending: Int { conversations.values.reduce(0) { $0 + $1.outgoing.count { $0.state == .sending } } }
     /// 往某个群发一段文字（转发、常用话术等）：不动输入框里的草稿。
     /// wait：发完以后还要等几秒补取消息，要不要等它。接着还要发下一条的不等
     @discardableResult public func post(_ text: String, to id: String, quote: Quote? = nil, at: [String] = [], atAll: Bool = false, wait: Bool = true) async -> SendResult {
         guard canWrite, group(id) != nil, !text.isEmpty else { return .none }
         backToNewest(id)
-        var item = Outgoing(id: UUID().uuidString.lowercased(), text: text, quote: quote, state: .sending, at: Date(), after: conversations[id]?.messages.last?.seq ?? 0)
+        var item = Outgoing(id: UUID().uuidString.lowercased(), text: text, quote: quote, state: .sending, at: Date(), after: reached(id))
         item.atIDs = at; item.atAll = atAll
         conversations[id, default: Conversation()].outgoing.append(item)
         return await deliver(item, in: id, wait: wait)
@@ -700,36 +786,131 @@ public struct Person: Identifiable, Equatable, Sendable {
         guard canWrite, group(id) != nil else { return .none }
         backToNewest(id)
         guard data.count <= imageMax else { toast = "图片太大了，最多 \(imageMax / 1024) KB"; return .none }
-        var item = Outgoing(id: UUID().uuidString.lowercased(), text: "", quote: nil, state: .sending, at: Date(), after: conversations[id]?.messages.last?.seq ?? 0)
+        var item = Outgoing(id: UUID().uuidString.lowercased(), text: "", quote: nil, state: .sending, at: Date(), after: reached(id))
         item.image = data
         conversations[id, default: Conversation()].outgoing.append(item)
         return await deliver(item, in: id, wait: wait)
     }
+
+    // ---- 一次发好几样 ----
+    /// 一次点发送里的一样东西：一张图（还没压），或者跟在后面的一段字
+    public enum Parcel { case image(Data), text(String, quote: Quote?, at: [String], atAll: Bool) }
+    /// 先一起摆进会话，都标成还没轮到；真的发还是由 takeTurn 按顺序一条一条来，群里的先后才不会乱。
+    /// 回各自的发送编号。空的 = 现在发不了，什么都没摆
+    public func lineUp(_ list: [Parcel], to id: String) -> [String] {
+        guard canWrite, group(id) != nil, !list.isEmpty else { return [] }
+        backToNewest(id)
+        let now = Date(), last = reached(id)
+        let items = list.map { x -> Outgoing in
+            var o = Outgoing(id: UUID().uuidString.lowercased(), text: "", quote: nil, state: .sending, at: now, after: last); o.waiting = true
+            switch x { case let .image(d): o.image = d; case let .text(t, q, at, all): o.text = t; o.quote = q; o.atIDs = at; o.atAll = all }
+            return o
+        }
+        conversations[id, default: Conversation()].outgoing += items
+        return items.map(\.id)
+    }
+    /// 轮到这一条了，发出去。image：压好的图。一条只发得了一次：发过、取消了的不再发。
+    /// 回 .none：没有发（只读、群不在手里、登录过期），那一条原样摆着，由排队的那一边用 withdraw 收回去
+    public func takeTurn(_ itemID: String, image: Data? = nil, wait: Bool = true) async -> SendResult {
+        if calledOff(itemID) { return .cancelled }
+        guard canWrite, let id = home(of: itemID), group(id) != nil, var it = conversations[id]?.outgoing.first(where: { $0.id == itemID }), it.waiting, (it.image == nil) == (image == nil) else { return .none }
+        // 从这一刻起才可能进群：摆着等的时候来的消息都不是它
+        it.waiting = false; it.after = max(it.after, reached(id)); if let image { it.image = image }
+        update(itemID, in: id) { $0 = it }
+        guard (image?.count ?? 0) <= imageMax else { update(itemID, in: id) { $0.state = .failed("图片太大了，最多 \(imageMax / 1024) KB") }; return .failed }
+        return await deliver(it, in: id, wait: wait)
+    }
+    /// 把还没轮到的收回来（要放回输入框）。已经在发的、发完的不动
+    public func withdraw(_ ids: [String]) { for x in ids { if let id = home(of: x) { conversations[id]?.outgoing.removeAll { $0.id == x && $0.waiting } } } }
+    /// 还没轮到就被人取消掉的。排队的那一边靠它分清：是不要了，还是登录过期整个清掉了、得放回输入框
+    @ObservationIgnored private var off: Set<String> = []
+    public func calledOff(_ itemID: String) -> Bool { off.contains(itemID) }
+
+    /// 正在传的图各走到哪了，和盯着它的那一个
+    @ObservationIgnored private var uploads: [String: UploadState] = [:]
+    @ObservationIgnored private var watches: [String: TransferWatch] = [:]
+    public func upload(_ itemID: String) -> UploadState {
+        if let u = uploads[itemID] { return u }
+        if uploads.count > 60 { let live = Set(conversations.values.flatMap { $0.outgoing.map(\.id) }); uploads = uploads.filter { live.contains($0.key) } }
+        let u = UploadState(); uploads[itemID] = u; return u
+    }
+    private func watched(_ itemID: String) -> TransferWatch {
+        let u = upload(itemID); u.restart()
+        let w = TransferWatch(.up) { p in Task { @MainActor in u.note(p) } }
+        watches[itemID] = w; return w
+    }
+    /// 现在还能不能取消：还没轮到的，或者图还没传完的
+    public func canCancel(_ itemID: String) -> Bool {
+        guard let id = home(of: itemID), let it = conversations[id]?.outgoing.first(where: { $0.id == itemID }), it.state == .sending else { return false }
+        return it.waiting || (watches[itemID] != nil && !upload(itemID).gone)
+    }
+    /// 不发了：停下，并且拿掉这一条。回 false：已经整个传出去了，服务器可能已经发进群，取消不了
+    @discardableResult public func cancel(_ itemID: String) -> Bool {
+        guard let id = home(of: itemID), let it = conversations[id]?.outgoing.first(where: { $0.id == itemID }), it.state == .sending else { return false }
+        if it.waiting { off.insert(itemID); conversations[id]?.outgoing.removeAll { $0.id == itemID }; return true }
+        guard let w = watches[itemID] else { return false }
+        // 停下以后由 deliver 收尾、拿掉这一条：是不是真的停住了，要等网络层回话才算数
+        guard w.stop() else { upload(itemID).note(1); return false }
+        return true
+    }
+
     private func home(of itemID: String) -> String? { conversations.first { $0.value.outgoing.contains { $0.id == itemID } }?.key }
     /// 已经在发的不再发一遍
     @discardableResult public func retry(_ itemID: String, wait: Bool = true) async -> SendResult {
-        guard let id = home(of: itemID), let it = conversations[id]?.outgoing.first(where: { $0.id == itemID }), it.state != .sending else { return .none }
-        update(itemID, in: id) { $0.state = .sending }
+        guard let id = home(of: itemID), var it = conversations[id]?.outgoing.first(where: { $0.id == itemID }), it.state != .sending else { return .none }
+        // 上一次肯定没进群的：从现在起才可能是它。上一次就说不准的不改，它可能早就进群了
+        if !it.maybeSent { it.after = max(it.after, reached(id)) }
+        it.state = .sending; update(itemID, in: id) { $0 = it }
         return await deliver(it, in: id, wait: wait)
     }
-    public func discard(_ itemID: String) { guard let id = home(of: itemID) else { return }; conversations[id]?.outgoing.removeAll { $0.id == itemID } }
+    /// 拿掉这一条。还在发的不能就这么拿掉（请求出去了，群里照样会有）：能取消就取消，不能就留着
+    public func discard(_ itemID: String) {
+        guard let id = home(of: itemID) else { return }
+        if conversations[id]?.outgoing.first(where: { $0.id == itemID })?.state == .sending { cancel(itemID); return }
+        // 说不准的图，看到群里有了才删的：把那一张记成有主了。不记的话，另一张说不准的会把它当成自己，悄悄收掉
+        if let c = conversations[id], let it = c.outgoing.first(where: { $0.id == itemID }), it.state == .unknown, it.image != nil,
+           let m = c.newest.first(where: { $0.seq > it.after && $0.senderID == me && !$0.recalled && Sync.photo($0) && claimed[id]?.contains($0.seq) != true }) { claimed[id, default: []].insert(m.seq) }
+        conversations[id]?.outgoing.removeAll { $0.id == itemID }
+    }
 
     private func update(_ itemID: String, in id: String, _ f: (inout Outgoing) -> Void) {
         guard let i = conversations[id]?.outgoing.firstIndex(where: { $0.id == itemID }) else { return }
         f(&conversations[id]!.outgoing[i])
     }
+    /// 和手里的正式消息对一遍，对上的收起。图片先把手里那张交出去（只认序号，靠文字猜的不算）
+    private func settled(_ out: [Outgoing], _ ms: [ChatMessage], in id: String) -> [Outgoing] {
+        if let onLanded { for it in out where it.image != nil { if let s = it.seq, let m = ms.last(where: { $0.seq == s }), !m.recalled { onLanded(it, m) } } }
+        return Sync.settle(out, with: ms, me: me, claimed: &claimed[id, default: []])
+    }
+    /// 各会话里已经认过主的序号（发成功时服务器给的，和对账猜中的）
+    @ObservationIgnored private var claimed: [String: Set<Int>] = [:]
+    private func tally(_ id: String) { if let c = conversations[id], !c.outgoing.isEmpty { let out = settled(c.outgoing, c.newest, in: id); if out != c.outgoing { conversations[id]?.outgoing = out } } }
+    /// 发之前群里已经到第几条了：比它早的不可能是这次发的。手里还没取过这个群的消息时，看群列表里写的
+    private func reached(_ id: String) -> Int { max(conversations[id]?.newest.last?.seq ?? 0, group(id)?.lastSeq ?? 0) }
     private func deliver(_ it: Outgoing, in id: String, wait: Bool) async -> SendResult {
         // 所有发送只有这一个出口：只读时一律不发（包括失败消息的「重发」）
         guard canWrite else { update(it.id, in: id) { $0.state = .failed("现在是只读，没有发出去") }; toast = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发"; return .failed }
-        let got: SendResult
+        let mine = login; var got: SendResult; let watch = it.image == nil ? nil : watched(it.id)
         do {
             let label = group(id)?.name ?? ""
-            let seq = it.image == nil ? try await api.send(id, label: label, item: it) : try await api.sendImage(id, label: label, item: it)
+            let seq = it.image == nil ? try await api.send(id, label: label, item: it) : try await api.sendImage(id, label: label, item: it, watch: watch)
+            watches[it.id] = nil
             update(it.id, in: id) { $0.state = .sent; $0.seq = seq }
+            if let seq { claimed[id, default: []].insert(seq) }
             onSent?(); got = .sent
-        } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录"); return .none }
-        catch let ChatError.failed(why) { update(it.id, in: id) { $0.state = $0.maybeSent ? .unknown : .failed(why) }; letGo(id); got = it.maybeSent ? .unsure : .failed }
-        catch { update(it.id, in: id) { $0.maybeSent = true; $0.state = .unknown }; got = .unsure }
+        } catch ChatError.unauthorized { watches[it.id] = nil; drop(reason: "登录已失效，请重新登录"); return .none }
+        catch where watch?.halted == true {
+            watches[it.id] = nil
+            // 平常都停在半路：服务器没收到完整的请求，拿掉就是了。
+            // 两种要照实说不确定：点的那一下正好传完了；或者是重发，上一次就说不准进没进群
+            guard watch?.gone == true || it.maybeSent else { conversations[id]?.outgoing.removeAll { $0.id == it.id }; tally(id); return .cancelled }
+            update(it.id, in: id) { $0.maybeSent = true; $0.state = .unknown }; got = .unsure
+        }
+        catch let ChatError.failed(why) { watches[it.id] = nil; update(it.id, in: id) { $0.state = $0.maybeSent ? .unknown : .failed(why) }; letGo(id); got = it.maybeSent ? .unsure : .failed }
+        catch { watches[it.id] = nil; update(it.id, in: id) { $0.maybeSent = true; $0.state = .unknown }; got = .unsure }
+        // 传得慢时，正式消息可能比回话先到：之后没有新消息的话再也对不上，那一条会一直挂两份。不管哪种结果都再对一遍
+        // 登录过期、退出时会话整个清掉了，那不算对上
+        tally(id); if got == .unsure, mine == login, conversations[id] != nil, home(of: it.id) == nil { got = .sent }
         if wait { await lookBack(id) } else { Task { await lookBack(id) } }
         return got
     }
@@ -751,12 +932,12 @@ public struct Person: Identifiable, Equatable, Sendable {
         // 正好是最新一条：左边那一行也换掉，不等下次刷新群列表
         if let i = groups.firstIndex(where: { $0.id == id }), groups[i].lastSeq == seq, let m = c.newest.last(where: { $0.seq == seq }) { groups[i].lastText = line(of: m) }
     }
-    /// 正引用着的那条被撤回了：放掉引用，不然发出去一定被拒。没发成的那几条也一样，重发才发得出去
+    /// 正引用着的那条被撤回了：放掉引用，不然发出去一定被拒。没发成的、还没轮到的那几条也一样，不然发不出去
     private func letGo(_ id: String) {
         guard let c = conversations[id] else { return }
         func gone(_ q: Quote?) -> Bool { q.map { q in q.recalled || c.held.contains { $0.seq == q.seq && $0.recalled } } ?? false }
         if gone(quotes[id]) { quotes[id] = nil }
-        for i in c.outgoing.indices { if case .failed = c.outgoing[i].state, !c.outgoing[i].maybeSent, gone(c.outgoing[i].quote) { conversations[id]!.outgoing[i].quote = nil } }
+        for (i, o) in c.outgoing.enumerated() where gone(o.quote) { if case .failed = o.state, !o.maybeSent { conversations[id]!.outgoing[i].quote = nil } else if o.waiting { conversations[id]!.outgoing[i].quote = nil } }
     }
     /// 撤回自己发的一条（7 天内）。回 true = 撤回了
     @discardableResult public func recall(_ m: ChatMessage, in id: String) async -> Bool {

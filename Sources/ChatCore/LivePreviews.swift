@@ -27,14 +27,15 @@ public final class LivePreviews: PreviewSource, @unchecked Sendable {
             }
         }
     }
-    public func image(_ url: String) async -> Data? {
+    public func image(_ url: String) async -> Data? { await image(url) { _ in } }
+    public func image(_ url: String, progress: @escaping @Sendable (Double) -> Void) async -> Data? {
         await images.run(url) { [self] in
             await imageGate.run {
                 guard let u = URL(string: url) else { return nil }
-                if let d = await self.picture(u) { return d }
+                if let d = await self.picture(u, progress) { return d }
                 // YouTube 不是每个视频都有大封面，小封面一定有（而且没有黑边）
                 guard u.host == "i.ytimg.com", u.lastPathComponent == "maxresdefault.jpg" else { return nil }
-                return await self.picture(u.deletingLastPathComponent().appendingPathComponent("mqdefault.jpg"))
+                return await self.picture(u.deletingLastPathComponent().appendingPathComponent("mqdefault.jpg"), progress)
             }
         }
     }
@@ -50,8 +51,8 @@ public final class LivePreviews: PreviewSource, @unchecked Sendable {
         let b = [UInt8](d.prefix(12))
         return b.starts(with: [0xff, 0xd8, 0xff]) || b.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) || b.starts(with: Array("GIF8".utf8)) || (b.count == 12 && b.starts(with: Array("RIFF".utf8)) && Array(b[8...]) == Array("WEBP".utf8))
     }
-    private func picture(_ u: URL) async -> Data? {
-        guard let r = try? await net.get(u, agent: Self.pageAgent, accept: "image/*", limit: .fail(Self.imageMax), wants: { Self.isPicture($0) || Self.unnamed($0) }), r.status == 200, Self.isPicture(r.mime) || (Self.unnamed(r.mime) && Self.looksLikePicture(r.data)), let s = Self.size(r.data) else { return nil }
+    private func picture(_ u: URL, _ progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Data? {
+        guard let r = try? await net.get(u, agent: Self.pageAgent, accept: "image/*", limit: .fail(Self.imageMax), progress: progress, wants: { Self.isPicture($0) || Self.unnamed($0) }), r.status == 200, Self.isPicture(r.mime) || (Self.unnamed(r.mime) && Self.looksLikePicture(r.data)), let s = Self.size(r.data) else { return nil }
         // 文件很小、解开却有几亿像素的图能把内存撑爆：看尺寸就能认出来，不用解。2500 万像素解开是 100 MB，网页配图、推文图、视频封面都远小于这个
         return s.width * s.height <= 25_000_000 ? r.data : nil
     }
@@ -204,7 +205,7 @@ public final class LivePreviews: PreviewSource, @unchecked Sendable {
         if let id = Self.youtube(url) { return await video(url, id) }
         let r: SafeFetch.Reply
         do {
-            r = try await net.get(url, agent: Self.pageAgent, accept: "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.1", limit: .page(512 << 10)) { $0.isEmpty || $0 == "text/html" || $0 == "application/xhtml+xml" || Self.isPicture($0) }
+            r = try await net.get(url, agent: Self.pageAgent, accept: "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.1", limit: .page(512 << 10), wants: { $0.isEmpty || $0 == "text/html" || $0 == "application/xhtml+xml" || Self.isPicture($0) })
         } catch SafeFetch.Failure.offline { return .failed
         } catch SafeFetch.Failure.blocked, SafeFetch.Failure.tooManyRedirects { return .nothing
         } catch {

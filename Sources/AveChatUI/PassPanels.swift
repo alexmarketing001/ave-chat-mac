@@ -104,7 +104,7 @@ struct LockScreen: View {
                     PassField(hint: "密码", text: $word, height: 40, disabled: off, submit: go, focus: $focus, spot: .old)
                     Button(action: go) {
                         ZStack {
-                            if lock.busy || lock.leaving { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(word.isEmpty || off ? Theme.faint : .white) }
+                            if lock.busy || lock.leaving { Spinner() } else { Image(systemName: "arrow.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(word.isEmpty || off ? Theme.faint : .white) }
                         }
                         .frame(width: 40, height: 40).background(word.isEmpty || off || lock.busy ? Theme.chip : Theme.accentSolid, in: .circle).contentShape(.circle)
                     }

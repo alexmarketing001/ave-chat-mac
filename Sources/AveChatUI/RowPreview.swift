@@ -51,14 +51,33 @@ struct PreviewAsk: View {
 /// 预览里的一张图：位置先占好，到了再填上去（铺满、居中裁）
 struct PreviewPicture<Fallback: View>: View {
     let url: String, box: CGSize
+    /// 大图取的时候正中有进度环；头像、图标只淡入
+    var ring: CGFloat? = nil
     @ViewBuilder let fallback: () -> Fallback
     @Environment(AppModel.self) private var app
-    @State private var image: NSImage?
+    @State private var image: (url: String, picture: NSImage)?
+    @State private var fading = false
     var body: some View {
         Color.clear
-            .overlay { if let img = image ?? app.previews.images.cached(url, box) { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill) } else { fallback() } }
+            .overlay {
+                // 手里那张对得上地址就一直画着；缓存被挤掉也不闪回占位
+                let img = image.flatMap { $0.url == url ? $0.picture : nil } ?? app.previews.images.cached(url, box)
+                ZStack {
+                    if img == nil || fading { fallback().transition(.identity) }
+                    if let img { if fading { FadeInImage(image: img).aspectRatio(img.size, contentMode: .fill).transition(.identity) } else { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill).transition(.identity) } }
+                }
+            }
+            .overlay { if let ring { QuietRing(state: app.previews.images.state(url, box), side: ring) } }
             .clipped()
-            .task(id: url) { image = nil; let img = await app.previews.images.load(url, box); if !Task.isCancelled { image = img } }
+            .task(id: url) {
+                fading = false
+                if image?.url == url { return }
+                if let hit = app.previews.images.cached(url, box) { image = (url, hit); return }
+                let img = await app.previews.images.load(url, box)
+                guard !Task.isCancelled, let img else { return }
+                fading = true; image = (url, img)
+                try? await Task.sleep(for: .seconds(Motion.Time.row + 0.05)); if !Task.isCancelled { fading = false }
+            }
     }
 }
 
@@ -328,7 +347,7 @@ struct PostPreview: View {
         .overlay(alignment: .bottomLeading) { if let v = info.video, v > 0 { Text(PieceFormat.clock(v)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.white).padding(.horizontal, 6).frame(height: 18).background(RowStyle.onMedia, in: .capsule).padding(7) } }
     }
     private func picture(_ i: PreviewImage, _ w: CGFloat, _ h: CGFloat) -> some View {
-        PreviewPicture(url: i.url, box: CGSize(width: w, height: h)) { ZStack { Theme.muted.opacity(0.14); Image(systemName: "photo").font(.system(size: 18, weight: .light)).foregroundStyle(Theme.faint) } }.frame(maxWidth: .infinity).frame(height: h)
+        PreviewPicture(url: i.url, box: CGSize(width: w, height: h), ring: w > 200 ? LoadRing.big : LoadRing.small) { ZStack { Theme.muted.opacity(0.14); Image(systemName: "photo").font(.system(size: 18, weight: .light)).foregroundStyle(Theme.faint) } }.frame(maxWidth: .infinity).frame(height: h)
     }
     static func pictureHeight(_ s: [PreviewImage]) -> CGFloat {
         switch s.count {
@@ -416,7 +435,7 @@ struct PagePreview: View {
                 }
                 if let i = info.image, info.large {
                     let h = Self.pictureHeight(i)
-                    PreviewPicture(url: i.url, box: CGSize(width: PreviewCard.inner, height: h)) { blank }.frame(maxWidth: .infinity).frame(height: h).clipShape(.rect(cornerRadius: 8)).overlay { if info.video { PlayMark() } }
+                    PreviewPicture(url: i.url, box: CGSize(width: PreviewCard.inner, height: h), ring: info.video ? nil : LoadRing.big) { blank }.frame(maxWidth: .infinity).frame(height: h).clipShape(.rect(cornerRadius: 8)).overlay { if info.video { PlayMark() } }
                 }
             }.contentShape(.rect)
         }.buttonStyle(.plain).help("在浏览器里打开 \(info.url.absoluteString)").accessibilityLabel("网页，" + [info.site, info.title].filter { !$0.isEmpty }.joined(separator: "，"))

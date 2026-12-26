@@ -25,7 +25,7 @@ struct ConversationHeader: View {
     }
     private var bar: some View {
         // 单栏：左上角是红黄绿，再是回列表的按钮
-        let single = app.ui.frame.single
+        let single = app.ui.frame.single, link = app.linkState
         return HStack(spacing: 8) {
             if single { BackToList().glassID("back", in: space) }
             Button { app.ui.openInfo(group.id) } label: {
@@ -37,7 +37,9 @@ struct ConversationHeader: View {
                             if app.local.isMuted(group.id) { Image(systemName: "bell.slash.fill").font(.system(size: 10)).foregroundStyle(Theme.faint).help("已免打扰（仅本机）") }
                             if app.local.isPinned(group.id) { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.faint).help("已置顶（仅本机）") }
                         }
-                        Text(Self.subtitle(group) + (single && app.demo ? " · 演示数据" : "")).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.onGlassMuted).lineLimit(1)
+                        // 断线时只换这一行小字，不另外摆一条：另摆的会把置顶条、消息往下推。两句叠着淡，字号不变，高度也不变
+                        ZStack(alignment: .leading) { Text(link.words ?? Self.subtitle(group) + (single && app.demo ? " · 演示数据" : "")).id(link).transition(.opacity) }
+                            .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.onGlassMuted).lineLimit(1).animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : 0.2), value: link)
                     }
                     Spacer(minLength: 8)
                     // 写「演示数据」不写「演示」：「演示」专指没有接口的功能（私聊副标题里那个），这里说的是数据来源，和设置里的说法一样
@@ -45,7 +47,7 @@ struct ConversationHeader: View {
                 }
                 .padding(.leading, 6).padding(.trailing, 16).frame(height: Self.height).contentShape(.capsule)
             }
-            .buttonStyle(.plain).glass(Capsule(), press: true).glassID("name", in: space).help(group.isDirect ? "查看资料" : "查看群资料").accessibilityLabel("\(group.name)，\(Self.subtitle(group))")
+            .buttonStyle(.plain).glass(Capsule(), press: true).glassID("name", in: space).help(link.note ?? (group.isDirect ? "查看资料" : "查看群资料")).accessibilityLabel("\(group.name)，\(link.note ?? Self.subtitle(group))")
 
             HStack(spacing: 2) {
                 IconButton(icon: "magnifyingglass", help: "在这个会话里搜索", size: 38, active: app.ui.chatSearch != nil) { app.ui.chatSearch = app.ui.chatSearch == nil ? "" : nil }

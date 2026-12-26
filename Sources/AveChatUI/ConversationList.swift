@@ -10,16 +10,16 @@ extension ConversationPane {
         let padded = [ConversationLayout.gap(.top, max(0, topInset - ConversationLayout.titleBar) + 4)] + rows + [ConversationLayout.gap(.bottom, max(0, bottomInset - 4))]
         // 这个会话一个表情回应都没有时（大多数会话）不用逐行去算：每行一次排序，消息多了每次刷新都要花时间
         let plain = (app.local.othersReactions[group.id]?.isEmpty ?? true) && (app.local.data.reactions[group.id]?.isEmpty ?? true)
-        // 高度还看行外东西的消息：正文里 @ 了人（认得的昵称会加粗，可能多折一行）、有有效期的卡片（过期后多一行）
+        // 高度还看行外东西的消息：正文里 @ 了人（认得的昵称会加粗，可能多折一行）、有有效期的卡片（过期后多一行）、引用了图片（带一张小图）
         let groups = RowGroups.shared, outside = groups.hasOutside, now = Date().timeIntervalSince1970 * 1000
         let names = outside ? NickBook.shared.version(app) : 0
         // 预览卡片取到了，那一行会变高：把卡片的版面并进去。一张都没有时不逐行去问
         let previews = app.previews, cards = previews.any
         let extra: (Row) -> Int = { r in
             // 自己刚发、还没回来的那条也可能有卡片
-            if cards, case let .outgoing(o, _, _) = r { return o.image == nil ? previews.layout(PreviewPick.targets(text: o.text)) : 0 }
+            if case let .outgoing(o, _, _) = r { return (cards && o.image == nil ? previews.layout(PreviewPick.targets(text: o.text)) : 0) &+ groups.outside(quoting: o.quote) }
             guard outside || !plain || cards, case let .message(m, _, _, _) = r else { return 0 }
-            let x = (outside ? groups.outside(m.seq, names: names, now: now) : 0) &+ (cards ? previews.layout(groups.targets(m.seq)) : 0)
+            let x = (outside ? groups.outside(m.seq, names: names, now: now) &+ groups.outside(quoting: m.quote) : 0) &+ (cards ? previews.layout(groups.targets(m.seq)) : 0)
             return plain ? x : app.local.reactions(group.id, m.seq).reduce(x) { $0 &* 31 &+ $1.count &+ $1.emoji.hashValue }
         }
         // 停过一次的分界线不再停、也不再从它数起（换页再回来时列表是重建的）
@@ -44,7 +44,7 @@ extension ConversationPane {
             if let h = ConversationLayout.gapHeight(r) { Color.clear.frame(height: h) }
             else { RowView(row: r, chat: group.id, end: ends.contains(r.id)).environment(app).environment(\.imageLoader, app.loader) }
         }
-        .overlay(alignment: .top) { if c.loadingOlder { ProgressView().controlSize(.small).padding(8).glass(Circle()).padding(.top, max(0, topInset - ConversationLayout.titleBar) + 8) } }
+        .overlay(alignment: .top) { SpinnerPlate(on: c.loadingOlder, wait: 0.3).padding(.top, max(0, topInset - ConversationLayout.titleBar) + 8) }
         .overlay(alignment: .bottomTrailing) { UnreadButtons(chat: group.id, dock: dock, atBottom: atBottom && !c.aside) { store.backToNewest(group.id); toEnd += 1 }.padding(.trailing, 12).padding(.bottom, bottomInset + 8) }
         .onAppear { store.listShown = group.id }
         .onDisappear {

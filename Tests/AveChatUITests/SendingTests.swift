@@ -38,7 +38,9 @@ private final class SlowStub: URLProtocol, @unchecked Sendable {
             Self.lock.withLock { Self.going -= 1 }; let r = Self.answer(n, t); reply(r.0, r.1)
         }
     }
+    /// 0 = 断了，不知道收没收到
     private func reply(_ status: Int, _ s: String) {
+        if status == 0 { client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(s.utf8)); client?.urlProtocolDidFinishLoading(self)
     }
@@ -136,6 +138,45 @@ private final class SlowStub: URLProtocol, @unchecked Sendable {
         #expect(app.ui.toast?.hasPrefix("登录过期了，2 张图片和后面的文字没有发出去") == true)
         // 再登录：话还在，@ 的人也还在
         SlowStub.reset(); await s.signedIn(token: "tok2"); s.stop(); #expect(s.drafts["g1"] == "@小周 看图" && s.draftMentions["g1"]?.picks.map(\.id) == ["u1"])
+    }
+    @Test func 几张图和字一起出现_一张一张按顺序发() async {
+        let app = await ComposerStand.ready(), s = await store(); app.store = s; SlowStub.held = true; let all = pics(3)
+        let job = Task { await ImageSend.run(all, to: "g1", app, tail: words) }; await until { SlowStub.texts.count == 1 }
+        let o = s.conversations["g1"]!.outgoing
+        #expect(o.map { $0.image == nil ? $0.text : "图" } == ["图", "图", "图", "@小周 看图"] && o.map(\.waiting) == [false, true, true, true] && o.allSatisfy { $0.state == .sending })
+        #expect(o.dropFirst().allSatisfy { s.canCancel($0.id) && s.upload($0.id).share == 0 })
+        #expect(s.sending == 4 && SendLine.shared.left == 0, "退出时问的条数只算一遍")
+        let ask = ConfirmCenter(); #expect(!QuitAsk.pass(app, line: .shared, confirm: ask) {} && ask.current?.title == "还有 4 条没发完"); ask.cancel()
+        SlowStub.held = false; await job.value
+        #expect(SlowStub.texts == ["（图）", "（图）", "（图）", "@小周 看图"] && SlowStub.most == 1 && s.conversations["g1"]!.outgoing.map(\.id) == o.map(\.id) && s.sending == 0 && app.ui.toast == nil)
+    }
+    @Test func 取消一张没轮到的_别的照发_取消的不放回输入框() async {
+        let app = await ComposerStand.ready(), s = await store(); app.store = s; SlowStub.held = true; let all = pics(4), d = ComposerMemory.draft("g1", store: s)
+        let job = Task { await ImageSend.run(all, to: "g1", app, tail: words) }; await until { SlowStub.texts.count == 1 }
+        let o = s.conversations["g1"]!.outgoing; #expect(s.cancel(o[1].id)); #expect(s.conversations["g1"]!.outgoing.count == 4 && s.sending == 4)
+        s.discard(o[4].id); SlowStub.held = false; await job.value
+        #expect(SlowStub.texts == ["（图）", "（图）", "（图）"] && s.conversations["g1"]!.outgoing.map(\.id) == [o[0].id, o[2].id, o[3].id] && d.images.isEmpty && s.drafts["g1"] == nil && app.ui.toast == nil)
+        // 取消了一张、又半路停下：放回去的只有没取消的
+        SlowStub.reset(); SlowStub.held = true
+        let two = Task { await ImageSend.run(all, to: "g1", app, tail: words) }; await until { SlowStub.texts.count == 1 }
+        let q = s.conversations["g1"]!.outgoing.suffix(5).map(\.id); s.cancel(q[2]); s.cancel(q[4]); s.allowSend = false; SlowStub.held = false; await two.value
+        #expect(SlowStub.texts == ["（图）"] && d.images == [all[1], all[3]] && s.drafts["g1"] == nil && app.ui.toast == "「允许发送」关了，2 张图片没有发出去，已放回输入框" && s.sending == 0, "\(app.ui.toast ?? "")")
+    }
+    @Test func 正在传的那张取消了_后面的接着发() async {
+        let app = await ComposerStand.ready(); defer { DemoBackend.uploadSeconds = 0 }; let tail = ImageSend.Tail(text: "看图", quote: nil, at: [], atAll: false, mentions: .init())
+        let demo = ChatStore(api: ChatAPI(base: DemoBackend.sandbox().base, protocols: [DemoBackend.self]), vault: MemoryVault("demo")); demo.afterSend = []; await demo.start(); demo.stop(); app.store = demo
+        let g = demo.selected!, had = demo.conversations[g]?.outgoing.count ?? 0; DemoBackend.uploadSeconds = 0.6
+        let job = Task { await ImageSend.run(pics(2), to: g, app, tail: tail) }; await until { demo.conversations[g]?.outgoing.first.map { demo.upload($0.id).share > 0.1 } == true }
+        #expect(had == 0); let o = demo.conversations[g]!.outgoing; #expect(demo.cancel(o[0].id)); await job.value
+        #expect(demo.conversations[g]!.outgoing.map(\.id) == [o[1].id, o[2].id] && demo.conversations[g]!.outgoing.allSatisfy { $0.state == .sent }, "\(demo.conversations[g]!.outgoing.map(\.state))")
+    }
+    @Test func 重发时取消_上一次说不准的照旧说不准() async throws {
+        let s = await store(); SlowStub.answer = { _, _ in (0, "") }; await s.sendImage(ProbeArt.png(seed: 1, width: 60, height: 40), to: "g1")
+        let id = try #require(s.conversations["g1"]?.outgoing.first).id; #expect(s.conversations["g1"]?.outgoing.first?.state == .unknown)
+        // 第二次还没交出去就取消：上一次到底进没进群还是不知道，不能悄悄拿掉
+        let job = Task { await s.retry(id) }; await until { s.sending == 1 }
+        if s.cancel(id) { #expect(await job.value == .unsure) } else { _ = await job.value }
+        #expect(s.conversations["g1"]?.outgoing.first?.state == .unknown)
     }
     @Test func 只发文字时登录过期_话也还在_自己退出的不留() async {
         for own in [false, true] {

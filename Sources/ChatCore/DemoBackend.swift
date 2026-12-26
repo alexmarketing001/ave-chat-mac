@@ -33,6 +33,17 @@ public final class DemoBackend: URLProtocol, @unchecked Sendable {
     /// 演示数据里「别人点的表情」，给 LocalState.othersReactions
     public static var demoReactions: [String: [Int: [String: Int]]] { shared.read { $0.reactions } }
 
+    /// 发一张图假装传多久（秒）：请求在进程里就回了，不装的话看不到进度环走。0 = 不装，测试里都是这样；真的应用启动时才打开
+    nonisolated(unsafe) public static var uploadSeconds = 0.0
+    static func pretend(_ w: TransferWatch) async throws {
+        let steps = uploadSeconds > 0 ? 10 : 1
+        for i in 1...steps {
+            if uploadSeconds > 0 { try await Task.sleep(for: .seconds(uploadSeconds / Double(steps))) }
+            if w.halted { throw CancellationError() }
+            w.note(Int64(i), Int64(steps))
+        }
+    }
+
     /// 截图检查用：让演示数据里的一个人马上在这个群里说一句
     public static func say(_ text: String, in chat: String) { shared.say(text, in: chat) }
 
