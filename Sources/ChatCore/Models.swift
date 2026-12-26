@@ -27,7 +27,9 @@ public struct ChatGroup: Identifiable, Equatable, Sendable {
         role = j["role"].text; isDirect = j["type"].text == "direct"; peerID = j["peer_id"].text
         if last.isNull { lastText = "" } else {
             let what = last["recalled"].bool ? "（已撤回）" : Emoji.replace(last["summary"].text).replacingOccurrences(of: "\n", with: " ")
-            let who = last["sender_user_id"].text == me ? "我" : last["sender_nickname"].text
+            let from = last["sender_user_id"].text
+            // 系统账号发的（谁被禁言、红包领完）：只写那句话，不写账号
+            let who = from == me ? "我" : from == "administrator" ? "" : last["sender_nickname"].text
             lastText = who.isEmpty ? what : "\(who)：\(what)"
         }
     }
@@ -99,10 +101,14 @@ public struct Outgoing: Identifiable, Equatable, Sendable {
 
 public struct Member: Identifiable, Equatable, Sendable {
     public var id: String, nickname: String, role: String, avatarURL: String
+    /// 正被禁言（空 = 服务端没说）、到什么时候（秒；空 = 永久）。那一刻的样子：现在有没有以 ChatStore.silence(of:in:) 为准
+    public var muted: Bool?, mutedUntil: Int?
     public var name: String { nickname.isEmpty ? id : nickname }
     public init(id: String, nickname: String, role: String = "Member", avatarURL: String = "") { self.id = id; self.nickname = nickname; self.role = role; self.avatarURL = avatarURL }
-    init(_ j: JSONValue) { id = j["user_id"].text; nickname = j["nickname"].text; role = j["role"].text.isEmpty ? "Member" : j["role"].text; avatarURL = j["avatar_url"].text }
+    init(_ j: JSONValue) { id = j["user_id"].text; nickname = j["nickname"].text; role = j["role"].text.isEmpty ? "Member" : j["role"].text; avatarURL = j["avatar_url"].text; muted = j["muted"].isNull ? nil : j["muted"].bool; mutedUntil = j["muted_until"].int > 0 ? j["muted_until"].int : nil }
 }
 
-public struct GroupPage: Sendable { public var connected: Bool, mapped: Bool, me: String, mediaHosts: [String], groups: [ChatGroup]; public var imageMax = 368_640; public var speech = false }
+public struct GroupPage: Sendable { public var connected: Bool, mapped: Bool, me: String, mediaHosts: [String], groups: [ChatGroup]; public var imageMax = 368_640; public var speech = false
+    /// 撤回别人的消息、禁言、解除禁言开着没有
+    public var govern = false }
 public struct MessagePage: Sendable { public var messages: [ChatMessage], hasMore: Bool; public init(messages: [ChatMessage], hasMore: Bool) { self.messages = messages; self.hasMore = hasMore } }

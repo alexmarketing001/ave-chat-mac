@@ -153,6 +153,8 @@ struct ComposerField: NSViewRepresentable {
             let commandReturn = e?.type == .keyDown && flags.contains(.command) && (e?.keyCode == 36 || e?.keyCode == 76)
             switch ComposerKeys.action(for: sel, shift: flags.contains(.shift), option: flags.contains(.option), commandReturn: commandReturn, sendWithEnter: parent.sendWithEnter) {
             case .send:
+                // 按住不放的不发：在确认框、菜单里按的回车手没松，框一关就轮到这里，会把没写完的草稿发出去
+                if e?.type == .keyDown, e!.isARepeat { return true }
                 // 选人面板开着时回车是「选这个人」
                 if !commandReturn, parent.onKey(.confirm) { return true }
                 parent.text = tv.string; parent.onSend(); return true

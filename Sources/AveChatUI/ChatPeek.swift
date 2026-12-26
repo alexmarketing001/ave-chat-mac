@@ -41,11 +41,11 @@ import ChatCore
         guard let id = chat else { return nil }
         let c = app.store.conversations[id]
         guard let all = c?.loaded == true ? c?.newest : page else { return nil }
-        return Self.rows(all, hidden: app.local.data.hiddenMessages[id] ?? [], me: app.store.me, read: waiting > 0 ? read : nil)
+        return Self.rows(all, hidden: app.local.data.hiddenMessages[id] ?? [], me: app.store.me, read: waiting > 0 ? read : nil, govern: app.store.govern)
     }
-    nonisolated static func rows(_ all: [ChatMessage], hidden: Set<Int>, me: String, read: Int?) -> [Row] {
+    nonisolated static func rows(_ all: [ChatMessage], hidden: Set<Int>, me: String, read: Int?, govern: Bool = false) -> [Row] {
         let l = Array(all.filter { !$0.hidden && !hidden.contains($0.seq) }.suffix(most))
-        return Timeline().rows(l, me: me, unread: read.map { ($0, l.last?.seq ?? 0) })
+        return Timeline().rows(l, me: me, unread: read.map { ($0, l.last?.seq ?? 0) }, govern: govern)
     }
 
     /// 摆在哪：列表右边、和那一行齐着，不出窗口。单栏时居中。anchor 是从哪一点长出来

@@ -160,7 +160,7 @@ public struct AppHooks: ViewModifier {
     static func whileLocked(_ e: NSEvent) -> NSEvent? {
         let ask = ConfirmCenter.shared
         if ask.current != nil {
-            switch e.keyCode { case 53: ask.cancel(); return nil; case 36, 76: ask.accept(); return nil; default: return e.modifierFlags.contains(.command) ? e : nil }
+            switch e.keyCode { case 53: ask.cancel(); return nil; case 36, 76: ask.enter(e); return nil; default: return e.modifierFlags.contains(.command) ? e : nil }
         }
         return e
     }
@@ -189,7 +189,7 @@ public struct AppHooks: ViewModifier {
         // 单行的框（搜索框、资料页里的备注）用的是 field editor，回车是它们自己的事，放行
         switch SettingsLogic.enterMove(confirm: ConfirmCenter.shared.current != nil, covered: !ui.pages.isEmpty || ui.viewer != nil || !RowPanelState.shared.stack.isEmpty,
                                        composing: text.map { !$0.isFieldEditor } ?? false, plain: e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty) {
-        case .accept: ConfirmCenter.shared.accept(); return nil
+        case .accept: ConfirmCenter.shared.enter(e); return nil
         case .swallow: return nil
         case .pass: return e
         }

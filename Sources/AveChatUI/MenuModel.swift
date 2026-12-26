@@ -23,6 +23,8 @@ public struct MenuTarget: Equatable {
 enum MenuAction: String, Equatable, CaseIterable, Sendable {
     case reply, copyPicked, copyText, copyImage, copyLink, pin, forward, select, save, reactions, profile, recall, reedit, hideLocal, report
     case saveMedia
+    // 群管理：别人的消息、头像上都有
+    case recallOther, silence, unsilence
     // 头像上的
     case person, mention, onlyThem, copyName, copyID
     // 没发出去的
@@ -67,6 +69,10 @@ struct MenuContext: Equatable {
     var picked = false
     /// 这个会话里明确没发出去的有几条（「不确定」的不算）
     var failed = 0
+    /// 能撤回别人的消息（服务端开着群管理，而且是群）
+    var governs = false
+    /// 对着的这个人能不能禁言、现在有没有被禁言；空 = 不能，不放
+    var silence: SilenceMenu? = nil
     var now: Int
 }
 
@@ -101,7 +107,15 @@ enum MenuBuilder {
         if !c.canWrite { at.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能 @"; at.note = "只读" }
         return [MenuItem(action: .person, title: "查看资料", icon: "person.crop.circle", group: 0), at,
                 MenuItem(action: .onlyThem, title: "只看 TA 说的", icon: "text.magnifyingglass", group: 0),
-                MenuItem(action: .copyName, title: "复制昵称", icon: "doc.on.doc", group: 1), MenuItem(action: .copyID, title: "复制账号", icon: "number", group: 1)]
+                MenuItem(action: .copyName, title: "复制昵称", icon: "doc.on.doc", group: 1), MenuItem(action: .copyID, title: "复制账号", icon: "number", group: 1)] + silence(c, group: 2)
+    }
+    /// 禁言、解除禁言。知道没被禁言的不放「解除」；知道正被禁言的写成改时长；不知道的两个都放
+    static func silence(_ c: MenuContext, group: Int) -> [MenuItem] {
+        guard let s = c.silence else { return [] }
+        var out = [MenuItem(action: .silence, title: s == .on ? "改禁言时长…" : "禁言…", icon: "mic.slash", group: group, danger: true)]
+        if s != .off { out.append(MenuItem(action: .unsilence, title: "解除禁言", icon: "mic", group: group)) }
+        if !c.canWrite { for i in out.indices { out[i].blocked = GovernActions.readOnly; out[i].note = "只读" } }
+        return out
     }
     /// 还没从群里回来的一条。正在发的不能删：请求已经出去了，删了这一行群里照样会有
     static func outgoing(_ o: Outgoing, _ c: MenuContext) -> [MenuItem] {
@@ -150,7 +164,15 @@ enum MenuBuilder {
         if c.reactions > 0 { out.append(MenuItem(action: .reactions, title: "谁点了表情", icon: "face.smiling", group: 3, note: "\(c.reactions) 个")) }
         if !mine, !m.senderID.isEmpty, m.senderID != "administrator" { out.append(MenuItem(action: .profile, title: "查看发送人", icon: "person.crop.circle", group: 3)) }
 
-        if !mine { out.append(MenuItem(action: .report, title: "举报", icon: "exclamationmark.circle", group: 4, mark: .demo)) }
+        // 别人的消息：撤回、禁言单独一组，和下面只管这台电脑的「在本机删除」隔开
+        var last = 4
+        if !mine, c.governs, !m.senderID.isEmpty, m.senderID != "administrator" {
+            var it = MenuItem(action: .recallOther, title: "撤回这条消息", icon: "arrow.uturn.backward", group: 4, danger: true)
+            if c.now - m.sentAt > recallWindow { it.blocked = "发出去超过 7 天的消息不能撤回"; it.note = "超过 7 天" }
+            else if !c.canWrite { it.blocked = GovernActions.readOnly; it.note = "只读" }
+            out.append(it); out += silence(c, group: 4); last = 5
+        }
+        if !mine { out.append(MenuItem(action: .report, title: "举报", icon: "exclamationmark.circle", group: last, mark: .demo)) }
         if mine {
             var it = MenuItem(action: .recall, title: "撤回", icon: "arrow.uturn.backward", group: 4, danger: true)
             if c.now - m.sentAt > recallWindow { it.blocked = "发出去超过 7 天的消息不能撤回"; it.note = "超过 7 天" }
@@ -159,7 +181,7 @@ enum MenuBuilder {
             // 整条都是字的才有：图片、卡片撤回以后拿不回来
             if Reedit.fits(m) { it.action = .reedit; it.title = "撤回并重新编辑"; it.icon = "square.and.pencil"; it.danger = false; out.append(it) }
         }
-        out.append(MenuItem(action: .hideLocal, title: "在本机删除", icon: "trash", group: 4, key: "delete", danger: true))
+        out.append(MenuItem(action: .hideLocal, title: "在本机删除", icon: "trash", group: last, key: "delete", danger: true))
         return out
     }
 

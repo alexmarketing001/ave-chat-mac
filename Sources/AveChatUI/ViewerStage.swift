@@ -343,7 +343,7 @@ import ChatCore
         // 确认框盖在最上面：回车确认、Esc 取消，别的键都不往下传
         if ConfirmCenter.shared.current != nil {
             if e.modifierFlags.contains(.command) { return false }
-            if plainKey, e.keyCode == 53 { center.handledKey = e.timestamp; ConfirmCenter.shared.cancel() } else if plainKey, e.keyCode == 36 || e.keyCode == 76 { ConfirmCenter.shared.accept() }
+            if plainKey, e.keyCode == 53 { center.handledKey = e.timestamp; ConfirmCenter.shared.cancel() } else if plainKey, e.keyCode == 36 || e.keyCode == 76 { ConfirmCenter.shared.enter(e) }
             return true
         }
         if model?.menu != nil, menuKey(e) { center.handledKey = e.timestamp; return true }
@@ -379,7 +379,7 @@ import ChatCore
         case 53: shutMenu()
         case 125: m.hot = l[((i ?? -1) + 1) % l.count]; m.asking = nil
         case 126: m.hot = l[((i ?? 0) - 1 + l.count) % l.count]; m.asking = nil
-        case 36, 76: if let h = m.hot { choose(h) }
+        case 36, 76: if !e.isARepeat, let h = m.hot { choose(h) }
         default: break
         }
         return true

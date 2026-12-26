@@ -45,6 +45,8 @@ struct DemoGroup {
     var chatter: [String] = []
     var chatterAt = 0
     var weight = 1
+    /// 正被禁言的人 → 到什么时候（秒；0 = 永久）
+    var silenced: [Int: Int] = [:]
 
     func role(of who: Int) -> String { who == DemoCast.system ? "" : who == DemoCast.me ? role : who == owner ? "Owner" : admins.contains(who) ? "Admin" : "Member" }
     /// 排在前面的固定成员：群主、管理员、我、说过话的人
@@ -89,7 +91,7 @@ struct DemoGroup {
         return ["msg_seq": m.seq, "msg_id": "demo-\(id.suffix(2))-\(m.seq)", "sender_user_id": DemoCast.id(m.who), "sender_nickname": DemoCast.nick(m.who), "sender_role": role(of: m.who), "sender_avatar_url": DemoCast.avatar(m.who),
                 "body": m.recalled ? NSNull() : m.body as Any, "recalled": m.recalled, "sent_at": m.at, "at_user_ids": m.ats, "at_all": m.atAll, "reply": r]
     }
-    func member(_ who: Int) -> DemoMsg.J { ["user_id": DemoCast.id(who), "nickname": DemoCast.nick(who), "role": role(of: who), "avatar_url": DemoCast.avatar(who)] }
+    func member(_ who: Int) -> DemoMsg.J { ["user_id": DemoCast.id(who), "nickname": DemoCast.nick(who), "role": role(of: who), "avatar_url": DemoCast.avatar(who), "muted": silenced[who] != nil, "muted_until": silenced[who].flatMap { $0 > 0 ? $0 : nil } ?? NSNull()] }
     func summaryJSON() -> DemoMsg.J {
         let last = msgs.last
         var o: DemoMsg.J = ["group_id": id, "name": name, "avatar_url": avatar, "member_count": memberCount(fixed: fixed.count), "role": role, "last_message_at": last?.at ?? 0, "unread_count": unread]
@@ -235,10 +237,10 @@ struct DemoWorld {
         for s in p.dropFirst("/social/api/chat/".count).split(separator: "/", omittingEmptySubsequences: false) { guard let d = s.removingPercentEncoding else { return bad("地址不对") }; seg.append(d) }
         let head: J = ["ok": true, "connected": true, "mapped": true]
         if get, seg == ["groups"] {
-            return .json(200, head.merging(["imUserId": DemoBackend.me, "mediaHosts": ["my-imcloud.com", "ave.family", "iconaves.com"], "imageMax": Self.imageMax, "speech": false, "groups": groups.map { $0.summaryJSON() }]) { $1 })
+            return .json(200, head.merging(["imUserId": DemoBackend.me, "mediaHosts": ["my-imcloud.com", "ave.family", "iconaves.com"], "imageMax": Self.imageMax, "speech": false, "govern": true, "groups": groups.map { $0.summaryJSON() }]) { $1 })
         }
-        let act = seg.first != "groups" ? "" : seg.count == 3 ? seg[2] : seg.count == 5 && seg[2] == "messages" && seg[4] == "recall" ? "recall" : ""
-        let methods = ["messages": ["GET", "POST"], "members": ["GET"], "read": ["POST"], "speech": ["POST"], "image": ["POST"], "recall": ["POST"]]
+        let act = seg.first != "groups" ? "" : seg.count == 3 ? seg[2] : seg.count == 5 && seg[2] == "messages" && seg[4] == "recall" ? "recall" : seg.count == 5 && seg[2] == "members" && ["mute", "unmute"].contains(seg[4]) ? seg[4] : ""
+        let methods = ["messages": ["GET", "POST"], "members": ["GET"], "read": ["POST"], "speech": ["POST"], "image": ["POST"], "recall": ["POST"], "mute": ["POST"], "unmute": ["POST"]]
         guard methods[act]?.contains(method) == true else { return notFound }
         guard Self.ok(Self.socialID, seg[1]) else { return bad("ID 格式不对") }
         let gi = index[seg[1]]
@@ -247,6 +249,7 @@ struct DemoWorld {
             let kw = String((query["keyword"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(64)).lowercased()
             let page = max(1, Self.seqOf(query["page"])), limit = min(Self.seqOf(query["limit"]) > 0 ? Self.seqOf(query["limit"]) : 50, 100)
             guard let gi else { return failed(403, Self.noAccess) }
+            groups[gi].silenced = groups[gi].silenced.filter { $0.value == 0 || $0.value > time }
             let r = members(groups[gi], keyword: kw, from: (page - 1) * limit, limit: limit)
             return .json(200, head.merging(["members": r.0, "hasMore": r.1]) { $1 })
         }
@@ -281,6 +284,7 @@ struct DemoWorld {
             guard gi != nil else { return failed(403, Self.noAccess) }
             return .json(200, ["ok": true, "text": "这是演示数据里的一段语音，转出来的字也是编的"])
         }
+        if act == "mute" || act == "unmute" || (act == "recall" && b["requestId"] != nil) { return govern(act, seg[3], b, gi, time) }
         if act == "recall" {
             let seq = Self.seqOf(seg[3])
             if seq == 0 { return bad("消息序号不对") }
@@ -346,6 +350,45 @@ struct DemoWorld {
         if text.hasPrefix("超时") { return .json(504, ["ok": false, "unknown": true, "error": "结果未知（超时或返回异常），请刷新确认"]) }
         let seq = done[key] ?? 0
         return .json(200, ["ok": true, "data": ["msg_seq": seq, "sent_at": groups[gi].msgs[seq - 1].at]])
+    }
+
+    /// 撤回别人的、禁言、解除禁言。演示账号当成 App 管理员：每个群里都能用。
+    /// 测试用的口子：原因以「处理中」开头的，第一次回还没有结果，追问才做
+    private mutating func govern(_ act: String, _ target: String, _ b: J, _ gi: Int?, _ time: Int) -> DemoReply {
+        let numbered = Self.ok(Self.uuid, b["requestId"] as? String ?? "")
+        let protected = "不能对这个人操作：对方是群主、群管理员、App 管理员或受保护的账号"
+        if act == "recall" {
+            let seq = Self.seqOf(target)
+            if seq == 0 { return bad("消息序号不对") }
+            guard numbered else { return bad("请求编号不对") }
+            guard let gi else { return failed(403, Self.noAccess) }
+            guard seq <= groups[gi].msgs.count else { return failed(404, "找不到这条消息：可能已经撤回，或者刚发出还没同步过来，过几秒再试") }
+            let m = groups[gi].msgs[seq - 1]
+            if m.recalled { return .json(200, ["ok": true]) }
+            guard m.who != DemoCast.system, groups[gi].role(of: m.who) == "Member" else { return failed(403, protected) }
+            guard time - m.at <= Self.recallWindow else { return failed(409, "发出超过 7 天，不能撤回了") }
+            groups[gi].msgs[seq - 1].recalled = true
+            return .json(200, ["ok": true])
+        }
+        guard Self.ok(Self.socialID, target) else { return bad("用户 ID 格式不对") }
+        let span = b["duration"] as? String ?? "", reason = (b["reason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if act == "mute" {
+            guard let s = SilenceSpan(rawValue: span) else { return bad("禁言时长只能选 1 天、7 天、30 天或永久") }
+            if s == .forever, reason.isEmpty { return bad("永久禁言要写原因") }
+        }
+        guard numbered else { return bad("请求编号不对") }
+        guard let gi else { return failed(403, Self.noAccess) }
+        guard let who = DemoCast.who(target), groups[gi].isMember(target) else { return failed(404, "对方已经不在这个群里了") }
+        guard groups[gi].role(of: who) == "Member", who != DemoCast.me else { return failed(403, protected) }
+        if reason.hasPrefix("处理中"), b["again"] as? Bool != true { return .json(200, ["ok": true, "pending": true]) }
+        if act == "mute", let s = SilenceSpan(rawValue: span) {
+            groups[gi].silenced[who] = s.seconds.map { time + $0 } ?? 0
+            // 原因只进操作记录，群里的提示不带
+            groups[gi].push(DemoCast.system, elems: [DemoMsg.governance("mute", who, duration: s == .forever ? "" : span)], at: time)
+        } else if groups[gi].silenced.removeValue(forKey: who) != nil {
+            groups[gi].push(DemoCast.system, elems: [DemoMsg.governance("unmute", who)], at: time)
+        }
+        return .json(200, ["ok": true])
     }
 
     /// 群成员：群主、管理员在前；关键词对昵称（包含就算，不分大小写），或者整个账号。几千人的群也只拼要回的这一页

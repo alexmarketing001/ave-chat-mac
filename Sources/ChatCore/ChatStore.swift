@@ -26,6 +26,10 @@ public struct Conversation: Equatable {
 public struct MemberList: Equatable {
     public var items: [Member] = []
     public var hasMore = false, page = 0, loading = false, loaded = false
+    /// 第一页什么时候取的
+    public var at = Date.distantPast
+    /// 取过几次（成没成都算）：列表最底下「正在取」那一行靠它换 id，换了才会再触发
+    public var turn = 0
     public var error: String?
     public init() {}
 }
@@ -42,7 +46,7 @@ public struct Person: Identifiable, Equatable, Sendable {
 @MainActor @Observable public final class ChatStore {
     public enum Phase: Equatable { case checking, loggedOut(String?), notice(title: String, detail: String), ready }
     public private(set) var phase: Phase = .checking
-    public private(set) var groups: [ChatGroup] = []
+    public internal(set) var groups: [ChatGroup] = []
     public internal(set) var conversations: [String: Conversation] = [:]
     /// 看历史时正在往后取（见 HistoryJump）
     @ObservationIgnored var fetchingNewer = false
@@ -50,9 +54,16 @@ public struct Person: Identifiable, Equatable, Sendable {
     public private(set) var me = ""
     public private(set) var myName = ""
     public private(set) var disconnected = false
-    public private(set) var members: [String: MemberList] = [:]
+    public internal(set) var members: [String: MemberList] = [:]
     public private(set) var people: [String: Person] = [:]
     public private(set) var imageMax = 368_640
+    /// 群管理（撤回别人的消息、禁言、解除禁言）：服务端开着没有；谁正被禁言，键是「群|人」。见 Govern.swift
+    public private(set) var govern = false
+    public internal(set) var silences: [String: SilenceNote] = [:]
+    @ObservationIgnored var governing = Set<String>()
+    @ObservationIgnored var governIDs: [String: (what: String, id: String, at: Date)] = [:]
+    /// 没有最终结果时隔几秒再问
+    @ObservationIgnored public var governWait: Double = 2
     public private(set) var readSeq: [String: Int] = [:] { didSet { for (id, n) in readSeq where oldValue[id] != n { keep(id) } } }
     /// 看到哪一条记在本机，重启后接着算（见 ReadBook）。空的 = 只放内存
     @ObservationIgnored public var readBook: ReadBook?
@@ -189,7 +200,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     public func retryEnter() async { phase = .checking; if vaultShut { await start() } else { await enter() } }
 
     /// 退出、过期、停用：会话和手里的消息都清掉
-    private func drop(reason: String?) {
+    func drop(reason: String?) {
         // 登录过期不是自己要退的：没写完的草稿先存好，再登录还在
         draftBox?.flush()
         // 还在路上的结果是上一个账号的，回来了也不要
@@ -198,6 +209,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         stop(); login += 1; loading = [:]; warmed = [:]; owed = nil; book = UnseenMentions(); mentions = [:]; listShown = nil; lineUsed = [:]; unseen = [:]; forgotten = [:]; away = nil
         vault.clear(); api.setToken(nil)
         groups = []; conversations = [:]; selected = nil; myName = ""; drafts = [:]; quotes = [:]; draftMentions = [:]; readSeq = [:]; failures = 0; disconnected = false; search = ""; members = [:]; people = [:]
+        govern = false; silences = [:]; governIDs = [:]
         phase = .loggedOut(reason)
     }
 
@@ -215,7 +227,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         return g.lastSeq <= read ? 0 : min(g.unread, g.lastSeq - read)
     }
     public func group(_ id: String?) -> ChatGroup? { groups.first { $0.id == id } }
-    private func apply(_ p: GroupPage) { me = p.me; hosts = p.mediaHosts; imageMax = p.imageMax; arrange(p.groups) }
+    private func apply(_ p: GroupPage) { me = p.me; hosts = p.mediaHosts; imageMax = p.imageMax; if govern != p.govern { govern = p.govern }; arrange(p.groups) }
     /// 正在看的群来了新消息：左边的最新一条和排序跟着变，不等 30 秒后的群列表
     private func noteLatest(_ id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }), let m = conversations[id]?.messages.last(where: { !$0.hidden }), m.seq > groups[i].lastSeq else { return }
@@ -223,7 +235,10 @@ public struct Person: Identifiable, Equatable, Sendable {
         l[i].lastSeq = m.seq; l[i].lastMessageAt = max(l[i].lastMessageAt, m.sentAt); l[i].lastText = line(of: m)
         arrange(l)
     }
-    private func line(of m: ChatMessage) -> String { "\(m.senderID == me ? "我" : m.name)：\(m.summary.replacingOccurrences(of: "\n", with: " "))" }
+    private func line(of m: ChatMessage) -> String {
+        let what = m.summary.replacingOccurrences(of: "\n", with: " ")
+        return m.senderID == "administrator" ? what : "\(m.senderID == me ? "我" : m.name)：\(what)"
+    }
     /// 群列表自带的摘要有的只写「[消息]」（用户自己添加的表情就是这样）：手里已经有这一条时，换成自己认出来的
     private func clearer(_ g: ChatGroup) -> ChatGroup {
         guard g.lastText.hasSuffix("[消息]"), let m = conversations[g.id]?.messages.last(where: { $0.seq == g.lastSeq }), !m.hidden else { return g }
@@ -430,7 +445,7 @@ public struct Person: Identifiable, Equatable, Sendable {
             mark(&c, id, from: from)
         }
         noteMentions(id, c.messages)
-        conversations[id] = c; note(p.messages, in: id)
+        conversations[id] = c; note(p.messages, in: id); letGo(id)
     }
     public func loadLatest(_ id: String) async {
         if let t = loading[id] { await t.value; if conversations[id]?.loaded == true { return } }
@@ -506,7 +521,7 @@ public struct Person: Identifiable, Equatable, Sendable {
                 if added > 0 { now.lastNewAt = Date() }
                 now.outgoing = Sync.settle(now.outgoing, with: list, me: me)
                 line(&now, id); noteMentions(id, now.messages)
-                conversations[id] = now; note(p.messages, in: id)
+                conversations[id] = now; note(p.messages, in: id); letGo(id)
                 if added > 0 { noteLatest(id) }
             }
             await noteRead(id)
@@ -593,22 +608,50 @@ public struct Person: Identifiable, Equatable, Sendable {
         }
         if p != people { people = p }
     }
-    /// 取群成员，一次一页（50 人）。more：接着取下一页
+    /// 隔久了从头再取时，最多连着取几页；再往后的等滚到底再取
+    static let refreshPages = 10
+    /// 取群成员，一次一页（50 人）。more：接着取下一页。
+    /// 开着群管理时，隔了 5 分钟再打开，把取过的几页重取一遍：谁被禁言会变。手里的先照样摆着，取回来一个个换
     public func loadMembers(_ gid: String, more: Bool = false) async {
         var l = members[gid] ?? MemberList()
-        guard !l.loading, more ? l.hasMore : !l.loaded else { return }
+        let again = !more && l.loaded && govern && Date().timeIntervalSince(l.at) > SilenceNote.fresh
+        guard !l.loading, more ? l.hasMore : !l.loaded || again else { return }
+        let old = l, who = me, began = Date(), first = again ? 1 : l.page + 1, last = again ? min(max(l.page, 1), Self.refreshPages) : first
+        var got = Set<String>(), whole = false
         l.loading = true; members[gid] = l
         do {
-            let r = try await api.members(gid, page: l.page + 1)
-            l.items += r.members.filter { m in !l.items.contains { $0.id == m.id } }
-            l.hasMore = r.hasMore; l.page += 1; l.loaded = true; l.error = nil
-            note(r.members, in: gid)
-        } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录"); return }
-        catch let e as ChatError { l.error = e.text } catch {}
-        l.loading = false; members[gid] = l
+            for page in first...last {
+                let asked = Date(), r = try await api.members(gid, page: page)
+                guard me == who else { return }
+                let have = Dictionary(l.items.enumerated().map { ($1.id, $0) }) { a, _ in a }
+                for m in r.members { got.insert(m.id); if let i = have[m.id] { l.items[i] = m } }
+                l.items += r.members.filter { have[$0.id] == nil }
+                l.hasMore = r.hasMore; l.page = page; l.loaded = true; l.error = nil
+                if page == 1 { l.at = asked }
+                note(r.members, in: gid); noteSilences(r.members, in: gid, asked: asked)
+                members[gid] = l
+                if !r.hasMore { break }
+            }
+            whole = true
+        } catch ChatError.unauthorized { if me == who { drop(reason: "登录已失效，请重新登录") }; return }
+        catch let e as ChatError { if !again { l.error = e.text } } catch {}
+        guard me == who else { return }
+        if again {
+            // 这一趟没取到的人，5 分钟以前记的禁言不算数了：宁可不写，不能写错
+            forgetSilences(l.items.map(\.id).filter { !got.contains($0) }, in: gid, before: began.addingTimeInterval(-SilenceNote.fresh))
+            // 取到一半断了（切走了、断网）：下次打开从头再来
+            if !whole { l.page = old.page; l.hasMore = old.hasMore; l.at = .distantPast }
+        }
+        l.loading = false; l.turn += 1; members[gid] = l
     }
+    /// 测试用：当成很久以前取的
+    func ageMembers(_ gid: String) { members[gid]?.at = .distantPast }
     /// 按昵称搜群成员（@ 人时用）。取不到回空
-    public func searchMembers(_ gid: String, keyword: String) async -> [Member] { (try? await api.members(gid, keyword: keyword).members) ?? [] }
+    public func searchMembers(_ gid: String, keyword: String) async -> [Member] {
+        let who = me, asked = Date(), r = (try? await api.members(gid, keyword: keyword).members) ?? []
+        if me == who { noteSilences(r, in: gid, asked: asked) }
+        return r
+    }
 
     // ---- 发送 ----
     public static let maxText = 1000
@@ -685,19 +728,42 @@ public struct Person: Identifiable, Equatable, Sendable {
             update(it.id, in: id) { $0.state = .sent; $0.seq = seq }
             onSent?(); got = .sent
         } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录"); return .none }
-        catch let ChatError.failed(why) { update(it.id, in: id) { $0.state = $0.maybeSent ? .unknown : .failed(why) }; got = it.maybeSent ? .unsure : .failed }
+        catch let ChatError.failed(why) { update(it.id, in: id) { $0.state = $0.maybeSent ? .unknown : .failed(why) }; letGo(id); got = it.maybeSent ? .unsure : .failed }
         catch { update(it.id, in: id) { $0.maybeSent = true; $0.state = .unknown }; got = .unsure }
         if wait { await lookBack(id) } else { Task { await lookBack(id) } }
         return got
     }
     /// 发完以后补取几次：镜像回来要一点时间
     private func lookBack(_ id: String) async { for s in afterSend { try? await Task.sleep(for: .seconds(s)); if selected == id { await poll() } } }
+    /// 手里那条换成撤回的样子，不等下一次轮询
+    func markRecalled(_ seq: Int, in id: String) {
+        guard var c = conversations[id] else { return }
+        func wipe(_ l: inout [ChatMessage]) {
+            for i in l.indices {
+                if l[i].seq == seq { l[i].recalled = true; l[i].pieces = [] }
+                // 别处引用它的那一小块也不能再露出原文
+                if l[i].quote?.seq == seq { l[i].quote!.recalled = true }
+            }
+        }
+        wipe(&c.messages); if c.kept != nil { wipe(&c.kept!.messages) }
+        if c != conversations[id] { conversations[id] = c }
+        letGo(id)
+        // 正好是最新一条：左边那一行也换掉，不等下次刷新群列表
+        if let i = groups.firstIndex(where: { $0.id == id }), groups[i].lastSeq == seq, let m = c.newest.last(where: { $0.seq == seq }) { groups[i].lastText = line(of: m) }
+    }
+    /// 正引用着的那条被撤回了：放掉引用，不然发出去一定被拒。没发成的那几条也一样，重发才发得出去
+    private func letGo(_ id: String) {
+        guard let c = conversations[id] else { return }
+        func gone(_ q: Quote?) -> Bool { q.map { q in q.recalled || c.held.contains { $0.seq == q.seq && $0.recalled } } ?? false }
+        if gone(quotes[id]) { quotes[id] = nil }
+        for i in c.outgoing.indices { if case .failed = c.outgoing[i].state, !c.outgoing[i].maybeSent, gone(c.outgoing[i].quote) { conversations[id]!.outgoing[i].quote = nil } }
+    }
     /// 撤回自己发的一条（7 天内）。回 true = 撤回了
     @discardableResult public func recall(_ m: ChatMessage, in id: String) async -> Bool {
         guard canWrite else { toast = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能撤回"; return false }
         do {
             try await api.recall(id, seq: m.seq, text: m.summary)
-            if let i = conversations[id]?.messages.firstIndex(where: { $0.seq == m.seq }) { conversations[id]!.messages[i].recalled = true; conversations[id]!.messages[i].pieces = [] }
+            markRecalled(m.seq, in: id)
             return true
         } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") }
         catch let e as ChatError { toast = e.text } catch {}

@@ -39,7 +39,7 @@ enum SettingsIndex {
         .init(page: "notifications", title: "macOS 系统通知", section: "系统通知", words: "通知中心 权限"),
         .init(page: "notifications", title: "免打扰的会话", section: "免打扰", words: "静音 屏蔽 mute"),
         .init(page: "notifications", title: "恢复默认", words: "重置 通知"),
-        .init(page: "privacy", title: "允许发送消息和撤回", section: "对正式站的写操作", words: "只读 发不了 权限"),
+        .init(page: "privacy", title: "允许发送、撤回和禁言", section: "对正式站的写操作", words: "只读 发不了 权限 群管理"),
         .init(page: "privacy", title: "把已读同步到服务器", section: "对正式站的写操作", words: "已读 未读 只读"),
         // 设了密码以后下面的几行会变，落在这一整段上，设没设都找得到
         .init(page: "privacy", title: "密码锁", kind: .section, words: "锁屏 上锁 自动锁 触控 指纹 touch id 修改密码 忘记密码"),

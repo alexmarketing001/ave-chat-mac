@@ -7,6 +7,8 @@ public enum ChatError: Error, Equatable {
     case failed(String)
     /// 发出去以后没拿到明确结果：消息可能已经进群
     case unknownOutcome
+    /// 根本没连上：请求没有发出去
+    static let offline = ChatError.failed("连不上服务器，请检查网络")
     public var text: String {
         switch self {
         case .unauthorized: return "登录已失效，请重新登录"
@@ -75,7 +77,7 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
         do { (data, res) = try await session.data(for: request(path, body: body)) } catch let e as URLError {
             if e.code == .cancelled { throw CancellationError() }
             if sending, !Self.neverSent.contains(e.code) { throw ChatError.unknownOutcome }
-            throw ChatError.failed(e.code == .timedOut ? "服务器没有响应，稍后再试" : "连不上服务器，请检查网络")
+            throw e.code == .timedOut ? ChatError.failed("服务器没有响应，稍后再试") : .offline
         }
         let status = (res as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { throw ChatError.unauthorized }
@@ -100,10 +102,10 @@ public final class ChatAPI: NSObject, @unchecked Sendable, URLSessionTaskDelegat
         // 同一个群回了两遍只留第一个：同 id 的行列表会画乱，按 id 建字典的地方会崩
         var seen = Set<String>()
         var p = GroupPage(connected: j["connected"].bool, mapped: j["mapped"].bool, me: me, mediaHosts: j["mediaHosts"].list.map(\.text), groups: j["groups"].list.map { ChatGroup($0, me: me) }.filter { !$0.id.isEmpty && seen.insert($0.id).inserted })
-        if j["imageMax"].int > 0 { p.imageMax = j["imageMax"].int }; p.speech = j["speech"].bool
+        if j["imageMax"].int > 0 { p.imageMax = j["imageMax"].int }; p.speech = j["speech"].bool; p.govern = j["govern"].bool
         return p
     }
-    private func inGroup(_ gid: String, _ tail: String) -> String { "/social/api/chat/groups/\(Self.encode(gid))/\(tail)" }
+    func inGroup(_ gid: String, _ tail: String) -> String { "/social/api/chat/groups/\(Self.encode(gid))/\(tail)" }
     /// 一律回旧到新（接口在不带 after 时是新到旧）
     public func messages(_ gid: String, _ q: PageQuery) async throws -> MessagePage {
         let j = try await call(inGroup(gid, "messages?\(q.string)"))

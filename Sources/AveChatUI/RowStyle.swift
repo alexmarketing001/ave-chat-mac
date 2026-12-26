@@ -218,6 +218,7 @@ struct Stamp: View {
     private var hidden: Set<Int> = []
     private var unread: [Int] = []
     private var me = ""
+    private var govern = false
     private var ends: Set<String> = []
     private var list: [Row] = []
     /// 算的时候是哪天：过了零点，日期行的「今天 / 昨天」要重算
@@ -251,13 +252,13 @@ struct Stamp: View {
         var c = app.store.conversations[chat] ?? Conversation()
         // 摆着很早以前的一段时，正在发的、没发出去的不排在它下面
         if c.aside { c.outgoing = [] }
-        let hide = app.local.data.hiddenMessages[chat] ?? [], me = app.store.me
+        let hide = app.local.data.hiddenMessages[chat] ?? [], me = app.store.me, govern = app.store.govern
         let mark = c.unreadAfter.map { [$0, c.unreadUpTo] } ?? []
         let today = Int(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)
-        if chat != self.chat || today != day || me != self.me || hide != hidden || mark != unread || c.outgoing != outgoing || !Self.same(c.messages, messages) {
-            day = today; self.chat = chat; self.me = me; hidden = hide; unread = mark; outgoing = c.outgoing; messages = c.messages
+        if chat != self.chat || today != day || me != self.me || govern != self.govern || hide != hidden || mark != unread || c.outgoing != outgoing || !Self.same(c.messages, messages) {
+            day = today; self.chat = chat; self.me = me; self.govern = govern; hidden = hide; unread = mark; outgoing = c.outgoing; messages = c.messages
             let shown = hide.isEmpty ? c.messages : c.messages.filter { !hide.contains($0.seq) }
-            let rows = Timeline().rows(shown, outgoing: c.outgoing, me: me, unread: c.unreadAfter.map { ($0, c.unreadUpTo) })
+            let rows = Timeline().rows(shown, outgoing: c.outgoing, me: me, unread: c.unreadAfter.map { ($0, c.unreadUpTo) }, govern: govern)
             list = rows; ends = Timeline.groupEnds(rows); stand = [:]; naming = []; expiring = [:]; targets = [:]
             for m in shown {
                 if m.atAll || !m.atIDs.isEmpty || m.plainText.contains("@") { naming.insert(m.seq) }

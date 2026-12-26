@@ -19,14 +19,20 @@ public enum Sync {
         }
         var bySeq = Dictionary(have.map { ($0.seq, $0) }, uniquingKeysWith: { _, b in b })
         var added = 0, changed = false
-        for m in got.messages {
+        var gone = Set<Int>()
+        for var m in got.messages {
+            // 引用的那条已经撤回了：接口回的引用可能还带着原文
+            if let q = m.quote, !q.recalled, bySeq[q.seq]?.recalled == true { m.quote!.recalled = true }
             if let old = bySeq[m.seq] {
                 // 撤回了就不会变回来：刚撤回、接口还没跟上的那几秒不闪回原文
                 if old.recalled && !m.recalled { continue }
+                if m.recalled, !old.recalled { gone.insert(m.seq) }
                 if old != m { changed = true }
             } else { changed = true; if !m.hidden { added += 1 } }
             bySeq[m.seq] = m
         }
+        // 刚被撤回的：更早取来的、引用它的那几条一起改
+        if !gone.isEmpty { for (k, m) in bySeq { if let q = m.quote, !q.recalled, gone.contains(q.seq) { bySeq[k]!.quote!.recalled = true } } }
         return changed ? .merged(bySeq.values.sorted { $0.seq < $1.seq }, added: added) : .unchanged
     }
 

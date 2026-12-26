@@ -65,6 +65,20 @@ import ChatCore
         case "draft": if let id = store.selected { store.drafts[id] = arg.replacingOccurrences(of: "\\n", with: "\n"); await pause(0.3) }   // 写 \n 是换行
         case "quick": app.local.data.quickReplies.append(arg)
         // 不知道序号时用的几条（真实账号出截图时消息是什么事先不知道）：都按「最近第 n 条别人发的普通消息」算，n 默认 1
+        // govern:menu|silence|forever|unsilence|recall|mute：最近一条普通成员的消息：弹菜单、开禁言面板（永久那档）、两个确认框、真的禁言 7 天（只在演示数据里）
+        case "govern":
+            guard let id = store.selected, app.demo, let m = store.conversations[id]?.messages.last(where: { !$0.recalled && !$0.isTip && store.canSilence($0.senderID, in: id, role: $0.role) }) else { return }
+            switch arg {
+            case "menu": ui.menu = MenuTarget(chat: id, message: m, mine: false, point: CGPoint(x: 620, y: 380))
+            case "person": ui.menu = MenuTarget(chat: id, message: m, mine: false, point: CGPoint(x: 420, y: 480), kind: .person)
+            case "silence": GovernActions.askSilence(m.senderID, m.name, in: id, app)
+            case "unsilence": GovernActions.askUnsilence(m.senderID, m.name, in: id, app)
+            case "recall": GovernActions.askRecall(m, in: id, app)
+            case "recalled": await GovernActions.recall(m, m.name, in: id, app)
+            case "mute": await store.silence(m.senderID, name: m.name, in: id, span: .week); await store.poll()
+            default: break
+            }
+            await pause(0.8)
         case "who", "whoc", "replyto", "pick", "pinlast", "reactlast", "forwardlast", "forwardpick", "viewlast", "seqs":
             guard let id = store.selected, let all = store.conversations[id]?.messages else { return }
             let ms = all.filter { !$0.recalled && !$0.isTip && $0.senderID != store.me }

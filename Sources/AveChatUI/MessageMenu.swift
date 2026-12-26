@@ -131,7 +131,8 @@ import ChatCore
         case 124 where flags.isEmpty: if hot == MenuAction.forward.rawValue { sub.show(first: true) }; return true
         case 125: move(1); return true
         case 126: move(-1); return true
-        case 36, 76: if let it = items.first(where: { $0.id == hot }) { activate(it) }; return true
+        // 按住不放的不算：要再点一次才做的那几项，不能一口气就做掉
+        case 36, 76: if !e.isARepeat, let it = items.first(where: { $0.id == hot }) { activate(it) }; return true
         default: break
         }
         if flags == .command {

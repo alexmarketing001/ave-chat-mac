@@ -43,6 +43,8 @@ enum DemoCast {
     static let byKey: [String: Int] = Dictionary(uniqueKeysWithValues: people.enumerated().map { ($1.key, $0 + 1) }).merging(["我": me, "系统": system]) { a, _ in a }
     static let byID: [String: Int] = Dictionary(uniqueKeysWithValues: people.enumerated().map { ($1.id, $0 + 1) }).merging([DemoBackend.me: me]) { a, _ in a }
 
+    /// 账号 → 编号，凑人数的成员也认
+    static func who(_ id: String) -> Int? { byID[id] ?? (id.hasPrefix("demo-3") ? Int(id.dropFirst(6)).map { fillerBase + $0 } : nil) }
     static func id(_ who: Int) -> String {
         switch who {
         case me: return DemoBackend.me

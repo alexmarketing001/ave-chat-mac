@@ -74,6 +74,8 @@ public enum SheetKind: Identifiable, Equatable {
     case photos(chat: String)
     /// 密码锁的设、改、关（见 PassPanels.swift）
     case passcode(PassStep)
+    /// 禁言一个人。name：不认识这个人时用的名字
+    case silence(chat: String, uid: String, name: String)
     public var id: String { "\(self)" }
 }
 

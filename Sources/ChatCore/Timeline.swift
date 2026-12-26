@@ -53,8 +53,9 @@ public struct Timeline {
         return t.index(t.startIndex, offsetBy: foldLength, limitedBy: t.endIndex) != nil ? t : nil
     }
 
-    /// unread：(读到哪, 进群那一刻最新一条)。分界线画在这一段里第一条别人发的上面
-    public func rows(_ messages: [ChatMessage], outgoing: [Outgoing] = [], me: String, unread: (after: Int, upTo: Int)? = nil) -> [Row] {
+    /// unread：(读到哪, 进群那一刻最新一条)。分界线画在这一段里第一条别人发的上面。
+    /// govern：开着群管理。那时别人的消息不一定是他自己撤的（接口不说是谁），写成「某某 的消息已撤回」
+    public func rows(_ messages: [ChatMessage], outgoing: [Outgoing] = [], me: String, unread: (after: Int, upTo: Int)? = nil, govern: Bool = false) -> [Row] {
         var rows: [Row] = [], day = -1, days = Set<Int>(), prev: ChatMessage?, lineDrawn = unread == nil
         var undo: (first: ChatMessage, count: Int)?
         // 正连着出现的同一段话：说了几条；第二条以后的（folded）等这一串断了再收成一行
@@ -87,9 +88,13 @@ public struct Timeline {
             if !lineDrawn, let u = unread, m.seq > u.after, m.seq <= u.upTo, m.senderID != me { endRun(); rows.append(.unread); lineDrawn = true; prev = nil; undo = nil }
             if m.recalled {
                 endRun()
-                let who = m.senderID == me ? "你" : "\(m.name) "
-                if let u = undo, u.first.senderID == m.senderID { undo = (u.first, u.count + 1); rows[rows.count - 1] = .tip(seq: u.first.seq, text: "\(who)撤回了 \(u.count + 1) 条消息", time: time(m.sentAt)) }
-                else { undo = (m, 1); rows.append(.tip(seq: m.seq, text: "\(who)撤回了一条消息", time: time(m.sentAt))) }
+                func said(_ n: Int) -> String {
+                    // 开着群管理：接口不说是谁撤的，自己的也可能是管理员撤的，都不说成「谁撤回了」
+                    if m.senderID == me { return govern ? "你的\(n > 1 ? " \(n) 条" : "")消息已撤回" : n > 1 ? "你撤回了 \(n) 条消息" : "你撤回了一条消息" }
+                    return govern ? "\(m.name) 的\(n > 1 ? " \(n) 条" : "")消息已撤回" : "\(m.name) 撤回了\(n > 1 ? " \(n) " : "一")条消息"
+                }
+                if let u = undo, u.first.senderID == m.senderID { undo = (u.first, u.count + 1); rows[rows.count - 1] = .tip(seq: u.first.seq, text: said(u.count + 1), time: time(m.sentAt)) }
+                else { undo = (m, 1); rows.append(.tip(seq: m.seq, text: said(1), time: time(m.sentAt))) }
                 prev = nil; continue
             }
             undo = nil

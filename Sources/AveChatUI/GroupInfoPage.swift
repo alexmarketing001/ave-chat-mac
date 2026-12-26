@@ -263,9 +263,9 @@ struct GroupInfoMembers: View {
                     }.padding(.horizontal, 20)
                 }
             } else if waiting || list.hasMore {
-                // 滚到这一行才取下一页；每一页换一个 id，下一页取完后它才会再出现一次
+                // 滚到这一行才取下一页；每取完一次换一个 id，它才会再出现一次
                 note { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在取成员…").font(.system(size: 12)).foregroundStyle(Theme.muted) } }
-                    .id("more-\(list.page)").onAppear { if !waiting { Task { await store.loadMembers(group.id, more: true) } } }
+                    .id("more-\(list.turn)").onAppear { if !waiting { Task { await store.loadMembers(group.id, more: true) } } }
             } else if all.isEmpty {
                 note { Text("这个群没有取到成员").font(.system(size: 13)).foregroundStyle(Theme.muted) }
             } else {
@@ -309,13 +309,15 @@ struct GroupInfoMemberRow: View {
     let chat: String, member: Member, last: Bool
     @State private var hover = false
     var body: some View {
-        let me = member.id == app.store.me, remark = app.local.data.remarks[member.id] ?? ""
+        let me = member.id == app.store.me, remark = app.local.data.remarks[member.id] ?? "", gag = app.store.silence(of: member.id, in: chat)
         Button { app.ui.profile = member.id } label: {
             HStack(spacing: 12) {
                 PersonAvatar(uid: member.id, name: member.name, url: member.avatarURL, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.name(of: member.id, fallback: member.name)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
-                    if !remark.isEmpty, !member.nickname.isEmpty { Text("昵称：\(member.nickname)").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
+                    // 正被禁言的写到什么时候；昵称让一让，免得挤成三行
+                    if let gag { Text(GovernActions.tag(gag)).font(.system(size: 12)).foregroundStyle(Theme.crit).lineLimit(1) }
+                    else if !remark.isEmpty, !member.nickname.isEmpty { Text("昵称：\(member.nickname)").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
                 }
                 Spacer(minLength: 6)
                 if me { Tag(text: "我", tone: Theme.accentInk, fill: Theme.accentSoft) }

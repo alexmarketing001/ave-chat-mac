@@ -56,15 +56,17 @@ import ChatCore
     }
 }
 
-/// 群成员右键菜单里的一项。移出、禁言要接口，不放
+/// 群成员右键菜单里的一项。移出还没有接口，不放
 enum MemberAction: CaseIterable, Equatable {
-    case profile, mention, copyName, copyID, remark, star, block
+    case profile, mention, copyName, copyID, remark, star, block, silence, unsilence
     /// 自己：只有查看和复制
-    static func items(me: Bool) -> [MemberAction] { me ? [.profile, .copyName, .copyID] : allCases }
+    static func items(me: Bool, silence: SilenceMenu? = nil) -> [MemberAction] {
+        me ? [.profile, .copyName, .copyID] : allCases.filter { $0 == .silence ? silence != nil : $0 == .unsilence ? silence == .on || silence == .unknown : true }
+    }
     /// 分隔线按组画
-    var group: Int { switch self { case .profile, .mention: 0; case .copyName, .copyID: 1; default: 2 } }
+    var group: Int { switch self { case .profile, .mention: 0; case .copyName, .copyID: 1; case .silence, .unsilence: 3; default: 2 } }
     /// remark、star、block 现在有没有
-    func title(remark: Bool, starred: Bool, blocked: Bool) -> String {
+    func title(remark: Bool, starred: Bool, blocked: Bool, silenced: Bool = false) -> String {
         switch self {
         case .profile: "查看资料"
         case .mention: "@TA"
@@ -73,6 +75,8 @@ enum MemberAction: CaseIterable, Equatable {
         case .remark: (remark ? "改备注" : "写备注") + "（仅本机）"
         case .star: starred ? "取消星标" : "星标（仅本机）"
         case .block: blocked ? "取消屏蔽" : "屏蔽（仅本机）"
+        case .silence: silenced ? "改禁言时长…" : "禁言…"
+        case .unsilence: "解除禁言"
         }
     }
     func icon(starred: Bool, blocked: Bool) -> String {
@@ -84,6 +88,8 @@ enum MemberAction: CaseIterable, Equatable {
         case .remark: "pencil"
         case .star: starred ? "star.slash" : "star"
         case .block: blocked ? "hand.raised.slash" : "minus.circle"
+        case .silence: "mic.slash"
+        case .unsilence: "mic"
         }
     }
     @MainActor func run(_ m: Member, in gid: String, _ app: AppModel) {
@@ -95,14 +101,17 @@ enum MemberAction: CaseIterable, Equatable {
         case .remark: PersonActions.editRemark(m.id, app)
         case .star: PersonActions.toggleStar(m.id, app)
         case .block: PersonActions.toggleBlock(m.id, app)
+        case .silence: GovernActions.askSilence(m.id, m.name, in: gid, app)
+        case .unsilence: GovernActions.askUnsilence(m.id, m.name, in: gid, app)
         }
     }
     /// 系统菜单里拿不到环境里的 app，所以是函数不是 View
     @MainActor @ViewBuilder static func menu(_ m: Member, in gid: String, _ app: AppModel) -> some View {
-        let d = app.local.data, l = items(me: m.id == app.store.me), starred = d.starredPeople.contains(m.id), blocked = d.blockedPeople.contains(m.id)
+        let d = app.local.data, gov = GovernActions.menu(m.id, in: gid, role: m.role, app), l = items(me: m.id == app.store.me, silence: gov), write = MenuActions.canWrite(app), starred = d.starredPeople.contains(m.id), blocked = d.blockedPeople.contains(m.id)
         ForEach(Array(l.enumerated()), id: \.offset) { i, a in
             if i > 0, l[i - 1].group != a.group { Divider() }
-            Button { a.run(m, in: gid, app) } label: { Label(a.title(remark: !(d.remarks[m.id] ?? "").isEmpty, starred: starred, blocked: blocked), systemImage: a.icon(starred: starred, blocked: blocked)) }
+            Button { a.run(m, in: gid, app) } label: { Label(a.title(remark: !(d.remarks[m.id] ?? "").isEmpty, starred: starred, blocked: blocked, silenced: gov == .on) + (a.group == 3 && !write ? "（现在只读）" : ""), systemImage: a.icon(starred: starred, blocked: blocked)) }
+                .disabled(a.group == 3 && !write)
         }
     }
 }

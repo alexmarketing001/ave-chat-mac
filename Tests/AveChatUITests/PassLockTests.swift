@@ -7,8 +7,8 @@ import Testing
 // 密码锁。密码只放内存、指纹是假的：不碰钥匙串，不弹系统窗口。数据全是编的
 
 @MainActor private func ready() async -> AppModel { setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1); let app = AppModel(); await app.store.start(); return app }
-private func key(_ code: UInt16, _ s: String = "", _ m: NSEvent.ModifierFlags = []) -> NSEvent {
-    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: 1, windowNumber: 0, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!
+private func key(_ code: UInt16, _ s: String = "", _ m: NSEvent.ModifierFlags = [], at: TimeInterval = 1, again: Bool = false) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: at, windowNumber: 0, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: again, keyCode: code)!
 }
 /// 界面上读得到的字
 @MainActor private func words(_ v: NSView) -> String {
@@ -136,7 +136,9 @@ private func key(_ code: UInt16, _ s: String = "", _ m: NSEvent.ModifierFlags = 
         #expect(AppLifecycle.whileLocked(key(0, "a")) != nil)
         var done = false; Confirm.ask("忘记密码？", "", ok: "退出并清空") { done = true }
         #expect(AppLifecycle.whileLocked(key(0, "a")) == nil, "问着的时候别把字打进密码框"); #expect(AppLifecycle.whileLocked(key(53)) == nil && ConfirmCenter.shared.current == nil && !done)
-        Confirm.ask("忘记密码？", "", ok: "退出并清空") { done = true }; #expect(AppLifecycle.whileLocked(key(36, "\r")) == nil); #expect(done && ConfirmCenter.shared.current == nil)
+        Confirm.ask("忘记密码？", "", ok: "退出并清空") { done = true }; let now = ProcessInfo.processInfo.systemUptime
+        #expect(AppLifecycle.whileLocked(key(36, "\r", at: now)) == nil && AppLifecycle.whileLocked(key(36, "\r", at: now + 1, again: true)) == nil && !done, "刚弹出来就按的、按住不放的：吃掉，但不算确认")
+        #expect(AppLifecycle.whileLocked(key(36, "\r", at: now + 1)) == nil); #expect(done && ConfirmCenter.shared.current == nil)
     }
     @Test func 忘了密码_退出登录并清掉本机数据() async throws {
         let app = await locked(), id = try #require(app.store.groups.first?.id)

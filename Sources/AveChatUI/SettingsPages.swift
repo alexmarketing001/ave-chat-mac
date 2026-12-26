@@ -28,7 +28,7 @@ import ChatCore
     /// 打开「允许发送」前问一次。演示数据时这个开关不起限制作用，切到正式站时会自动关掉
     static func allowSend(_ app: AppModel) {
         let lead = app.demo ? "现在是演示数据，这个开关不起作用；切到正式站时会自动关掉，到时要用再打开。\n\n" : ""
-        Confirm.ask("允许发送消息和撤回？", lead + "打开后，在这里发的消息会真的发到群里，群成员看到的是你本人发的；撤回也是真的撤回。随时可以回来关掉。", ok: "允许发送") { app.settings.allowSend = true; noteWriteOn(app) }
+        Confirm.ask("允许发送、撤回和禁言？", lead + "打开后，在这里发的消息会真的发到群里，群成员看到的是你本人发的；撤回、禁言也是真的。随时可以回来关掉。", ok: "允许发送") { app.settings.allowSend = true; noteWriteOn(app) }
     }
     /// 打开「同步已读」前也问一次：它同样是往正式站写，清掉的未读数改不回来
     static func allowRead(_ app: AppModel) {
@@ -152,12 +152,12 @@ struct PrivacyPage: View {
             if app.demo {
                 SettingsNote(icon: "sparkles.rectangle.stack", text: "现在用的是演示数据：发送、撤回、已读都不受下面两个开关限制，发出去的东西只在这台电脑上，不影响正式站。切到正式站时两个开关会自动关掉，要用得到正式站后再打开。", tone: Theme.warn, fill: Theme.warnSoft)
             } else {
-                SettingsNote(icon: "lock.shield", text: "现在连的是正式站 \(store.api.base.url.host ?? "")，默认只读：只看不写。要发消息、撤回、同步已读，得你自己在下面打开。")
+                SettingsNote(icon: "lock.shield", text: "现在连的是正式站 \(store.api.base.url.host ?? "")，默认只读：只看不写。要发消息、撤回、禁言、同步已读，得你自己在下面打开。")
             }
             SettingsSection(title: "对正式站的写操作", footer: "两项默认都是关的，只能在这里由你自己打开。") {
-                SettingsToggle(title: "允许发送消息和撤回", detail: "打开后，在这里发的消息会真的发到群里，群成员看到的是你本人发的；撤回也是真的撤回。关着时只能看，不能发。", isOn: send)
+                SettingsToggle(title: "允许发送、撤回和禁言", detail: "打开后，在这里发的消息会真的发到群里，群成员看到的是你本人发的；撤回、禁言也是真的。关着时只能看，不能发。", isOn: send)
                 SettingsToggle(title: "把已读同步到服务器", detail: "打开后，在这里看过的群会在服务器上标成已读，手机 App 里的未读数会跟着清掉。关着时，已读只记在这台电脑上。", isOn: read)
-                SettingsValue(title: "现在的状态", value: app.demo ? "演示数据不受限" : "\(store.canWrite ? "可以发送和撤回" : "只读") · \(store.canMarkRead ? "同步已读" : "已读只记在本机")")
+                SettingsValue(title: "现在的状态", value: app.demo ? "演示数据不受限" : "\(store.canWrite ? "可以发送、撤回和禁言" : "只读") · \(store.canMarkRead ? "同步已读" : "已读只记在本机")")
             }
             PassLockSection()
             SettingsSection(title: "链接预览", footer: "关掉就不再去取，已经显示的卡片马上收起。") {
@@ -267,13 +267,13 @@ struct AboutBody: View {
             Text("Mac 版 · 版本 \(SettingsLogic.version(Bundle.main.infoDictionary))").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
         }.frame(maxWidth: .infinity).padding(.top, compact ? 0 : 4)
         SettingsSection(title: "这是什么") {
-            Text("用自己的 App 账号在 Mac 上看所在的群、在群里回复。这是内部试用版，先给团队里的人用，功能还在补。\n\n连正式站（mkt.ave.ai）时默认只读：发消息、撤回、同步已读，都要你自己到「设置 › 隐私与安全」里打开。\n\n有一部分功能现在只做了样子、还没有接口，界面上都标了出来，看下面的图例。")
+            Text("用自己的 App 账号在 Mac 上看所在的群、在群里回复。这是内部试用版，先给团队里的人用，功能还在补。\n\n连正式站（mkt.ave.ai）时默认只读：发消息、撤回、禁言、同步已读，都要你自己到「设置 › 隐私与安全」里打开。\n\n有一部分功能现在只做了样子、还没有接口，界面上都标了出来，看下面的图例。")
                 .font(.system(size: 13)).foregroundStyle(Theme.text2).lineSpacing(3).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(14)
         }
         SettingsSection(title: "三类功能") {
-            legend(Tag(text: "真功能", tone: Theme.good, fill: Theme.good.opacity(0.13)), "界面上不标", "接口已经有，做了就是真的：看群、看消息、发文字、引用回复、@ 人、发图片、撤回、群成员、看图 / 视频 / 语音。")
+            legend(Tag(text: "真功能", tone: Theme.good, fill: Theme.good.opacity(0.13)), "界面上不标", "接口已经有，做了就是真的：看群、看消息、发文字、引用回复、@ 人、发图片、撤回、禁言、群成员、看图 / 视频 / 语音。")
             legend(.local, "带这个小标签，或做完提示一句", "接口里没有，只存在这台电脑上，别人看不到，换一台电脑也没有：置顶、免打扰、分组、表情回应、置顶消息、只在本机删除、收藏、备注名、常用话术。")
-            legend(.demo, "带这个小标签，或点了以后提示", "只展示样子，没有接口也不保存：私聊、通话、举报、群管理、系统通知、多语言。")
+            legend(.demo, "带这个小标签，或点了以后提示", "只展示样子，没有接口也不保存：私聊、通话、举报、退群和解散群、系统通知、多语言。")
         }
         if !compact {
             SettingsSection(title: "现在") {

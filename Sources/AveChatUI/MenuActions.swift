@@ -38,9 +38,11 @@ import ChatCore
 @MainActor enum MenuActions {
     static func context(_ t: MenuTarget, _ app: AppModel, now: Date = Date()) -> MenuContext {
         let l = app.local, seq = t.message.seq
-        if case .message = t.kind {} else { return MenuContext(canWrite: canWrite(app), failed: failed(t.chat, app).count, now: Int(now.timeIntervalSince1970)) }
+        var gov: SilenceMenu?
+        if case .outgoing = t.kind {} else if !t.mine { gov = GovernActions.menu(t.message.senderID, in: t.chat, role: t.message.role, app) }
+        if case .message = t.kind {} else { return MenuContext(canWrite: canWrite(app), failed: failed(t.chat, app).count, silence: gov, now: Int(now.timeIntervalSince1970)) }
         return MenuContext(canWrite: app.store.canWrite, pinned: l.isPinned(t.chat, seq), saved: l.isSaved(t.chat, seq), selected: app.ui.selection.contains(seq),
-                           reactions: l.reactions(t.chat, seq).reduce(0) { $0 + $1.count }, mineReacted: !l.myReactions(t.chat, seq).isEmpty, picked: TextPicker.live?.picked?.row == "m\(seq)", now: Int(now.timeIntervalSince1970))
+                           reactions: l.reactions(t.chat, seq).reduce(0) { $0 + $1.count }, mineReacted: !l.myReactions(t.chat, seq).isEmpty, picked: TextPicker.live?.picked?.row == "m\(seq)", governs: app.store.governs(t.chat), silence: gov, now: Int(now.timeIntervalSince1970))
     }
 
     /// 截图检查时用 setting:probe.readonly=1 摆出只读的样子（和输入区同一个开关）
@@ -101,6 +103,9 @@ import ChatCore
         case .profile: app.ui.profile = m.senderID
         case .recall: Task { Dust.shared.expect(chat, [m.seq]); if await app.store.recall(m, in: chat) { app.toast("已撤回") } else { Dust.shared.forget(chat, [m.seq]) } }
         case .reedit: Reedit.ask(m, in: chat, app)
+        case .recallOther: GovernActions.askRecall(m, in: chat, app)
+        case .silence: GovernActions.askSilence(m.senderID, m.name, in: chat, app)
+        case .unsilence: GovernActions.askUnsilence(m.senderID, m.name, in: chat, app)
         case .hideLocal: hide(chat, [m.seq], app)
         case .report: app.demoOnly("举报")
         case .person: app.ui.profile = m.senderID

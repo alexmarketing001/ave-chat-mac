@@ -212,7 +212,11 @@ struct ConfirmRequest: Identifiable {
 @MainActor @Observable final class ConfirmCenter {
     static let shared = ConfirmCenter()
     private(set) var current: ConfirmRequest?
-    func ask(_ r: ConfirmRequest) { current = r }
+    @ObservationIgnored private var asked: TimeInterval = 0
+    func ask(_ r: ConfirmRequest) { current = r; asked = ProcessInfo.processInfo.systemUptime }
+    /// 用回车确认。按住不放、刚弹出来就跟着的那一下不算：从菜单里用回车点开的，不能一口气就确认掉
+    func enter(_ e: NSEvent) { if Self.meant(again: e.isARepeat, after: e.timestamp - asked) { accept() } }
+    nonisolated static func meant(again: Bool, after: TimeInterval) -> Bool { !again && after > 0.4 }
     func cancel() { current = nil }
     func accept() { let r = current; current = nil; r?.then() }
 }

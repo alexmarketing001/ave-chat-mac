@@ -38,6 +38,7 @@ private struct SheetContent: View {
         case .about: AboutPanel()
         case let .photos(chat): PhotoSheet(chat: chat)
         case let .passcode(step): PassPanel(step: step)
+        case let .silence(chat, uid, name): SilenceSheet(chat: chat, uid: uid, name: name)
         }
     }
 }
