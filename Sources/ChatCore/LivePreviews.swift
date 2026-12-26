@@ -124,7 +124,11 @@ public final class LivePreviews: PreviewSource, @unchecked Sendable {
         if !main.isEmpty, let p = pairs.first(where: { $0["pair"].text.lowercased() == main.lowercased() }) { i.amm = tidy(p["amm"].text, 30); i.liquidity = liquidity(p, said: pool(p["tvl"]) ?? said) } else { i.liquidity = said }
         let honey = contract["is_honeypot"].number
         i.honeypot = honey == 1; i.riskKnown = honey == 0 || honey == 1      // -1 是它也没查清楚
-        i.buyTax = tax(contract["buy_tax"], sure: honey == 0); i.sellTax = tax(contract["sell_tax"], sure: honey == 0)
+        let sim = contract["holder_analysis"]
+        if let ok = amount(sim["sell_successful"]), let bad = amount(sim["sell_failure"]), ok + bad > 0 { i.sellTest = .init(ok: Int(ok), bad: Int(bad)) }
+        // 模拟卖出卖得掉、实际也没扣税：这时写的 0 才是真的 0
+        let sure = honey == 0 || i.sellTest?.fine == true && (amount(sim["average_tax"]) ?? 1) < 0.1
+        i.buyTax = tax(contract["buy_tax"], sure: sure); i.sellTax = tax(contract["sell_tax"], sure: sure)
         // 有的项目链接只写在 appendix 那段 JSON 字符串里
         let more = (try? JSONValue(data: Data(hit["appendix"].text.utf8))) ?? .null
         func link(_ k: String) -> String { let a = web(text(k)); return a.isEmpty ? web(more[k].text) : a }

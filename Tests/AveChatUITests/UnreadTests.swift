@@ -11,7 +11,7 @@ import Testing
     }
     /// line：分界线画在哪条上面
     private func rows(_ r: ClosedRange<Int>, line: Int? = nil, top: CGFloat = 60, bottom: CGFloat = 54) -> [Row] {
-        [ConversationLayout.gap(.top, top)] + r.flatMap { n -> [Row] in (n == line ? [.unread] : []) + [.message(message(n), mine: false, joined: false, time: "", atMe: false)] } + [ConversationLayout.gap(.bottom, bottom)]
+        [ConversationLayout.gap(.top, top)] + r.flatMap { n -> [Row] in (n == line ? [.unread] : []) + [.message(message(n), mine: false, joined: false, time: "")] } + [ConversationLayout.gap(.bottom, bottom)]
     }
     private func make(_ r: [Row], stop: Bool = true) -> (MessageTableDriver, NSWindow) {
         let d = MessageTableDriver(), w = window(); d.stopAtUnread = stop; d.update(r, toEnd: 0); mount(d, w); return (d, w)

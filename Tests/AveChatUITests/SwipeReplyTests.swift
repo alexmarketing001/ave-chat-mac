@@ -5,7 +5,7 @@ import Testing
 @testable import AveChatUI
 
 private func row(_ n: Int, _ extra: String = "") -> Row {
-    .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]\#(extra)}"#.utf8))), mine: false, joined: false, time: "", atMe: false)
+    .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]\#(extra)}"#.utf8))), mine: false, joined: false, time: "")
 }
 
 @Suite struct 左滑认手势 {
@@ -87,7 +87,7 @@ private func row(_ n: Int, _ extra: String = "") -> Row {
         #expect(SwipeReply.target(row(3))?.seq == 3)
         #expect(SwipeReply.target(.day(key: 1, label: "今天")) == nil && SwipeReply.target(nil) == nil && SwipeReply.target(.tip(seq: 3, text: "撤回", time: "")) == nil)
         let gone = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":3,"sender_user_id":"b","sent_at":5,"recalled":true}"#.utf8)))
-        #expect(SwipeReply.target(.message(gone, mine: false, joined: false, time: "", atMe: false)) == nil)
+        #expect(SwipeReply.target(.message(gone, mine: false, joined: false, time: "")) == nil)
     }
     @Test func 滑着的那条没了就收掉_还在就跟过去() {
         let (d, w) = make(); d.swipe.begin("m3"); d.swipe.drag(50)

@@ -25,7 +25,7 @@ private func photos(_ n: Int, text: String? = nil) -> ChatMessage {
         #expect(c.aside && c.messages.count == 2 && c.newest.last?.seq == last && c.held.first?.seq == -20 && c.held.last?.seq == last)
         #expect(Set(c.held.map(\.seq)).count == c.held.count, "同一条不会数两遍")
         #expect(ChatPeek.shared.rows(app) == nil); ChatPeek.shared.open(id, app, from: nil); defer { ChatPeek.shared.close() }
-        let shown = (ChatPeek.shared.rows(app) ?? []).compactMap { r -> Int? in if case let .message(m, _, _, _, _) = r { return m.seq }; return nil }
+        let shown = (ChatPeek.shared.rows(app) ?? []).compactMap { r -> Int? in if case let .message(m, _, _, _) = r { return m.seq }; return nil }
         #expect(shown.contains(last) && !shown.contains(-20), "预览给的是最近的，不是正在看的那段历史")
         #expect(app.chatSearchResults("很早以前的话").messages.contains { $0.seq == -20 }, "正看着的那段也搜得到")
         app.store.backToNewest(id); #expect(app.store.conversations[id]?.held.count == app.store.conversations[id]?.messages.count)
@@ -35,7 +35,7 @@ private func photos(_ n: Int, text: String? = nil) -> ChatMessage {
 @MainActor @Suite struct 相册在窄窗口里 {
     private func size(_ m: ChatMessage, _ width: CGFloat, _ app: AppModel) -> CGSize {
         let spy = BubbleSpy(); RowAlign.spy = spy; defer { RowAlign.spy = nil }
-        let h = NSHostingView(rootView: RowView(row: .message(m, mine: false, joined: false, time: "12:00", atMe: false), chat: "g").environment(app).environment(\.imageLoader, app.loader).frame(width: width))
+        let h = NSHostingView(rootView: RowView(row: .message(m, mine: false, joined: false, time: "12:00"), chat: "g").environment(app).environment(\.imageLoader, app.loader).frame(width: width))
         h.frame = CGRect(x: 0, y: 0, width: width, height: 900); h.layoutSubtreeIfNeeded()
         return spy.at?.size ?? .zero
     }

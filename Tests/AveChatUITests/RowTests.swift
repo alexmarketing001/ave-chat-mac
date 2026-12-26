@@ -37,19 +37,18 @@ private func link(_ s: String, _ href: String? = nil) -> T { .link(s, URL(string
         #expect(RichText.tokens("https://example.com/t/\(evm)") == [link("https://example.com/t/\(evm)")], "网址里的地址跟着网址走")
     }
     @Test func 艾特() {
-        #expect(RichText.tokens("@示例运营 明白了", me: ["示例运营"]) == [.mention("@示例运营", me: true), .text(" 明白了")])
-        #expect(RichText.tokens("谢谢@Demo Mia 和 @小周", nicks: ["Demo Mia"]) == [.text("谢谢"), .mention("@Demo Mia", me: false), .text(" 和 "), .mention("@小周", me: false)], "带空格的昵称靠名单才认得全")
-        #expect(RichText.tokens("@Alexander 你好", nicks: ["Alex"], me: ["Alex"]) == [.mention("@Alexander", me: false), .text(" 你好")], "我叫 Alex，@Alexander 不是在叫我")
+        #expect(RichText.tokens("@示例运营 明白了") == [.mention("@示例运营"), .text(" 明白了")])
+        #expect(RichText.tokens("谢谢@Demo Mia 和 @小周", nicks: ["Demo Mia"]) == [.text("谢谢"), .mention("@Demo Mia"), .text(" 和 "), .mention("@小周")], "带空格的昵称靠名单才认得全")
+        #expect(RichText.tokens("@Alexander 你好", nicks: ["Alex"]) == [.mention("@Alexander"), .text(" 你好")], "我叫 Alex，@Alexander 不是在叫我")
         #expect(RichText.tokens("发到 a@b.com 吧") == [.text("发到 a@b.com 吧")], "邮箱不算")
-        #expect(RichText.tokens("@所有人 开会", atAll: true) == [.mention("@所有人", me: true), .text(" 开会")])
-        #expect(RichText.tokens("@所有人 开会") == [.mention("@所有人", me: false), .text(" 开会")])
+        #expect(RichText.tokens("@所有人 开会") == [.mention("@所有人"), .text(" 开会")])
         #expect(RichText.tokens("@ 空的 @，也是空的") == [.text("@ 空的 @，也是空的")])
     }
     @Test func 一条里什么都有而且不丢字() {
         let s = "@甲 看 https://example.com/a 和 0x00000000000000000000000000000000000000d3。"
         let t = RichText.tokens(s)
         #expect(t.count == 6)
-        #expect(t.map { tok -> String in switch tok { case let .text(x), let .address(x), let .mention(x, _): return x; case let .link(x, _): return x } }.joined() == s)
+        #expect(t.map { tok -> String in switch tok { case let .text(x), let .address(x), let .mention(x): return x; case let .link(x, _): return x } }.joined() == s)
         #expect(RichText.make("见 https://example.com/a").runs.compactMap(\.link).map(\.absoluteString) == ["https://example.com/a"])
         #expect(RichText.copyTarget(URL(string: "\(RichText.copyScheme):0xabc")!) == "0xabc" && RichText.copyTarget(URL(string: "https://example.com")!) == nil)
     }
@@ -308,7 +307,7 @@ private func wav(seconds: Double = 0.6, rate: Int = 8000) -> Data {
         let app = AppModel()
         func row(_ text: String, mine: Bool, joined: Bool) -> Row {
             let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":7,"sender_user_id":"demo-2001","sender_nickname":"示例用户","sent_at":5,"body":[{"MsgType":"TIMTextElem","MsgContent":{"Text":"\#(text)"}}]}"#.utf8)))
-            return .message(m, mine: mine, joined: joined, time: "12:30", atMe: !mine)
+            return .message(m, mine: mine, joined: joined, time: "12:30")
         }
         let texts = ["好", String(repeating: "示例文字", count: 40), "看 https://example.com/a 和 0x00000000000000000000000000000000000000d3", "\u{1F389}"]
         for t in texts { for mine in [false, true] { for joined in [false, true] {
@@ -331,7 +330,7 @@ private func wav(seconds: Double = 0.6, rate: Int = 8000) -> Data {
         let id = app.store.selected!, g = RowGroups.shared
         let (rows, ends) = g.rows(id, app: app)
         #expect(!rows.isEmpty && ends == Timeline.groupEnds(rows))
-        let ms = rows.compactMap { r -> ChatMessage? in if case let .message(m, _, _, _, _) = r { return m }; return nil }
+        let ms = rows.compactMap { r -> ChatMessage? in if case let .message(m, _, _, _) = r { return m }; return nil }
         let named = ms.first { $0.plainText.contains("@") }, plain = ms.first { !$0.plainText.contains("@") && $0.atIDs.isEmpty && !$0.atAll }
         #expect(named != nil && plain != nil && g.hasOutside)
         #expect(g.outside(named!.seq, names: 1, now: 0) != g.outside(named!.seq, names: 2, now: 0), "认得的昵称多了，要重新量")

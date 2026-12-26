@@ -56,7 +56,7 @@ private func pic(_ w: Double, _ h: Double) -> Piece { .image(thumb: "https://dem
         func tall(_ n: Int) throws -> CGFloat {
             let one = #"{"MsgType":"TIMImageElem","MsgContent":{"ImageInfoArray":[{"URL":"https://demo.rich.my-imcloud.com/fake/a_1200x800.png","Type":1,"Width":1200,"Height":800}]}}"#
             let m = ChatMessage(try JSONValue(data: Data(#"{"msg_seq":1,"sender_user_id":"b","sender_nickname":"甲","sent_at":5,"body":[\#(Array(repeating: one, count: n).joined(separator: ","))]}"#.utf8)))
-            let h = NSHostingView(rootView: RowView(row: .message(m, mine: false, joined: false, time: "12:00", atMe: false), chat: "g").environment(app).environment(\.imageLoader, app.loader).frame(width: 560))
+            let h = NSHostingView(rootView: RowView(row: .message(m, mine: false, joined: false, time: "12:00"), chat: "g").environment(app).environment(\.imageLoader, app.loader).frame(width: 560))
             return h.fittingSize.height
         }
         let one = try tall(1), four = try tall(4)

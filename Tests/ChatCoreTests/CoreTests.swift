@@ -65,7 +65,7 @@ private func custom(_ data: String, desc: String = "") -> ChatMessage {
         let b = 1_797_000_000
         let rows = t.rows([msg(1, "a", at: b), msg(2, "a", at: b + 60), msg(3, "a", nil, at: b + 61), msg(4, "a", nil, at: b + 62), msg(5, "b", at: b + 63), msg(6, "b", at: b + 400)], me: "me", unread: (4, 6))
         #expect(rows.map(\.id) == ["d20261211", "m1", "m2", "t3", "unread", "m5", "m6"])
-        guard case let .message(_, _, joined, _, _) = rows[2], case let .tip(_, text, _) = rows[3], case let .message(_, _, far, _, _) = rows[6] else { Issue.record("类型不对"); return }
+        guard case let .message(_, _, joined, _) = rows[2], case let .tip(_, text, _) = rows[3], case let .message(_, _, far, _) = rows[6] else { Issue.record("类型不对"); return }
         #expect(joined && !far && text == "Na 撤回了 2 条消息")
     }
     @Test func 行编号不重复() {

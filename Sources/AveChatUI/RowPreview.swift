@@ -80,7 +80,7 @@ struct TokenPreview: View {
             if !cells.isEmpty { grid(cells) }
             if Self.hasTrades(info), let b = info.buys24h, let s = info.sells24h { trades(b, s) }
             if let w = Self.warning(info) { banner(w) }
-            if Self.unchecked(info) { banner(Self.uncheckedNote) }
+            if let s = Self.fine(info) { calm(s) }
             if let url = info.webURL { buttons(url) }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("代币卡片 \(title)" + (info.price == nil ? "" : "，价格 \(Self.price(info.price))"))
@@ -156,11 +156,18 @@ struct TokenPreview: View {
         }.foregroundStyle(w.severe ? Theme.crit : Theme.warn).padding(.horizontal, 9).padding(.vertical, 6)
         .background(w.severe ? Theme.crit.opacity(0.14) : Theme.warn.opacity(0.15), in: .rect(cornerRadius: 6))
     }
+    private func calm(_ s: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.shield").font(.system(size: 12)).foregroundStyle(Theme.good)
+            Text(s).font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }.help(Self.fineHelp(info))
+    }
     private func buttons(_ url: URL) -> some View {
         HStack(spacing: 6) {
-            // 查出来是貔貅、或者风险没查到：买入不做成醒目的绿色按钮
-            let blind = Self.unchecked(info), quiet = info.honeypot || blind
-            action("买入", ink: info.honeypot ? Theme.muted : blind ? Theme.text2 : .white, fill: quiet ? Theme.muted.opacity(0.16) : Self.buy, help: (info.honeypot ? "查出来是貔貅，买进后卖不掉。会" : blind ? "\(Self.uncheckedNote.text)。会" : "") + "用浏览器打开 Ave 网页版的交易页", url)
+            // 查出来是貔貅、模拟卖出多半失败：买入不做成醒目的绿色按钮
+            let bad = Self.stuck(info)
+            action("买入", ink: bad ? Theme.muted : .white, fill: bad ? Theme.muted.opacity(0.16) : Self.buy, help: (bad ? "买进后可能卖不掉。会" : "") + "用浏览器打开 Ave 网页版的交易页", url)
             action("卖出", ink: .white, fill: Self.sell, help: "用浏览器打开 Ave 网页版的交易页，在页面里自己切到「卖出」", url)
             Button { app.openExternal(url) } label: {
                 AveLogo(size: 13).foregroundStyle(Theme.accentInk).frame(width: 40, height: 30).background(Theme.accentSoft, in: .rect(cornerRadius: 7)).contentShape(.rect)
@@ -185,15 +192,23 @@ struct TokenPreview: View {
         return out
     }
     static func hasTrades(_ i: TokenInfo) -> Bool { (i.buys24h ?? 0) + (i.sells24h ?? 0) > 0 && i.buys24h != nil && i.sells24h != nil }
-    /// 是不是貔貅没查清楚：不写出来的话，看着和「查过没事」一模一样
-    static func unchecked(_ i: TokenInfo) -> Bool { !i.riskKnown && !i.honeypot }
-    static let uncheckedNote = Warning(text: "合约风险没查到，买之前自己核对", severe: false)
+    static func stuck(_ i: TokenInfo) -> Bool { i.honeypot || i.sellTest?.stuck == true }
+    /// 查过、没发现问题时的那一行。没查到就什么都不写：接口对大多数币都说「不知道」，每张都提醒等于没提醒
+    static func fine(_ i: TokenInfo) -> String? {
+        guard warning(i) == nil, i.riskKnown || i.sellTest?.fine == true else { return nil }
+        let tax = i.buyTax == 0 && i.sellTax == 0 ? ["买卖都不收税"] : [i.buyTax.map { "买入税 \(pct($0))" }, i.sellTax.map { "卖出税 \(pct($0))" }].compactMap { $0 }
+        return ([i.sellTest?.fine == true ? "模拟卖出正常" : "没查出貔貅"] + tax).joined(separator: " · ")
+    }
+    static func fineHelp(_ i: TokenInfo) -> String {
+        (i.sellTest.map { $0.fine ? "Ave 用 \(($0.ok + $0.bad).formatted()) 个持币人的地址模拟卖出，\($0.ok.formatted()) 个能卖掉。" : "" } ?? "") + "只说明现在卖得掉，不代表没有别的风险"
+    }
+    private static func pct(_ v: Double) -> String { let r = (v * 10).rounded() / 10; return r == r.rounded() ? "\(Int(r))%" : "\(r)%" }
     static let highTax = 10.0
     static func warning(_ i: TokenInfo) -> Warning? {
-        func pct(_ v: Double) -> String { let r = (v * 10).rounded() / 10; return r == r.rounded() ? "\(Int(r))%" : "\(r)%" }
         let tax = [i.buyTax.map { "买入税 \(pct($0))" }, i.sellTax.map { "卖出税 \(pct($0))" }].compactMap { $0 }.joined(separator: "，")
         let high = max(i.buyTax ?? 0, i.sellTax ?? 0) >= highTax
         if i.honeypot { return Warning(text: "貔貅：买进后卖不掉" + ((i.sellTax ?? 0) >= highTax ? "，卖出税 \(pct(i.sellTax ?? 0))" : ""), severe: true) }
+        if let t = i.sellTest, t.stuck { return Warning(text: "可能卖不掉：模拟 \(t.ok + t.bad) 人卖出，\(t.bad) 人失败", severe: true) }
         return high ? Warning(text: "税很高：\(tax)", severe: false) : nil
     }
     /// 美元大数：$1.63B、$23.9M、$88.4K、$532。三位有效数字，进位到下一档就升一档

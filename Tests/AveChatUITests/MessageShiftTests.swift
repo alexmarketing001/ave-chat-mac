@@ -7,7 +7,7 @@ import Testing
 /// 高度写在 time 里：「h40」就是 40 点高
 private func row(_ n: Int, _ h: Int = 40) -> Row {
     let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8)))
-    return .message(m, mine: false, joined: false, time: "h\(h)", atMe: false)
+    return .message(m, mine: false, joined: false, time: "h\(h)")
 }
 private func day(_ k: Int, _ s: String) -> Row { .day(key: k, label: s) }
 private func framed(_ r: [Row], top: CGFloat = 44, bottom: CGFloat = 54) -> [Row] { [ConversationLayout.gap(.top, top)] + r + [ConversationLayout.gap(.bottom, bottom)] }
@@ -18,7 +18,7 @@ private final class Clock { var t: CFTimeInterval = 1000 }
     let d = MessageTableDriver(), k = Clock(); d.clock = { k.t }
     d.view = { r in
         if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }
-        if case let .message(_, _, _, t, _) = r { return AnyView(Color.gray.frame(height: CGFloat(Int(t.dropFirst()) ?? 40))) }
+        if case let .message(_, _, _, t) = r { return AnyView(Color.gray.frame(height: CGFloat(Int(t.dropFirst()) ?? 40))) }
         return AnyView(Color.gray.frame(height: 38))
     }
     let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)

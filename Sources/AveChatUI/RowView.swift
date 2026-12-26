@@ -26,7 +26,7 @@ struct RowView: View {
             Text("以下是新消息").font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.accentInk)
                 .frame(maxWidth: .infinity).frame(height: 24).rowPlate(Capsule()).padding(.top, 10).padding(.bottom, 2)
         case let .tip(_, text, time): Pill(text: text, time: time).padding(.top, 6).padding(.bottom, 1)
-        case let .message(m, mine, joined, time, atMe): MessageRow(m: m, mine: mine, joined: joined, time: time, atMe: atMe, chat: chat, end: end)
+        case let .message(m, mine, joined, time): MessageRow(m: m, mine: mine, joined: joined, time: time, chat: chat, end: end)
         case let .outgoing(o, joined, time): OutgoingRow(item: o, joined: joined, time: time, chat: chat, end: end)
         case let .folded(_, messages, _): FoldedRow(messages: messages, chat: chat)
         }

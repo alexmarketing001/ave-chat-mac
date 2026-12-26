@@ -31,7 +31,10 @@ struct PreviewSamples: PreviewSource {
         case "tiny": return token { $0.symbol = "LONGSYMBOLNAME"; $0.name = "一个名字特别长的示例代币"; $0.price = 0.0000039396; $0.change24h = -38.217; $0.marketCap = 1_630_000_000; $0.logo = ""; $0.address = "DemoFake" + String(repeating: "1", count: 35); $0.chain = "solana"; $0.amm = "pump"; $0.intro = "" }
         case "honeypot": return token { $0.honeypot = true; $0.buyTax = 5; $0.sellTax = 99; $0.intro = "" }
         case "tax": return token { $0.buyTax = 3; $0.sellTax = 12.5; $0.intro = "" }
-        // 风险没查到；没查到但有税的数
+        // 模拟卖出卖得掉；多半卖不掉
+        case "sells": return token { $0.riskKnown = false; $0.sellTest = .init(ok: 721, bad: 0); $0.buyTax = 3; $0.sellTax = 3 }
+        case "stuck": return token { $0.riskKnown = false; $0.sellTest = .init(ok: 1, bad: 46); $0.intro = "" }
+        // 风险没查到（那一行不出现）；没查到但有税的数
         case "norisk": return token { $0.riskKnown = false }
         case "riskytax": return token { $0.riskKnown = false; $0.sellTax = 25; $0.intro = "" }
         case "fdv": return token { $0.capIsFDV = true }

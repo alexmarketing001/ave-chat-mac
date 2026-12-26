@@ -26,8 +26,17 @@ public struct TokenInfo: Equatable, Sendable {
     public var createdAt: Int?
     /// 明确查出来是貔貅（买了卖不掉）
     public var honeypot = false
-    /// 是不是貔貅查清楚了没有。false = 没查到或接口也说不准：不能让人以为「查过没事」
+    /// 是不是貔貅，接口明确答了没有。实际上它几乎都答「不知道」，所以还要看 sellTest
     public var riskKnown = false
+    /// 接口拿真实持币人的地址模拟卖出的结果：几个卖成了、几个没卖成。只有一部分链上的币有
+    public struct SellTest: Equatable, Sendable {
+        public var ok: Int, bad: Int
+        public init(ok: Int, bad: Int) { self.ok = ok; self.bad = bad }
+        /// 人太少说明不了问题：说「卖得掉」要 20 个人以上、九成卖成；说「卖不掉」要 5 个人以上、过半没卖成
+        public var fine: Bool { ok + bad >= 20 && ok >= bad * 9 }
+        public var stuck: Bool { ok + bad >= 5 && bad > ok }
+    }
+    public var sellTest: SellTest?
     /// marketCap 其实是完全稀释估值（没有流通市值时拿它顶上）：界面要写明是 FDV
     public var capIsFDV = false
     /// 这一次详情（流动性、买卖笔数）、合约（貔貅、税）没取到：刷新时用 keeping 沿用上一次的
@@ -40,7 +49,7 @@ public struct TokenInfo: Equatable, Sendable {
     public func keeping(_ old: TokenInfo) -> TokenInfo {
         guard old.address == address, old.chain == chain else { return self }
         var n = self
-        if contractMissing, !old.contractMissing { n.honeypot = old.honeypot; n.riskKnown = old.riskKnown; n.buyTax = old.buyTax; n.sellTax = old.sellTax; n.contractMissing = false }
+        if contractMissing, !old.contractMissing { n.honeypot = old.honeypot; n.riskKnown = old.riskKnown; n.sellTest = old.sellTest; n.buyTax = old.buyTax; n.sellTax = old.sellTax; n.contractMissing = false }
         if detailMissing, !old.detailMissing { n.liquidity = old.liquidity; n.amm = old.amm; n.buys24h = old.buys24h; n.sells24h = old.sells24h; n.buyVolume24h = old.buyVolume24h; n.sellVolume24h = old.sellVolume24h; if n.intro.isEmpty { n.intro = old.intro }; n.detailMissing = false }
         return n
     }

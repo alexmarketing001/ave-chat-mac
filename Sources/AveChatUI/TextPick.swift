@@ -55,7 +55,7 @@ struct PickSpot: Equatable {
 enum PickSource {
     static func texts(_ r: Row) -> [(block: Int, text: String)] {
         switch r {
-        case let .message(m, _, _, _, _): return m.pieces.enumerated().compactMap { i, p in if case let .text(s) = p { return (i, s) }; return nil }
+        case let .message(m, _, _, _): return m.pieces.enumerated().compactMap { i, p in if case let .text(s) = p { return (i, s) }; return nil }
         case let .outgoing(o, _, _): return o.image == nil && !o.text.isEmpty ? [(0, o.text)] : []
         default: return []
         }

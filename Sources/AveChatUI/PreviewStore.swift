@@ -260,7 +260,7 @@ import ChatCore
         case let .token(i):
             h.combine(1); h.combine(i.intro)
             h.combine(i.price != nil || i.change24h != nil); h.combine(TokenPreview.cells(i).isEmpty); h.combine(TokenPreview.hasTrades(i))
-            h.combine(TokenPreview.warning(i)?.text); h.combine(TokenPreview.unchecked(i)); h.combine(i.webURL != nil)
+            h.combine(TokenPreview.warning(i)?.text); h.combine(TokenPreview.fine(i)); h.combine(i.webURL != nil)
         case let .post(i):
             h.combine(2); h.combine(i.text); h.combine(i.quoted?.text); h.combine(i.quoted != nil)
             for g in i.images.prefix(4) { h.combine(g.width); h.combine(g.height) }

@@ -65,7 +65,7 @@ import ChatCore
         case "draft": if let id = store.selected { store.drafts[id] = arg.replacingOccurrences(of: "\\n", with: "\n"); await pause(0.3) }   // 写 \n 是换行
         case "quick": app.local.data.quickReplies.append(arg)
         // 不知道序号时用的几条（真实账号出截图时消息是什么事先不知道）：都按「最近第 n 条别人发的普通消息」算，n 默认 1
-        case "who", "whoc", "replyto", "pick", "pinlast", "reactlast", "forwardlast", "viewlast", "seqs":
+        case "who", "whoc", "replyto", "pick", "pinlast", "reactlast", "forwardlast", "forwardpick", "viewlast", "seqs":
             guard let id = store.selected, let all = store.conversations[id]?.messages else { return }
             let ms = all.filter { !$0.recalled && !$0.isTip && $0.senderID != store.me }
             let parts = arg.split(separator: ",", maxSplits: 1).map(String.init), n = max(1, Int(parts.first ?? "") ?? 1)
@@ -79,6 +79,8 @@ import ChatCore
             case "pinlast": app.local.togglePin(id, m.seq)
             case "reactlast": app.local.toggleReaction(id, m.seq, parts.count > 1 ? parts[1] : "👍")
             case "forwardlast": ui.sheet = .forward(chat: id, seqs: [m.seq])
+            // 最近 n 条一起转发（多选条上点「转发」的样子）
+            case "forwardpick": ui.selecting = true; ui.selection = Set(ms.suffix(n).map(\.seq)); MenuActions.forwardSelection(id, app)
             case "viewlast":
                 // 最近一张图片，直接点开看大图
                 for x in all.reversed() { for p in x.pieces { if case let .image(thumb, full, _, _) = p, let f = store.mediaPath(full) { ui.viewer = Viewing(thumb: store.mediaPath(thumb), full: f, title: x.nickname); await pause(1.5); return } } }

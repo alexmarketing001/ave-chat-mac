@@ -5,7 +5,7 @@ import Testing
 @testable import AveChatUI
 
 private func row(_ n: Int) -> Row {
-    .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8))), mine: false, joined: false, time: "", atMe: false)
+    .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8))), mine: false, joined: false, time: "")
 }
 private final class Clock { var t: CFTimeInterval = 1000 }
 

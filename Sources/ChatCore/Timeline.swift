@@ -4,7 +4,7 @@ public enum Row: Identifiable, Equatable {
     case day(key: Int, label: String)
     case unread
     case tip(seq: Int, text: String, time: String)
-    case message(ChatMessage, mine: Bool, joined: Bool, time: String, atMe: Bool)
+    case message(ChatMessage, mine: Bool, joined: Bool, time: String)
     case outgoing(Outgoing, joined: Bool, time: String)
     /// 刷屏折叠：同一段话连着出现 3 条以上，第一条照常画，后面的（messages）收成这一行。seq = 收起来的第一条的序号
     case folded(seq: Int, messages: [ChatMessage], time: String)
@@ -13,7 +13,7 @@ public enum Row: Identifiable, Equatable {
         case let .day(k, _): return "d\(k)"
         case .unread: return "unread"
         case let .tip(s, _, _): return "t\(s)"
-        case let .message(m, _, _, _, _): return "m\(m.seq)"
+        case let .message(m, _, _, _): return "m\(m.seq)"
         case let .outgoing(o, _, _): return "o\(o.id)"
         case let .folded(s, _, _): return "f\(s)"
         }
@@ -99,13 +99,13 @@ public struct Timeline {
                 run!.count += 1
                 if run!.count >= Self.foldRun {
                     // 第三条来了：把已经画出来的第二条收回去；从这里起都不单独画
-                    if run!.count == Self.foldRun, case let .message(second, _, _, _, _) = rows.last { rows.removeLast(); run!.folded = [second] }
+                    if run!.count == Self.foldRun, case let .message(second, _, _, _) = rows.last { rows.removeLast(); run!.folded = [second] }
                     run!.folded.append(m); prev = nil; continue
                 }
             } else { endRun(); if let key { run = (key, 1, []) } }
             let joined = prev.map { $0.senderID == m.senderID && (0...180).contains(m.sentAt - $0.sentAt) } ?? false
             let mine = m.senderID == me
-            rows.append(.message(m, mine: mine, joined: joined, time: time(m.sentAt), atMe: !mine && (m.atAll || m.atIDs.contains(me))))
+            rows.append(.message(m, mine: mine, joined: joined, time: time(m.sentAt)))
             prev = m
         }
         endRun()
@@ -130,7 +130,7 @@ public struct Timeline {
                 var goesOn = false
                 if i + 1 < rows.count {
                     switch rows[i + 1] {
-                    case let .message(_, _, joined, _, _): goesOn = joined
+                    case let .message(_, _, joined, _): goesOn = joined
                     case let .outgoing(_, joined, _): goesOn = joined
                     default: break
                     }

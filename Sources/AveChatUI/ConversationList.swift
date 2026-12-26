@@ -12,13 +12,13 @@ extension ConversationPane {
         let plain = (app.local.othersReactions[group.id]?.isEmpty ?? true) && (app.local.data.reactions[group.id]?.isEmpty ?? true)
         // 高度还看行外东西的消息：正文里 @ 了人（认得的昵称会加粗，可能多折一行）、有有效期的卡片（过期后多一行）
         let groups = RowGroups.shared, outside = groups.hasOutside, now = Date().timeIntervalSince1970 * 1000
-        let names = outside ? NickBook.shared.version(app) &* 31 &+ NickBook.shared.mine(app).hashValue : 0
+        let names = outside ? NickBook.shared.version(app) : 0
         // 预览卡片取到了，那一行会变高：把卡片的版面并进去。一张都没有时不逐行去问
         let previews = app.previews, cards = previews.any
         let extra: (Row) -> Int = { r in
             // 自己刚发、还没回来的那条也可能有卡片
             if cards, case let .outgoing(o, _, _) = r { return o.image == nil ? previews.layout(PreviewPick.targets(text: o.text)) : 0 }
-            guard outside || !plain || cards, case let .message(m, _, _, _, _) = r else { return 0 }
+            guard outside || !plain || cards, case let .message(m, _, _, _) = r else { return 0 }
             let x = (outside ? groups.outside(m.seq, names: names, now: now) : 0) &+ (cards ? previews.layout(groups.targets(m.seq)) : 0)
             return plain ? x : app.local.reactions(group.id, m.seq).reduce(x) { $0 &* 31 &+ $1.count &+ $1.emoji.hashValue }
         }
@@ -32,7 +32,7 @@ extension ConversationPane {
         return MessageTable(rows: padded, toEnd: toEnd, jump: jump, extra: extra,
                             reach: c.messages.first?.seq ?? 0, atBottom: $atBottom, onNearTop: { Task { await store.loadOlder(group.id) } },
                             onMenu: { r, p in MenuActions.open(r, p, group.id, app, end: ends.contains(r.id)) },
-                            onDouble: { r in if case let .message(m, _, _, _, _) = r, !app.ui.selecting { app.reply(to: m, in: group.id) } },
+                            onDouble: { r in if case let .message(m, _, _, _) = r, !app.ui.selecting { app.reply(to: m, in: group.id) } },
                             onArrive: { id in light(id) },
                             pick: TextPicker.Hooks(can: { !app.ui.selecting }, menuOpen: { app.ui.menu != nil }, tap: { RichText.act($0, app) }, copy: { app.copy($0); app.toast("已复制") }),
                             swipe: SwipeReply.Hooks(can: { swipes }, reply: { app.reply(to: $0, in: group.id) }, tick: { if !app.probing { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) } }),

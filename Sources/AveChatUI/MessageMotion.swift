@@ -36,7 +36,7 @@ enum RowMotion {
             guard case let .outgoing(it, _, _) = o else { return nil }
             if let i = rest.firstIndex(where: { $0.id == o.id }) { rest.remove(at: i); continue }
             // 换成了正式消息：知道序号的按序号认，还不知道的认第一条我发的
-            guard let i = rest.firstIndex(where: { if case let .message(m, mine, _, _, _) = $0 { return it.seq.map { $0 == m.seq } ?? mine }; return false }) else { return nil }
+            guard let i = rest.firstIndex(where: { if case let .message(m, mine, _, _) = $0 { return it.seq.map { $0 == m.seq } ?? mine }; return false }) else { return nil }
             c.renamed[o.id] = rest[i].id; rest.remove(at: i)
         }
         guard rest.count <= most else { return nil }
@@ -51,7 +51,7 @@ enum RowMotion {
         if let l = s.last, ConversationLayout.gapHeight(l) != nil { s = s.dropLast() }
         return s
     }
-    static func isMine(_ r: Row) -> Bool { switch r { case .outgoing: return true; case let .message(_, mine, _, _, _): return mine; default: return false } }
+    static func isMine(_ r: Row) -> Bool { switch r { case .outgoing: return true; case let .message(_, mine, _, _): return mine; default: return false } }
 
     /// 先快后慢，没有回弹
     static let curve: Curve = (0.22, 0.72, 0.22, 1)

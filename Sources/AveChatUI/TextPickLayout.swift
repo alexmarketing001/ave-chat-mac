@@ -220,11 +220,11 @@ extension EnvironmentValues { var pickMark: PickMark? { get { self[PickMarkKey.s
 /// 只有正在问位置、或者选着字的那一行才挂。不改字的大小和位置，行高不受影响
 struct PickSurface: ViewModifier {
     let mark: PickMark, block: Int, text: String
-    var atAll = false, mine = false
+    var mine = false
     /// 给时间留位置的那段空白（macOS 14 自己排时要用）
     var room: String? = nil
     @Environment(AppModel.self) private var app
-    private var parts: PickText { PickText(text, RichText.cut(text, atAll: atAll, app)) }
+    private var parts: PickText { PickText(text, RichText.cut(text, app)) }
 
     func body(content: Content) -> some View {
         switch mark.kind {

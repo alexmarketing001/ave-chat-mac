@@ -119,7 +119,7 @@ extension MessageTableDriver {
         // 前后没有一条是一样的：换了一整页，不动
         return left ? out : still()
     }
-    private func seq(_ r: Row) -> Int? { switch r { case let .message(m, _, _, _, _): return m.seq; case let .tip(s, _, _), let .folded(s, _, _): return s; default: return nil } }
+    private func seq(_ r: Row) -> Int? { switch r { case let .message(m, _, _, _): return m.seq; case let .tip(s, _, _), let .folded(s, _, _): return s; default: return nil } }
 
     func picture(_ i: Int) -> CGImage? {
         guard let v = table.view(atColumn: 0, row: i, makeIfNecessary: false), v.bounds.width > 0, v.bounds.height > 0, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }

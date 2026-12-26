@@ -16,6 +16,9 @@ struct ForwardSheet: View {
     static let namedKey = "forward.showSender"
     private var named: Bool { app.settings.flag(Self.namedKey, true) }
 
+    /// 合并还是逐条：也记住上次的选择
+    private var way: ForwardLogic.Way { app.settings.extra[ForwardLogic.wayKey].flatMap(ForwardLogic.Way.init) ?? .merged }
+
     private var messages: [ChatMessage] { Self.messages(chat, seqs, app) }
     /// 从手里全部的消息里找：正看着很早以前的一段时，资料页、看大图里点的可能是收起来的最新那些
     static func messages(_ chat: String, _ seqs: [Int], _ app: AppModel) -> [ChatMessage] { MenuText.ordered((app.store.conversations[chat]?.held ?? []).filter { seqs.contains($0.seq) && !$0.recalled && !$0.hidden }) }
@@ -69,12 +72,22 @@ struct ForwardSheet: View {
             if ForwardLogic.hasVideo(ms) { tip("视频暂不能转发") }
             if ForwardLogic.asWords(ms) { tip("语音、文件、卡片暂时只能转发成文字说明") }
             Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 2)
+            if ms.count > 1 {
+                GlassSegments(options: ForwardLogic.Way.allCases.map { ($0, $0.title) }, selection: Binding(get: { way }, set: { app.settings.extra[ForwardLogic.wayKey] = $0.rawValue }), even: true)
+                Text(Self.sum(ForwardLogic.plan(ms, note: note, named: named, way: way), way)).font(.system(size: 11.5)).foregroundStyle(Theme.muted).padding(.bottom, 2)
+            }
             Toggle(isOn: Binding(get: { named }, set: { app.settings.setFlag(Self.namedKey, $0) })) {
                 Text("显示原发送人").font(.system(size: 13)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).controlSize(.mini).tint(Theme.accent).help(named ? "发出去的内容前面写着是谁说的" : "只发内容，不写是谁说的")
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).card()
     }
 
+    /// 选的这种会在群里发出几条：先说清楚，免得逐条发刷屏
+    static func sum(_ parts: [ForwardLogic.Part], _ way: ForwardLogic.Way) -> String {
+        let pics = parts.filter { if case .picture = $0 { return true }; return false }.count, texts = parts.count - pics
+        let what = [texts > 0 ? "\(texts) 条文字" : "", pics > 0 ? "\(pics) 张图片" : ""].filter { !$0.isEmpty }.joined(separator: "、")
+        return way == .merged ? "合在一起发，每个会话收到 \(what)" : "一条一条发，每个会话收到 \(what)"
+    }
     private func tip(_ s: String) -> some View { HStack(spacing: 5) { Image(systemName: "info.circle"); Text(s) }.font(.system(size: 11.5)).foregroundStyle(Theme.warn) }
 
     private var search: some View {
@@ -107,7 +120,7 @@ struct ForwardSheet: View {
 
     private func send(_ ms: [ChatMessage]) {
         // 名字用对方自己的昵称，不用我在本机写的备注：备注只给自己看
-        let parts = ForwardLogic.plan(ms, note: note, named: named)
+        let parts = ForwardLogic.plan(ms, note: note, named: named, way: way)
         let targets = picked, app = app
         guard !targets.isEmpty, !parts.isEmpty else { return }
         close()

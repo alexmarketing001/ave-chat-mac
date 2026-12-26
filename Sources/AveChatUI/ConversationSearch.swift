@@ -128,13 +128,12 @@ struct Finding: Equatable {
 struct FoundSurface: ViewModifier {
     static let plain = 0.35, current = 0.7, corner: CGFloat = 3, fade = 0.2
     let text: String, hits: [NSRange], now: Bool, on: Bool
-    var atAll = false
     var room: String? = nil
     @Environment(AppModel.self) private var app
     private static let ink = RowStyle.dyn(0xffcc00, 0xc08a00)
 
     func body(content: Content) -> some View {
-        let t = PickText(text, RichText.cut(text, atAll: atAll, app))
+        let t = PickText(text, RichText.cut(text, app))
         if #available(macOS 15, *) {
             content.backgroundPreferenceValue(Text.LayoutKey.self) { found in
                 GeometryReader { g in paint(PickBlock(block: 0, text: t, frame: .zero, lines: PickBlock.lines(found.map { (g[$0.origin], $0.layout) }, t))) }

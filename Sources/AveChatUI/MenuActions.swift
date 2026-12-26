@@ -51,7 +51,7 @@ import ChatCore
     static func open(_ row: Row, _ point: CGPoint, _ chat: String, _ app: AppModel, end: Bool = false) {
         Dust.shared.warm()
         switch row {
-        case let .message(m, mine, _, _, _):
+        case let .message(m, mine, _, _):
             var t = MenuTarget(chat: chat, message: m, mine: mine, point: point)
             if !m.recalled, !m.isTip, !app.ui.selecting, end, !mine, !m.senderID.isEmpty, m.senderID != "administrator", onAvatar(point) { t.kind = .person }
             else { t.piece = piece(m, chat, point) }

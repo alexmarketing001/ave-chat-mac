@@ -67,7 +67,7 @@ struct PieceView: View {
 
     var body: some View {
         switch piece {
-        case let .text(s): RichTextView(text: s, atAll: ctx.atAll, trailing: trailing)
+        case let .text(s): RichTextView(text: s, trailing: trailing)
         case .image, .video, .sticker: MediaPiece(piece: piece, ctx: ctx, corner: 10)
         case let .voice(url, seconds): VoiceBar(url: url, seconds: seconds, mine: ctx.mine)
         case let .file(name, size, _): FileCard(name: name, size: size)

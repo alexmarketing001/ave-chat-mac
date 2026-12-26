@@ -72,12 +72,12 @@ struct RowFace: View {
 
     /// 第 i 行所在的那一组；不是别人的消息回 nil。「接着同一个人的」看的是下面那一行的 joined
     static func group(_ rows: [Row], at i: Int) -> Group? {
-        guard rows.indices.contains(i), case let .message(_, mine, _, _, _) = rows[i], !mine else { return nil }
-        func joined(_ k: Int) -> Bool { if rows.indices.contains(k), case let .message(_, mine, j, _, _) = rows[k] { return j && !mine }; return false }
+        guard rows.indices.contains(i), case let .message(_, mine, _, _) = rows[i], !mine else { return nil }
+        func joined(_ k: Int) -> Bool { if rows.indices.contains(k), case let .message(_, mine, j, _) = rows[k] { return j && !mine }; return false }
         var a = i, b = i
         while joined(a), a > 0 { a -= 1 }
         while joined(b + 1) { b += 1 }
-        guard case let .message(m, _, _, _, _) = rows[b] else { return nil }
+        guard case let .message(m, _, _, _) = rows[b] else { return nil }
         return Group(from: a, to: b, last: m)
     }
 

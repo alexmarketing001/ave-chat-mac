@@ -188,7 +188,7 @@ import ChatCore
             let c = app.store.conversations[g.id] ?? Conversation()
             var last = 0
             for r in Timeline().rows(c.messages, outgoing: c.outgoing, me: app.store.me, unread: nil) {
-                if case let .message(m, _, _, _, _) = r { last = m.seq } else if case let .folded(_, ms, _) = r, last > 0, let f = ms.last, found == nil { found = (g.id, f.seq, last) }
+                if case let .message(m, _, _, _) = r { last = m.seq } else if case let .folded(_, ms, _) = r, last > 0, let f = ms.last, found == nil { found = (g.id, f.seq, last) }
             }
         }
         let (chat, folded, drawn) = try #require(found, "演示数据里应该有刷屏折叠")

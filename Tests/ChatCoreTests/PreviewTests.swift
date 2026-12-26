@@ -236,6 +236,11 @@ private func drawn(_ type: String, _ w: Int = 16, _ h: Int = 16) -> Data {
         let h = try info("{}", "{}", #"{"is_honeypot":1,"buy_tax":"5","sell_tax":100}"#); #expect(h.honeypot && h.riskKnown && h.buyTax == 5 && h.sellTax == 100)
         let u = try info("{}", "{}", #"{"is_honeypot":-1,"buy_tax":0,"sell_tax":0.3}"#); #expect(!u.honeypot && u.buyTax == nil && u.sellTax == 0.3, "没查清楚时的 0 不算数")
         #expect(!u.riskKnown && !u.contractMissing, "取到了，但它也说不准")
+        // 它几乎总说不知道，但给了模拟卖出的结果
+        let s = try info("{}", "{}", #"{"is_honeypot":-1,"buy_tax":0,"sell_tax":0,"holder_analysis":{"average_tax":0,"sell_failure":17,"sell_successful":3726,"simulate_holders":3743}}"#)
+        #expect(s.sellTest == .init(ok: 3726, bad: 17) && !s.riskKnown && s.buyTax == 0 && s.sellTax == 0, "卖得掉、实际没扣税：0 是真的 0")
+        let q = try info("{}", "{}", #"{"is_honeypot":-1,"buy_tax":0,"sell_tax":3,"holder_analysis":{"average_tax":2.99,"sell_failure":3,"sell_successful":11486}}"#); #expect(q.buyTax == nil && q.sellTax == 3)
+        for c in [#"{"holder_analysis":null}"#, #"{"holder_analysis":{}}"#, #"{"holder_analysis":{"sell_successful":0,"sell_failure":0}}"#, #"{"holder_analysis":"x"}"#] { #expect(try info("{}", "{}", c).sellTest == nil, "\(c)") }
         for c in ["{}", #"{"is_honeypot":null}"#, #"{"is_honeypot":""}"#, #"{"is_honeypot":2}"#] { let n = try info("{}", "{}", c); #expect(!n.riskKnown && !n.contractMissing && !n.honeypot, "\(c)") }
         #expect(try info("{}", "{}", #"{"is_honeypot":0,"buy_tax":-1,"sell_tax":101}"#).buyTax == nil)
         #expect(try info(#"{"description":"a\n\n b\u202e \#(String(repeating: "字", count: 300))"}"#).intro.count == 200)

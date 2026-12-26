@@ -10,12 +10,12 @@ enum RichText {
         case link(String, URL)
         /// 合约地址 / 交易哈希：点一下复制
         case address(String)
-        /// 「@名字」；me = @ 到我（或者 @所有人）
-        case mention(String, me: Bool)
+        /// 「@名字」。@ 到我的也一样画，和 Telegram 一样：靠右下角的 @ 按钮带过去，到了整行闪一下
+        case mention(String)
         /// 原消息里的那几个字
-        var string: String { switch self { case let .text(s), let .link(s, _), let .address(s), let .mention(s, _): return s } }
-        /// 画的时候两头要不要各垫一个窄空格（带圆角底的才垫）。选字、复制时靠它把垫的去掉
-        var padded: Bool { switch self { case .address: return true; case let .mention(_, me): return me; default: return false } }
+        var string: String { switch self { case let .text(s), let .link(s, _), let .address(s), let .mention(s): return s } }
+        /// 画的时候两头要不要各垫一个窄空格（带圆角底的才垫，现在只有合约地址）。选字、复制时靠它把垫的去掉
+        var padded: Bool { if case .address = self { return true }; return false }
     }
 
     // 网址：http、https 和 www. 开头的一段，到空白、引号、尖括号、中文和中文标点、表情符号、零宽字符为止
@@ -25,8 +25,6 @@ enum RichText {
     private static let atStop = try! NSRegularExpression(pattern: #"^[^\s@，。、！？：；,!?:;()（）\[\]【】<>"'“”‘’]{1,20}"#)
     private static let hostTrick = try! NSRegularExpression(pattern: #"^https?://[^/?#]*[@\\]"#, options: .caseInsensitive)
     private static let goodHref = try! NSRegularExpression(pattern: #"^https?://[^\s/?#]"#, options: .caseInsensitive)
-    /// 这些名字就是「所有人」
-    static let everyone: Set<String> = ["所有人", "全体成员", "all", "All", "everyone"]
     static let copyScheme = "avechat-copy"
 
     private static func alnum(_ s: NSString, _ i: Int) -> Bool {
@@ -36,8 +34,8 @@ enum RichText {
     }
     private static func hit(_ re: NSRegularExpression, _ s: String) -> Bool { re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil }
 
-    /// nicks：这个对话里见过的昵称（带空格的昵称靠它才认得全）；me：我自己的几个名字；atAll：这条消息 @ 了所有人
-    static func tokens(_ text: String, nicks: [String] = [], me: [String] = [], atAll: Bool = false) -> [Token] {
+    /// nicks：这个对话里见过的昵称（带空格的昵称靠它才认得全）
+    static func tokens(_ text: String, nicks: [String] = []) -> [Token] {
         let s = text as NSString
         var out: [Token] = [], last = 0, pos = 0
         func push(_ t: String) { if t.isEmpty { return }; if case let .text(a) = out.last { out[out.count - 1] = .text(a + t) } else { out.append(.text(t)) } }
@@ -56,7 +54,7 @@ enum RichText {
                 if name.isEmpty, let m = atStop.firstMatch(in: rest as String, range: NSRange(location: 0, length: rest.length)) { name = rest.substring(with: m.range) }
                 if name.isEmpty { continue }
                 push(t.substring(with: NSRange(location: done, length: i - done)))
-                out.append(.mention("@" + name, me: me.contains(name) || (atAll && everyone.contains(name))))
+                out.append(.mention("@" + name))
                 done = i + 1 + (name as NSString).length; from = done
             }
             push(t.substring(from: done))
@@ -117,9 +115,8 @@ enum RichText {
                 a.link = URL(string: "\(copyScheme):\(s)"); a.foregroundColor = Theme.accentInk
                 a.font = .system(size: max(11, size - 1.5), design: .monospaced); a.backgroundColor = Theme.accent.opacity(0.13)
                 out += a
-            case let .mention(s, me):
+            case let .mention(s):
                 var a = AttributedString(s); a.foregroundColor = Theme.accentInk; a.font = TextFace.font(size).weight(.medium)
-                if me { a.backgroundColor = Theme.accent.opacity(0.16) }
                 out += a
             }
         }
@@ -131,17 +128,17 @@ enum RichText {
     private static let cut: NSCache<NSString, Cut> = { let c = NSCache<NSString, Cut>(); c.countLimit = 6000; return c }()
     private final class Cut { let v: [Token]; init(_ v: [Token]) { self.v = v } }
     /// 切好的结果记住：滚动时同一条消息不重新切。version：通讯录变了（认昵称用）就换一批
-    static func cached(_ s: String, nicks: @autoclosure () -> [String] = [], me: [String] = [], atAll: Bool = false, version: Int = 0) -> [Token] {
-        let key = "\(atAll)\u{1}\(version)\u{1}\(me.joined(separator: "\u{2}"))\u{1}\(s)" as NSString
+    static func cached(_ s: String, nicks: @autoclosure () -> [String] = [], version: Int = 0) -> [Token] {
+        let key = "\(version)\u{1}\(s)" as NSString
         if let hit = cut.object(forKey: key) { return hit.v }
-        let t = tokens(s, nicks: s.contains("@") ? nicks() : [], me: me, atAll: atAll)
+        let t = tokens(s, nicks: s.contains("@") ? nicks() : [])
         cut.setObject(Cut(t), forKey: key); return t
     }
     /// 排好的富文本（网址、合约地址做成能点的链接）。算一次记住
-    static func make(_ s: String, nicks: @autoclosure () -> [String] = [], me: [String] = [], atAll: Bool = false, version: Int = 0) -> AttributedString {
-        let key = "\(Theme.accentName)\u{1}\(Theme.textSize)\u{1}\(TextFace.now)\u{1}\(atAll)\u{1}\(version)\u{1}\(me.joined(separator: "\u{2}"))\u{1}\(s)" as NSString
+    static func make(_ s: String, nicks: @autoclosure () -> [String] = [], version: Int = 0) -> AttributedString {
+        let key = "\(Theme.accentName)\u{1}\(Theme.textSize)\u{1}\(TextFace.now)\u{1}\(version)\u{1}\(s)" as NSString
         if let hit = cache.object(forKey: key) { return hit.v }
-        let a = attributed(cached(s, nicks: nicks(), me: me, atAll: atAll, version: version), size: Theme.textSize)
+        let a = attributed(cached(s, nicks: nicks(), version: version), size: Theme.textSize)
         cache.setObject(Box(a), forKey: key); return a
     }
     /// 一眼就能看出没有网址、地址、@ 的字（绝大多数消息）：不用去切。拿不准的回 false，交给上面细切
@@ -159,9 +156,9 @@ enum RichText {
         return true
     }
     /// 一段正文切好的结果。没有 @ 的消息不去碰通讯录：通讯录变了也不用重画
-    @MainActor static func cut(_ text: String, atAll: Bool, _ app: AppModel) -> [Token] {
+    @MainActor static func cut(_ text: String, _ app: AppModel) -> [Token] {
         let at = text.contains("@")
-        return cached(text, nicks: NickBook.shared.names(app), me: at ? NickBook.shared.mine(app) : [], atAll: atAll, version: at ? NickBook.shared.version(app) : 0)
+        return cached(text, nicks: NickBook.shared.names(app), version: at ? NickBook.shared.version(app) : 0)
     }
     /// 点了网址、地址。复制和开浏览器都走公共入口：截图检查时不动剪贴板、不真的打开
     @MainActor static func act(_ t: Token, _ app: AppModel) {
@@ -187,20 +184,17 @@ enum RichText {
         }
         return names
     }
-    /// 我自己可能被叫的几个名字
-    func mine(_ app: AppModel) -> [String] { [app.store.myName, app.store.people[app.store.me]?.name ?? ""].filter { !$0.isEmpty } }
 }
 
 /// 一段正文：网址能点、合约地址点了复制、@ 高亮。trailing：接在最后的那段给时间留位置的字
 struct RichTextView: View {
     let text: String
-    var atAll = false
     var trailing: Text? = nil
     /// 这里的字能不能用鼠标选（只有消息列表里的能，见 TextPick）。能选才换成 I 形光标：合并转发面板里不能选，换了会骗人
     var pickable = false
     @Environment(AppModel.self) private var app
     var body: some View {
-        let tokens = RichText.cut(text, atAll: atAll, app)
+        let tokens = RichText.cut(text, app)
         if tokens.count <= 1, tokens.allSatisfy({ if case .text = $0 { return true }; return false }) {
             // 绝大多数消息就是一段字：走最省事的画法
             (trailing.map { Text("\(Text(verbatim: text))\($0)") } ?? Text(verbatim: text)).richBody(pickable)
@@ -249,8 +243,8 @@ private struct TokenPainter: TextRenderer {
     }
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         for line in layout {
-            for b in Self.boxes(line) where b.mark.kind == 1 || b.mark.kind == 2 {
-                ctx.fill(Path(roundedRect: b.rect.insetBy(dx: 0, dy: 0.5), cornerRadius: 5), with: .color(Theme.accent.opacity(b.mark.kind == 1 ? 0.13 : 0.17)))
+            for b in Self.boxes(line) where b.mark.kind == 1 {
+                ctx.fill(Path(roundedRect: b.rect.insetBy(dx: 0, dy: 0.5), cornerRadius: 5), with: .color(Theme.accent.opacity(0.13)))
             }
             ctx.draw(line)
         }
@@ -297,7 +291,7 @@ private struct TokenText: View {
         case let .link(s, _): return Text(verbatim: s).foregroundStyle(Theme.accentInk).customAttribute(TokenMark(id: i, kind: 0))
         // 两头各垫一个不折行的窄空格，圆角底不贴着字
         case let .address(s): return Text(verbatim: "\u{202F}\(s)\u{202F}").font(.system(size: max(11, Theme.textSize - 1.5), design: .monospaced)).foregroundStyle(Theme.accentInk).customAttribute(TokenMark(id: i, kind: 1))
-        case let .mention(s, me): return Text(verbatim: me ? "\u{202F}\(s)\u{202F}" : s).fontWeight(.medium).foregroundStyle(Theme.accentInk).customAttribute(TokenMark(id: i, kind: me ? 2 : 3))
+        case let .mention(s): return Text(verbatim: s).fontWeight(.medium).foregroundStyle(Theme.accentInk).customAttribute(TokenMark(id: i, kind: 2))
         }
     }
     private func hint(_ i: Int) -> String {

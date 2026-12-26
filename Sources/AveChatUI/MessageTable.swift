@@ -433,7 +433,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
             let r = table.rect(ofRow: i)
             guard min(r.maxY, bottom) - max(r.minY, top) >= min(r.height / 2, 60) else { return nil }
             switch rows[i] {
-            case let .message(m, _, _, _, _): return m.seq...m.seq
+            case let .message(m, _, _, _): return m.seq...m.seq
             case let .tip(s, _, _): return s...s
             case let .folded(s, ms, _): return s...max(s, ms.last?.seq ?? s)
             default: return nil

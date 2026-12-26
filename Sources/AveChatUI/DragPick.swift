@@ -64,7 +64,7 @@ import ChatCore
         switch r {
         case .day, .unread, .tip: return ConversationLayout.gapHeight(r) == nil
         case .folded: return false
-        case let .message(_, m, _, _, _): mine = m
+        case let .message(_, m, _, _): mine = m
         case .outgoing: mine = true
         }
         // 绝大多数时候一眼就看得出来：在气泡最宽也到不了的那一头
@@ -95,7 +95,7 @@ import ChatCore
         press = nil
         // 点一下：松手时还在同一行上才算，和普通按钮一样
         guard let r = d.row(under: p)?.0, r.id == s.row else { return }
-        if hooks.selecting() { if case let .message(m, _, _, _, _) = r, hooks.able(m) { hooks.tap(m, s.shift) } }
+        if hooks.selecting() { if case let .message(m, _, _, _) = r, hooks.able(m) { hooks.tap(m, s.shift) } }
         // 空白处的双击还是「回复这条」
         else if s.clicks == 2 { d.onDouble(r) }
     }
@@ -109,7 +109,7 @@ import ChatCore
         let y = min(max(q.y, b.minY + d.covered.top + 1), b.maxY - d.covered.bottom - 1)
         let hit = d.table.row(at: NSPoint(x: 1, y: y)), z = hit < 0 ? d.rows.count - 1 : min(hit, d.rows.count - 1)
         var run: [Int] = []
-        for i in stride(from: a, through: z, by: a <= z ? 1 : -1) { if case let .message(m, _, _, _, _) = d.rows[i], hooks.able(m) { run.append(m.seq) } }
+        for i in stride(from: a, through: z, by: a <= z ? 1 : -1) { if case let .message(m, _, _, _) = d.rows[i], hooks.able(m) { run.append(m.seq) } }
         let next = Self.sweep(base, run)
         if let l = run.last { tail = l }
         guard next != last || (fresh && !next.isEmpty && !hooks.selecting()) else { return }

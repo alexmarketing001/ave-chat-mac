@@ -260,37 +260,77 @@ enum ForwardLogic {
     static let limit = 1000
     /// 要发出去的一样东西：一段字，或者一张图（原图、缩略图的地址，发之前再去取）
     enum Part: Equatable { case text(String), picture(full: String, thumb: String) }
-    /// 语音、文件、卡片、表情包：现在只能转成文字说明。图片是真的转图片，视频转不了
-    static func asWords(_ ms: [ChatMessage]) -> Bool { ms.contains { $0.pieces.contains { switch $0 { case .text, .image, .video: return false; default: return true } } } }
+    /// 多条消息怎么发：合并 = 尽量合成一条，图片跟在后面；逐条 = 一条一条照原来的先后发
+    enum Way: String, CaseIterable { case merged, each; var title: String { self == .merged ? "合并转发" : "逐条转发" } }
+    static let wayKey = "forward.way"
+    /// 语音、文件、卡片、表情包：现在只能转成文字说明。图片是真的转图片，视频转不了；别人的合并转发会展开成里面的字和图
+    static func asWords(_ ms: [ChatMessage]) -> Bool { ms.contains { $0.pieces.contains { switch $0 { case .text, .image, .video: return false; case let .relay(c): return c.items.isEmpty; default: return true } } } }
     static func isVideo(_ p: Piece) -> Bool { if case .video = p { return true }; return false }
     static func hasVideo(_ ms: [ChatMessage]) -> Bool { ms.contains { $0.pieces.contains(where: isVideo) } }
     /// 整条只有视频：转不了
     static func onlyVideo(_ m: ChatMessage) -> Bool { !m.recalled && !m.pieces.isEmpty && m.pieces.allSatisfy(isVideo) }
 
-    /// 真正发出去的东西，按先后。接口一条最多 limit 个字：附言 + 转发内容装得下就合成一条，装不下按消息拆成几条；单独一条就超了的截断。
-    /// named：写明是谁、什么时候说的；关掉就只有内容。图片前面攒着的字先发，图和字的先后不变
-    static func plan(_ all: [ChatMessage], note: String = "", named: Bool = true, limit: Int = limit, timeline: Timeline = Timeline(), name: (ChatMessage) -> String = { $0.name }) -> [Part] {
+    /// 真正发出去的东西，按先后。接口没有「合并转发」这种消息，只能发字和图：
+    /// - 合并：附言 + 每条「谁、什么时候、说了什么」合成一条，超过 limit 个字才按消息拆开；图片在字里标「[图片 1]」，统一跟在后面发
+    /// - 逐条：一条消息发一条，图和字的先后不变
+    /// named：写明是谁说的；关掉就只有内容。单独一条就超过 limit 的截断
+    static func plan(_ all: [ChatMessage], note: String = "", named: Bool = true, way: Way = .merged, limit: Int = limit, timeline: Timeline = Timeline(), name: (ChatMessage) -> String = { $0.name }) -> [Part] {
         let list = MenuText.ordered(all).filter { !onlyVideo($0) }
         guard !list.isEmpty else { return [] }
-        /// 一条消息的字（图片、视频不写进去）和图
-        func words(_ m: ChatMessage) -> String { m.recalled || m.pieces.isEmpty ? MenuText.body(m) : m.pieces.filter { if case .image = $0 { return false }; return !isVideo($0) }.map(\.summary).joined(separator: "\n") }
-        var parts: [Part] = []
-        let say = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !say.isEmpty { parts.append(.text(say)) }
-        for (i, m) in list.enumerated() {
-            let w = words(m), head = !named ? "" : list.count == 1 ? "转发自 \(name(m))：" : (i == 0 ? "转发 \(list.count) 条消息\n" : "") + "\(name(m)) \(MenuText.stamp(m.sentAt, timeline))"
-            let text = [head, w].filter { !$0.isEmpty }.joined(separator: "\n")
-            if !text.isEmpty { parts.append(.text(text)) }
-            for p in m.pieces { if case let .image(thumb, full, _, _) = p { parts.append(.picture(full: full, thumb: thumb)) } }
-        }
+        let merge = way == .merged && list.count > 1
         func size(_ s: String) -> Int { s.unicodeScalars.count }
-        var out: [Part] = []
-        for p in parts {
-            guard case var .text(s) = p else { out.append(p); continue }
-            if size(s) > limit { s = String(String.UnicodeScalarView(s.unicodeScalars.prefix(limit - 1))) + "…" }
-            if case let .text(last)? = out.last, size(last) + 2 + size(s) <= limit { out[out.count - 1] = .text(last + "\n\n" + s) } else { out.append(.text(s)) }
+        var out: [Part] = [], tail: [Part] = []
+        /// join：和前一段字装得下就合成一条
+        func say(_ text: String, join: Bool) {
+            guard !text.isEmpty else { return }
+            let s = size(text) > limit ? String(String.UnicodeScalarView(text.unicodeScalars.prefix(limit - 1))) + "…" : text
+            if join, case let .text(last)? = out.last, size(last) + 2 + size(s) <= limit { out[out.count - 1] = .text(last + "\n\n" + s) } else { out.append(.text(s)) }
         }
-        return out
+        say(note.trimmingCharacters(in: .whitespacesAndNewlines), join: false)
+        // 只有一张图时不编号
+        let numbered = list.flatMap { pictures($0.pieces) }.count > 1
+        for (i, m) in list.enumerated() {
+            let pics = m.recalled ? [] : pictures(m.pieces), w = m.recalled || m.pieces.isEmpty ? MenuText.body(m) : words(m.pieces)
+            if merge {
+                let marks = pics.indices.map { numbered ? "[图片 \(tail.count + $0 + 1)]" : "[图片]" }.joined(separator: " ")
+                let head = named ? (i == 0 ? "转发 \(list.count) 条消息\n" : "") + "\(name(m)) \(MenuText.stamp(m.sentAt, timeline))" : ""
+                // 不写是谁说的、又只有图：没有字可写，图自己发出去就行
+                if named || !w.isEmpty { say([head, w, marks].filter { !$0.isEmpty }.joined(separator: "\n"), join: true) }
+                tail += pics
+            } else {
+                say([named ? "转发自 \(name(m))：" : "", w].filter { !$0.isEmpty }.joined(separator: "\n"), join: list.count == 1)
+                out += pics
+            }
+        }
+        return out + tail
+    }
+    /// 里面的图，按先后。别人的合并转发里的也算，最多往里走 5 层（解析时就只解这么多）
+    private static func pictures(_ ps: [Piece]) -> [Part] {
+        ps.flatMap { p -> [Part] in
+            switch p {
+            case let .image(thumb, full, _, _): return [.picture(full: full, thumb: thumb)]
+            case let .relay(c): return c.items.flatMap { pictures($0.pieces) }
+            default: return []
+            }
+        }
+    }
+    /// 里面的字。图片、视频不写；别人的合并转发展开成「谁：说了什么」，那里面的图和视频留个记号
+    private static func words(_ ps: [Piece]) -> String {
+        ps.compactMap { p -> String? in
+            switch p {
+            case .image, .video: return nil
+            case let .relay(c): return relay(c)
+            default: return p.summary
+            }
+        }.joined(separator: "\n")
+    }
+    private static func relay(_ c: RelayCard) -> String {
+        let head = c.title.isEmpty ? "[聊天记录]" : "[\(c.title)]"
+        let lines = c.items.isEmpty ? c.abstracts : c.items.map { x in
+            let s = x.pieces.map { p -> String in if case let .relay(c) = p { return "\n" + relay(c) }; return p.summary }.joined(separator: " ")
+            return "\(x.name)：\(s.isEmpty ? "[空消息]" : s)"
+        }
+        return ([head] + lines).joined(separator: "\n")
     }
     /// 可以转发去的会话：本机置顶的排前面，其余照原来的先后；按名字过滤
     static func candidates(_ groups: [ChatGroup], query: String, pinned: [String] = []) -> [ChatGroup] {

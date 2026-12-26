@@ -61,12 +61,34 @@ private let zero = CGPoint.zero
 
 @Suite struct 转发要发什么 {
     private var t: Timeline { var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!; return Timeline(calendar: cal, now: Date(timeIntervalSince1970: 1_800_000_000)) }
-    private func plan(_ ms: [ChatMessage], note: String = "", named: Bool = true) -> [String] {
-        ForwardLogic.plan(ms, note: note, named: named, timeline: t).map { switch $0 { case let .text(s): return s; case let .picture(full, _): return "图 " + (full as NSString).lastPathComponent } }
+    private func plan(_ ms: [ChatMessage], note: String = "", named: Bool = true, way: ForwardLogic.Way = .merged) -> [String] {
+        ForwardLogic.plan(ms, note: note, named: named, way: way, timeline: t).map { switch $0 { case let .text(s): return s; case let .picture(full, _): return "图 " + (full as NSString).lastPathComponent } }
+    }
+    private func relay(_ title: String, _ items: [(String, [String: Any])], abstracts: [String] = []) -> [String: Any] {
+        ["MsgType": "TIMRelayElem", "MsgContent": ["Title": title, "MsgNum": items.count, "AbstractList": abstracts, "MsgList": items.map { ["From_AccountNick": $0.0, "MsgTimeStamp": 1_798_207_000, "MsgBody": [$0.1]] as [String: Any] }] as [String: Any]]
+    }
+    @Test func 合并合成一条_逐条一条一条() {
+        let ms = [message(1, [text("第一句")], at: 1_798_207_380), message(2, [text("看图"), pic("a")], at: 1_798_207_440), message(3, [pic("b")], at: 1_798_207_500)]
+        #expect(plan(ms, note: "附言") == ["附言\n\n转发 3 条消息\n甲 2026-12-25 14:03\n第一句\n\n甲 2026-12-25 14:04\n看图\n[图片 1]\n\n甲 2026-12-25 14:05\n[图片 2]", "图 a_40x30.png", "图 b_40x30.png"])
+        #expect(plan(ms, note: "附言", way: .each) == ["附言", "转发自 甲：\n第一句", "转发自 甲：\n看图", "图 a_40x30.png", "转发自 甲：", "图 b_40x30.png"])
+        #expect(plan(ms, named: false, way: .each) == ["第一句", "看图", "图 a_40x30.png", "图 b_40x30.png"])
+        #expect(ForwardSheet.sum(ForwardLogic.plan(ms, way: .merged), .merged) == "合在一起发，每个会话收到 1 条文字、2 张图片")
+    }
+    @Test func 合并太长按消息拆开_不丢字() {
+        let ms = (1...6).map { message($0, [text(String(repeating: "\($0)", count: 300))], at: 1_798_207_380 + $0) }, out = plan(ms)
+        #expect(out.count == 2 && out.allSatisfy { $0.unicodeScalars.count <= 1000 })
+        for n in 1...6 { #expect(out.contains { $0.contains(String(repeating: "\(n)", count: 300)) }) }
+    }
+    @Test func 别人的合并转发展开成里面的字和图() {
+        let m = message(1, [relay("群聊的聊天记录", [("乙", text("外层")), ("丁", relay("更早的", [("丙", text("里层")), ("戊", pic("c"))]))])])
+        #expect(plan([m], named: false) == ["[群聊的聊天记录]\n乙：外层\n丁：\n[更早的]\n丙：里层\n戊：[图片]", "图 c_40x30.png"] && !ForwardLogic.asWords([m]))
+        let bare = message(1, [relay("只有摘要", [], abstracts: ["甲: 一"])])
+        #expect(plan([bare], named: false) == ["[只有摘要]\n甲: 一"] && ForwardLogic.asWords([bare]))
     }
     @Test func 图片真的转图片_先后不变() {
         let ms = [message(1, [text("第一句")]), message(2, [text("看图"), pic("a")], at: 1_798_207_440), message(3, [text("第三句")], at: 1_798_207_500)]
-        #expect(plan(ms, note: "附言", named: false) == ["附言\n\n第一句\n\n看图", "图 a_40x30.png", "第三句"])
+        #expect(plan(ms, note: "附言", named: false) == ["附言\n\n第一句\n\n看图\n[图片]\n\n第三句", "图 a_40x30.png"])
+        #expect(plan(ms, named: false, way: .each) == ["第一句", "看图", "图 a_40x30.png", "第三句"])
         #expect(plan([message(1, [pic("a"), pic("b")])]) == ["转发自 甲：", "图 a_40x30.png", "图 b_40x30.png"])
         #expect(plan([message(1, [pic("a")])], named: false) == ["图 a_40x30.png"], "不写原发送人时只有图")
     }
@@ -135,7 +157,7 @@ private let zero = CGPoint.zero
         d.view = { _ in AnyView(Color.gray.frame(height: 50)) }; d.dock = dock; dock.go = { [weak d] in d?.go(to: $0) }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.borderless], backing: .buffered, defer: false); w.isReleasedWhenClosed = false
         d.scroll.frame = w.contentView!.bounds; w.contentView!.addSubview(d.scroll); w.contentView!.layoutSubtreeIfNeeded()
-        let ms = (1...40).map { message($0, [text("x")]) }, rows = ms.map { Row.message($0, mine: false, joined: false, time: "", atMe: false) } + ["a", "b"].map { .outgoing(out($0, .failed("x")), joined: false, time: "") }
+        let ms = (1...40).map { message($0, [text("x")]) }, rows = ms.map { Row.message($0, mine: false, joined: false, time: "") } + ["a", "b"].map { .outgoing(out($0, .failed("x")), joined: false, time: "") }
         dock.sync(app.store, chat, messages: ms, line: nil, hidden: [], failed: ["oa", "ob"]); d.update(rows, toEnd: 0)
         try await Task.sleep(for: .milliseconds(60)); #expect(!dock.failedAway, "就在眼前")
         d.scroll.contentView.scroll(to: .zero); d.scroll.reflectScrolledClipView(d.scroll.contentView); await until { dock.failedAway }; #expect(dock.failedAway)
@@ -189,7 +211,7 @@ private let zero = CGPoint.zero
         let long = "今天下班前给我们就行，活动 14:00 开始，活动页在群里，记得看一下活动说明"
         func yellow(_ s: String, now: Bool) async -> (count: Int, height: CGFloat) {
             c.find(Finding(chat: "c", key: "活动", seq: now ? 7 : nil))
-            let h = NSHostingView(rootView: RowView(row: .message(message(7, [text(s)]), mine: false, joined: false, time: "12:30", atMe: false), chat: "c").environment(app).frame(width: 380).environment(\.colorScheme, .light)), size = h.fittingSize
+            let h = NSHostingView(rootView: RowView(row: .message(message(7, [text(s)]), mine: false, joined: false, time: "12:30"), chat: "c").environment(app).frame(width: 380).environment(\.colorScheme, .light)), size = h.fittingSize
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false); w.isReleasedWhenClosed = false; w.contentView = h; h.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(60))
             let r = h.bitmapImageRepForCachingDisplay(in: h.bounds)!; h.cacheDisplay(in: h.bounds, to: r); var n = 0
             for x in stride(from: 0, to: r.pixelsWide, by: 2) { for y in stride(from: 0, to: r.pixelsHigh, by: 2) { if let k = r.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), k.redComponent > 0.9, k.redComponent - k.blueComponent > (now ? 0.4 : 0.2) { n += 1 } } }
@@ -198,7 +220,7 @@ private let zero = CGPoint.zero
         let a = await yellow(long, now: false), b = await yellow(long, now: true), none = await yellow("一句没有的话，也写得很长很长，长到要折成两行才放得下，这样才好比高度", now: false)
         #expect(a.count > 100 && b.count > 100 && none.count == 0, "\(a) \(b) \(none)")
         c.find(nil); #expect(c.finding?.on == false); for _ in 0..<50 where c.finding != nil { try await Task.sleep(for: .milliseconds(20)) }; #expect(c.finding == nil)
-        let plain = NSHostingView(rootView: RowView(row: .message(message(7, [text(long)]), mine: false, joined: false, time: "12:30", atMe: false), chat: "c").environment(app).frame(width: 380)).fittingSize.height
+        let plain = NSHostingView(rootView: RowView(row: .message(message(7, [text(long)]), mine: false, joined: false, time: "12:30"), chat: "c").environment(app).frame(width: 380)).fittingSize.height
         #expect(plain == a.height && plain == b.height)
         // 正淡着又开了：接着标
         c.find(Finding(chat: "c", key: "活动", seq: nil)); c.find(nil); c.find(Finding(chat: "c", key: "群", seq: nil)); try await Task.sleep(for: .milliseconds(320)); #expect(c.finding?.key == "群" && c.finding?.on == true)

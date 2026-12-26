@@ -266,7 +266,7 @@ struct Stamp: View {
             }
             var last = 0
             for r in rows {
-                if case let .message(m, _, _, _, _) = r { last = m.seq } else if case let .folded(_, ms, _) = r, last > 0 { for m in ms { stand[m.seq] = last } }
+                if case let .message(m, _, _, _) = r { last = m.seq } else if case let .folded(_, ms, _) = r, last > 0 { for m in ms { stand[m.seq] = last } }
             }
         }
     }

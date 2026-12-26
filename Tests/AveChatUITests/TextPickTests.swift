@@ -40,9 +40,9 @@ private let family = "👨‍👩‍👧‍👦"
         #expect((p as NSString).substring(with: PickLogic.span(p, .line, from: PickLogic.line(p, at: 5), to: spot(9))) == "第二段\n第三段", "三击再拖按段扩")
     }
     @Test func 画出来的字对回原文_垫的不算() {
-        let s = "@我 看 \(evm)。", t = PickText(s, RichText.tokens(s, me: ["我"]))
-        #expect(t.shown == "\u{202F}@我\u{202F} 看 \u{202F}\(evm)\u{202F}。")
-        #expect(t.original(0) == 0 && t.original(1) == 0 && t.original(3) == 2 && t.original(4) == 2)
+        let s = "@我 看 \(evm)。", t = PickText(s, RichText.tokens(s))
+        #expect(t.shown == "@我 看 \u{202F}\(evm)\u{202F}。")
+        #expect(t.original(0) == 0 && t.original(1) == 1 && t.original(5) == 5 && t.original(6) == 5)
         #expect(t.original((t.shown as NSString).length) == (s as NSString).length && t.original(9999) == (s as NSString).length)
         for (r, k) in zip(t.ranges, t.tokens) { #expect((s as NSString).substring(with: r) == k.string) }
     }
@@ -89,7 +89,7 @@ private let family = "👨‍👩‍👧‍👦"
     private func message(_ n: Int, _ text: String, mine: Bool = false, more: [String] = []) -> Row {
         func part(_ t: String) -> String { let s = String(data: try! JSONEncoder().encode(t), encoding: .utf8)!; return #"{"MsgType":"TIMTextElem","MsgContent":{"Text":\#(s)}}"# }
         let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sender_nickname":"甲","sent_at":5,"body":[\#(([text] + more).map(part).joined(separator: ","))]}"#.utf8)))
-        return .message(m, mine: mine, joined: false, time: "12:0\(n % 10)", atMe: false)
+        return .message(m, mine: mine, joined: false, time: "12:0\(n % 10)")
     }
     private let long = "Demo 今晚八点直播，合约地址是 \(evm) 先核对再转，别点陌生人发的链接\n\n第二段\(family)家庭表情 cafe\u{301} 和 https://example.com/demo 都要能选，这一段写长一点让它自己折行"
 

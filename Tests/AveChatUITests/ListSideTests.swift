@@ -168,7 +168,7 @@ private func msg(_ seq: Int, _ from: String, _ body: [[String: Any]]?, at: Int =
     }
     @Test func 最近三十条_删掉的不画() {
         let l = (1...50).map { msg($0, $0 % 2 == 0 ? "a" : "me", [text("第 \($0) 条")]) }
-        func seqs(_ rows: [Row]) -> [Int] { rows.compactMap { if case let .message(m, _, _, _, _) = $0 { m.seq } else { nil } } }
+        func seqs(_ rows: [Row]) -> [Int] { rows.compactMap { if case let .message(m, _, _, _) = $0 { m.seq } else { nil } } }
         let r = ChatPeek.rows(l, hidden: [50], me: "me", read: nil); #expect(seqs(r) == Array(20...49))
     }
     @Test func 摆在列表右边不出窗口() {

@@ -9,7 +9,6 @@ struct PieceContext {
     /// 看大图时上面写的那行字
     var title = ""
     /// 这条消息 @ 了所有人
-    var atAll = false
     /// 画在合并转发的面板里：图片小一点
     var inPanel = false
     /// 外面已经是红包的红底
@@ -23,7 +22,7 @@ struct PieceContext {
 /// 几千条的群滚动时每一行都要现画，所以这里故意写得很平：最常见的「一段字」不绕任何中间层，
 /// 用不上的装饰（选中的底、置顶的标记、勾）不用就不挂
 struct MessageRow: View {
-    let m: ChatMessage, mine: Bool, joined: Bool, time: String, atMe: Bool, chat: String
+    let m: ChatMessage, mine: Bool, joined: Bool, time: String, chat: String
     var end = true
     @Environment(AppModel.self) private var app
     /// 这一行正选着字（或者正在问每个字画在哪）时才有，平时是空的
@@ -89,7 +88,7 @@ struct MessageRow: View {
     }
 
     private func media(_ i: Int) -> some View { MediaPiece(piece: m.pieces[i], ctx: ctx(i), stamp: i == m.pieces.count - 1 ? Stamp(time: time, mine: mine, onMedia: true) : nil) }
-    private func ctx(_ i: Int, red: Bool = false) -> PieceContext { PieceContext(chat: chat, mine: mine, title: "\(m.name) · \(time)", atAll: m.atAll, onRed: red, seq: m.seq, index: i) }
+    private func ctx(_ i: Int, red: Bool = false) -> PieceContext { PieceContext(chat: chat, mine: mine, title: "\(m.name) · \(time)", onRed: red, seq: m.seq, index: i) }
     private var showName: Bool { !mine && !joined }
     private var reactions: [(emoji: String, count: Int, mine: Bool)] { app.local.reactions(chat, m.seq) }
     private var name: String { app.name(of: m.senderID, fallback: m.name) }
@@ -148,26 +147,24 @@ struct MessageRow: View {
     }
     @ViewBuilder private func fill(_ shape: BubbleShape, red: Bool) -> some View {
         if red { shape.fill(LinearGradient(colors: [RowStyle.packet, RowStyle.packetDeep], startPoint: .top, endPoint: .bottom)) }
-        // 被 @ 到的消息：左边一道主色，外面一圈细线
-        else if atMe { shape.fill(Theme.other).overlay(alignment: .leading) { Theme.accent.frame(width: 3).clipShape(shape) }.overlay(shape.strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1)) }
         // 自己的：卡片底色里掺主色，换主色跟着变；和聊天背景颜色接近，所以多描一圈细边
         else if mine { shape.fill(RowStyle.mineFill).overlay(shape.strokeBorder(Theme.accent.opacity(0.4), lineWidth: 0.5)) }
         else { shape.fill(Theme.other) }
     }
     @ViewBuilder private func words(_ s: String, _ inline: Bool) -> some View {
         if let f = MenuCenter.shared.finding, f.chat == chat, case let hits = ChatSearch.ranges(s, keyword: f.key), !hits.isEmpty {
-            bare(s, inline).modifier(FoundSurface(text: s, hits: hits, now: f.seq == m.seq, on: f.on, atAll: m.atAll, room: inline ? Stamp.roomString(time, mine: mine) : nil))
+            bare(s, inline).modifier(FoundSurface(text: s, hits: hits, now: f.seq == m.seq, on: f.on, room: inline ? Stamp.roomString(time, mine: mine) : nil))
         } else { bare(s, inline) }
     }
     @ViewBuilder private func bare(_ s: String, _ inline: Bool) -> some View {
         // 绝大多数消息就是一段没有网址、没有 @ 的字：直接画，不绕别的
         if RichText.isPlain(s) { (inline ? Text(verbatim: s) + Stamp.room(time, mine: mine) : Text(verbatim: s)).richBody(true) }
-        else { RichTextView(text: s, atAll: m.atAll, trailing: inline ? Stamp.room(time, mine: mine) : nil, pickable: true) }
+        else { RichTextView(text: s, trailing: inline ? Stamp.room(time, mine: mine) : nil, pickable: true) }
     }
     @ViewBuilder private func piece(_ p: Piece, _ at: Int, _ inline: Bool, _ red: Bool) -> some View {
         switch p {
         case let .text(s):
-            if let pick { words(s, inline).modifier(PickSurface(mark: pick, block: at, text: s, atAll: m.atAll, mine: mine, room: inline ? Stamp.roomString(time, mine: mine) : nil)) }
+            if let pick { words(s, inline).modifier(PickSurface(mark: pick, block: at, text: s, mine: mine, room: inline ? Stamp.roomString(time, mine: mine) : nil)) }
             else { words(s, inline) }
         default: PieceView(piece: p, ctx: ctx(at, red: red), trailing: inline ? Stamp.room(time, mine: mine) : nil)
         }

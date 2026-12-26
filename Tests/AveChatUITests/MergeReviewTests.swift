@@ -8,13 +8,13 @@ import Testing
 
 /// 高度写在 time 里：「h40」就是 40 点高
 private func row(_ n: Int, _ h: Int = 60) -> Row {
-    .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8))), mine: false, joined: false, time: "h\(h)", atMe: false)
+    .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8))), mine: false, joined: false, time: "h\(h)")
 }
 private final class Clock { var t: CFTimeInterval = 1000 }
 @MainActor private func make(_ r: [Row]) -> (MessageTableDriver, NSWindow, Clock) {
     Motion.forced = false
     let d = MessageTableDriver(), k = Clock(); d.clock = { k.t }
-    d.view = { r in if case let .message(_, _, _, t, _) = r { return AnyView(Color.gray.frame(height: CGFloat(Int(t.dropFirst()) ?? 60))) }; return AnyView(Color.gray.frame(height: 30)) }
+    d.view = { r in if case let .message(_, _, _, t) = r { return AnyView(Color.gray.frame(height: CGFloat(Int(t.dropFirst()) ?? 60))) }; return AnyView(Color.gray.frame(height: 30)) }
     let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
     w.isReleasedWhenClosed = false; w.contentView!.wantsLayer = true; d.scroll.frame = w.contentView!.bounds; w.contentView!.addSubview(d.scroll); w.contentView!.layoutSubtreeIfNeeded()
     d.update(r, toEnd: 0); w.contentView!.layoutSubtreeIfNeeded(); d.table.layoutSubtreeIfNeeded(); k.t += 5

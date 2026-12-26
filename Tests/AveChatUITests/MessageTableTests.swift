@@ -10,12 +10,12 @@ import Testing
         r.map { n in
             let text = String(repeating: "示例文字", count: 1 + n * 7 % 40)
             let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"\#(text)"}]}"#.utf8)))
-            return .message(m, mine: false, joined: false, time: text, atMe: false)
+            return .message(m, mine: false, joined: false, time: text)
         }
     }
     private func make(_ r: [Row]) -> (MessageTableDriver, NSWindow) {
         let d = MessageTableDriver()
-        d.view = { r in if case let .message(_, _, _, t, _) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
+        d.view = { r in if case let .message(_, _, _, t) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false; w.contentView = d.scroll; w.layoutIfNeeded(); d.update(r, toEnd: 0); return (d, w)
     }
@@ -78,7 +78,7 @@ import Testing
     @Test func 还没量出宽度时的跳转留着_量出来再跳() {
         // 表格刚建出来（还没放进窗口）就带着跳转：以前这一次被白白记掉，随后滚到最底
         let d = MessageTableDriver()
-        d.view = { r in if case let .message(_, _, _, t, _) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
+        d.view = { r in if case let .message(_, _, _, t) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
         d.update(rows(1...80), toEnd: 0); d.jump(to: "m20", tick: 1)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false; w.contentView = d.scroll; w.layoutIfNeeded()
@@ -119,7 +119,7 @@ import Testing
     private func row(_ n: Int, _ text: String = "示例") -> Row {
         // 和上面一样把文字放在 time 里（这份假数据的正文解析不出文字），行的内容不同就靠它
         let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8)))
-        return .message(m, mine: false, joined: false, time: text, atMe: false)
+        return .message(m, mine: false, joined: false, time: text)
     }
     @Test func 内容宽度附带的数都一样才用() {
         RowHeightCache.clear(); defer { RowHeightCache.clear() }
@@ -148,7 +148,7 @@ import Testing
         var measured = 0
         func table() -> (MessageTableDriver, NSWindow) {
             let d = MessageTableDriver(); d.cacheKey = "chat"
-            d.view = { r in measured += 1; if case let .message(_, _, _, t, _) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
+            d.view = { r in measured += 1; if case let .message(_, _, _, t) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
             d.scroll.frame = w.contentView!.bounds; d.scroll.autoresizingMask = [.width, .height]; w.contentView!.addSubview(d.scroll)
             d.update((1...30).map { row($0, String(repeating: "字", count: 5 + $0 * 9 % 60)) }, toEnd: 0)
@@ -172,12 +172,12 @@ import Testing
     private func rows(_ n: Int, top: CGFloat = 60) -> [Row] {
         [ConversationLayout.gap(.top, top)] + (1...n).map { i in
             let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(i),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8)))
-            return .message(m, mine: false, joined: false, time: String(repeating: "字", count: 5 + i * 9 % 60), atMe: false)
+            return .message(m, mine: false, joined: false, time: String(repeating: "字", count: 5 + i * 9 % 60))
         } + [ConversationLayout.gap(.bottom, 58)]
     }
     private func window() -> NSWindow { NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.borderless], backing: .buffered, defer: false) }
     private func mount(_ d: MessageTableDriver, _ w: NSWindow) {
-        d.view = { r in if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }; if case let .message(_, _, _, t, _) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
+        d.view = { r in if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }; if case let .message(_, _, _, t) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
         d.scroll.frame = w.contentView!.bounds; d.scroll.autoresizingMask = [.width, .height]; w.contentView!.addSubview(d.scroll); w.contentView!.layoutSubtreeIfNeeded()
     }
     @Test func 只有头尾留白变了不拆别的行() {

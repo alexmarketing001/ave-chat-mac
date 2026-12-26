@@ -33,7 +33,7 @@ private func message(_ seq: Int) -> ChatMessage {
         let app = AppModel(), at = CGPoint(x: 300, y: 200), m = message(7)
         let others: [Row] = [.day(key: 1, label: "今天"), .unread, .tip(seq: 3, text: "撤回了一条消息", time: ""), .folded(seq: 4, messages: [m], time: "")]
         for r in others { MenuActions.open(r, at, "g1", app); #expect(app.ui.menu == nil, "\(r.id)") }
-        MenuActions.open(.message(m, mine: true, joined: false, time: "", atMe: false), at, "g1", app)
+        MenuActions.open(.message(m, mine: true, joined: false, time: ""), at, "g1", app)
         #expect(app.ui.menu == MenuTarget(chat: "g1", message: m, mine: true, point: at))
         // 没发成的、正在发的也能右键（重发、复制、删除）
         MenuActions.open(.outgoing(Outgoing(id: "a", text: "在发", quote: nil, state: .sending, at: Date(), after: 0), joined: false, time: ""), at, "g1", app)

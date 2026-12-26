@@ -8,7 +8,7 @@ private final class Clock { var t: CFTimeInterval = 5000 }
 private func said(_ n: Int, _ s: String = "示例的一句话", from: String = "b", at: Int = 5) -> ChatMessage {
     ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"\#(from)","sender_nickname":"甲","sent_at":\#(at),"body":[{"MsgType":"TIMTextElem","MsgContent":{"Text":"\#(s)"}}]}"#.utf8)))
 }
-func row(_ n: Int, _ s: String = "示例的一句话", mine: Bool = false, joined: Bool = false, from: String = "b") -> Row { .message(said(n, s, from: from), mine: mine, joined: joined, time: "12:00", atMe: false) }
+func row(_ n: Int, _ s: String = "示例的一句话", mine: Bool = false, joined: Bool = false, from: String = "b") -> Row { .message(said(n, s, from: from), mine: mine, joined: joined, time: "12:00") }
 
 /// 一张真的消息列表，底下有一个真的输入框。窗口从头到尾不露出来
 @MainActor final class Stand {

@@ -107,7 +107,7 @@ struct SwipeLeft {
         guard root.hitTest(root.convert(at, from: nil))?.isDescendant(of: d.table) == true else { return false }
         aimed = Self.target(d.row(under: at)?.0); return aimed != nil
     }
-    static func target(_ r: Row?) -> ChatMessage? { if case let .message(m, _, _, _, _)? = r, !m.recalled, !m.isTip, !m.hidden { return m }; return nil }
+    static func target(_ r: Row?) -> ChatMessage? { if case let .message(m, _, _, _)? = r, !m.recalled, !m.isTip, !m.hidden { return m }; return nil }
 
     // ---- 跟手 ----
     private var index: Int? { row.flatMap { id in d.rows.lastIndex { $0.id == id } } }

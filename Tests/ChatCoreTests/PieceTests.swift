@@ -222,7 +222,7 @@ private func message(_ seq: Int, _ from: String, _ body: String?, at: Int, quote
     @Test func 折叠以后行编号不重复下一条另起一组() {
         let r = rows([message(1, "a", spam, at: b), message(2, "a", spam, at: b + 1), message(3, "a", spam, at: b + 2), message(4, "a", "接着说", at: b + 3)])
         #expect(Set(r.map(\.id)).count == r.count)
-        guard case let .message(_, _, joined, _, _) = r[3] else { Issue.record("该是消息"); return }
+        guard case let .message(_, _, joined, _) = r[3] else { Issue.record("该是消息"); return }
         #expect(!joined, "中间隔着折叠行，不和上面连成一组")
     }
     @Test func 一组的最后一条才带尾巴() {

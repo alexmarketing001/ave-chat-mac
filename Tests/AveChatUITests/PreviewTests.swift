@@ -284,7 +284,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         #expect(base != shape { $0.change24h = 1; $0.marketCap = 5e6 }, "少了买卖比例条")
         #expect(base != shape { $0.change24h = 1; $0.marketCap = 5e6; $0.buys24h = 1; $0.sells24h = 2; $0.intro = "简介" })
         #expect(base != shape { $0.change24h = 1; $0.marketCap = 5e6; $0.buys24h = 1; $0.sells24h = 2; $0.honeypot = true })
-        #expect(shape { _ in } != shape { $0.riskKnown = true }, "「风险没查到」那一行有没有")
+        #expect(shape { _ in } != shape { $0.riskKnown = true } && shape { _ in } != shape { $0.sellTest = .init(ok: 0, bad: 9) }, "风险那一行有没有")
         #expect(shape { $0.riskKnown = true; $0.marketCap = 1 } == shape { $0.riskKnown = true; $0.marketCap = 1; $0.capIsFDV = true })
         var a = PostInfo(url: URL(string: "https://x.com/d/status/1")!); a.text = "一"; a.likes = 1; var b = a; b.likes = 99
         #expect(PreviewStore.shape(.post(a)) == PreviewStore.shape(.post(b))); b.images = [PreviewImage(url: "x", width: 2, height: 1)]
@@ -308,7 +308,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
                 #expect(s.height == bare && s.width == 318, "\(n)")
             }
         }
-        #expect(height(PreviewSamples.make("norisk")!) > height(PreviewSamples.make("token")!) + 20 && height(PreviewSamples.make("fdv")!) == height(PreviewSamples.make("token")!))
+        #expect(height(PreviewSamples.make("token")!) > height(PreviewSamples.make("norisk")!) + 15 && height(PreviewSamples.make("fdv")!) == height(PreviewSamples.make("token")!))
         // 卡片不能被里面的字撑宽：数字再长也一样
         func width(_ p: LinkPreview) -> CGFloat { NSHostingController(rootView: PreviewCard(preview: p).environment(app).frame(maxWidth: 318)).sizeThatFits(in: CGSize(width: 318, height: CGFloat.greatestFiniteMagnitude)).width }
         for n in PreviewSamples.names { #expect(width(PreviewSamples.make(n)!) == 318, "\(n)") }
@@ -353,11 +353,22 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         #expect(TokenPreview.short(evm) == "0x0000…00d3" && TokenPreview.short("0xabc") == "0xabc")
         #expect(TokenPreview.chain("bsc") == "BSC" && TokenPreview.chain("newone") == "NEWONE" && TokenPreview.amm("uniswapv2") == "Uniswap V2" && TokenPreview.amm("别的") == "别的")
     }
+    @Test func 模拟卖出的结果() {
+        func t(_ ok: Int, _ bad: Int, _ f: (inout TokenInfo) -> Void = { _ in }) -> TokenInfo { info { $0.sellTest = .init(ok: ok, bad: bad); f(&$0) } }
+        #expect(TokenPreview.fine(t(721, 0) { $0.buyTax = 3; $0.sellTax = 3 }) == "模拟卖出正常 · 买入税 3% · 卖出税 3%")
+        #expect(TokenPreview.fine(t(5224, 17) { $0.buyTax = 0; $0.sellTax = 0 }) == "模拟卖出正常 · 买卖都不收税" && TokenPreview.fine(t(30, 0)) == "模拟卖出正常")
+        #expect(TokenPreview.fine(info { $0.riskKnown = true }) == "没查出貔貅")
+        #expect(TokenPreview.fine(t(5, 0)) == nil && TokenPreview.warning(t(5, 0)) == nil && TokenPreview.warning(t(0, 3)) == nil, "人太少，说明不了问题")
+        #expect(TokenPreview.fine(t(60, 40)) == nil && TokenPreview.warning(t(60, 40)) == nil, "有成有败，两边都不说")
+        #expect(TokenPreview.warning(t(2, 5)) == .init(text: "可能卖不掉：模拟 7 人卖出，5 人失败", severe: true) && TokenPreview.stuck(t(2, 5)))
+        #expect(TokenPreview.fine(t(300, 0) { $0.honeypot = true }) == nil && TokenPreview.warning(t(300, 0) { $0.honeypot = true })?.text.hasPrefix("貔貅") == true, "接口明确说是貔貅，以它为准")
+        #expect(TokenPreview.fine(t(300, 0) { $0.sellTax = 25 }) == nil, "税很高时只说税，不说正常")
+    }
     @Test func 缺的不写_提醒() {
         #expect(TokenPreview.cells(info()).isEmpty && !TokenPreview.hasTrades(info()) && !TokenPreview.hasTrades(info { $0.buys24h = 3 }), "只有一边不画比例")
         #expect(TokenPreview.cells(info { $0.marketCap = 0; $0.liquidity = 5; $0.holders = 0 }).map(\.label) == ["流动性"])
-        #expect(TokenPreview.unchecked(info()) && !TokenPreview.unchecked(info { $0.riskKnown = true }) && !TokenPreview.unchecked(info { $0.honeypot = true }), "已经查出是貔貅的不用再说没查到")
-        #expect(!TokenPreview.uncheckedNote.severe && TokenPreview.warning(info { $0.sellTax = 25 })?.text == "税很高：卖出税 25%", "没查清但有税的数：照常写")
+        #expect(TokenPreview.fine(info()) == nil && TokenPreview.warning(info()) == nil, "没查到就什么都不写")
+        #expect(TokenPreview.warning(info { $0.sellTax = 25 })?.text == "税很高：卖出税 25%", "没查清但有税的数：照常写")
         let fdv = TokenPreview.cells(info { $0.marketCap = 5; $0.capIsFDV = true })
         #expect(fdv.map(\.label) == ["FDV"] && fdv[0].help.contains("完全稀释估值") && fdv[0].help.contains("流通市值没取到"))
         #expect(TokenPreview.warning(info { $0.buyTax = 3; $0.sellTax = 9.9 }) == nil)
@@ -377,7 +388,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         let app = app()
         for s in ["看 \(evm) 对吗", "https://example.com/a", "https://example.com/a " + String(repeating: "很长的一段话", count: 20)] {
             let sent = Row.outgoing(Outgoing(id: "a", text: s, state: .sent, at: Date(), after: 0), joined: false, time: "12:30")
-            let back = Row.message(says(s), mine: true, joined: false, time: "12:30", atMe: false)
+            let back = Row.message(says(s), mine: true, joined: false, time: "12:30")
             app.previews.reset(DemoPreviews())
             let before = (height(RowView(row: sent, chat: "c").environment(app)), height(RowView(row: back, chat: "c").environment(app)))
             #expect(before.0 == before.1)
@@ -389,7 +400,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         }
     }
     @Test func 多选不改高度_关掉就收起() {
-        let app = app(), r = Row.message(says("看 \(evm)"), mine: false, joined: false, time: "12:30", atMe: false)
+        let app = app(), r = Row.message(says("看 \(evm)"), mine: false, joined: false, time: "12:30")
         func h() -> CGFloat { height(RowView(row: r, chat: "c").environment(app)) }
         let bare = h(); app.previews.stage(coin, PreviewSamples.make("token")!)
         let full = h(); #expect(full > bare + 100)
@@ -403,12 +414,12 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         d.view = { AnyView(RowView(row: $0, chat: "c").environment(app)) }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false; w.contentView = d.scroll; w.layoutIfNeeded()
-        let push = { d.update(rows, toEnd: 0, extra: { r in if case let .message(m, _, _, _, _) = r { return app.previews.layout(PreviewPick.targets(m)) }; return 0 }); w.layoutIfNeeded() }
+        let push = { d.update(rows, toEnd: 0, extra: { r in if case let .message(m, _, _, _) = r { return app.previews.layout(PreviewPick.targets(m)) }; return 0 }); w.layoutIfNeeded() }
         push(); return (d, w, push)
     }
     private func y(_ d: MessageTableDriver, _ i: Int) -> CGFloat { d.table.rect(ofRow: i).minY - d.scroll.contentView.bounds.minY }
     private func end(_ d: MessageTableDriver) -> CGFloat { d.table.rect(ofRow: d.rows.count - 1).maxY + MessageTableDriver.foot - d.scroll.contentView.bounds.maxY }
-    private func rows(_ marked: Int...) -> [Row] { (1...40).map { n in .message(says(marked.contains(n) ? "第 \(n) 条 \(evm)" : "第 \(n) 条普通的字", seq: n), mine: n % 3 == 0, joined: false, time: "12:30", atMe: false) } }
+    private func rows(_ marked: Int...) -> [Row] { (1...40).map { n in .message(says(marked.contains(n) ? "第 \(n) 条 \(evm)" : "第 \(n) 条普通的字", seq: n), mine: n % 3 == 0, joined: false, time: "12:30") } }
 
     @Test func 贴着底时卡片来了仍然贴底_换一张也重新量() {
         let app = app(), (d, w, push) = table(app, rows(10, 40))
@@ -473,7 +484,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
         moved("回到最新") { d, _ in d.update(d.rows, toEnd: 1); #expect(d.aimedAt == nil) }
         let (_, d, w, _) = jumped(); #expect(d.aimedAt == "m20")
         d.jumpCleared(); #expect(d.aimedAt == "m20", "外面两秒后清掉跳转，不影响守着它")
-        d.update(d.rows + [.message(says("别人说的", seq: 41), mine: false, joined: false, time: "12:30", atMe: false)], toEnd: 0); #expect(d.aimedAt == "m20")
+        d.update(d.rows + [.message(says("别人说的", seq: 41), mine: false, joined: false, time: "12:30")], toEnd: 0); #expect(d.aimedAt == "m20")
         d.update(d.rows + [.outgoing(Outgoing(id: "a", text: "我说的", state: .sending, at: Date(), after: 41), joined: false, time: "12:30")], toEnd: 0); #expect(d.aimedAt == nil, "自己发了一条")
         _ = w
     }
@@ -498,7 +509,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
     }
     @Test func 钱包地址查完不是代币_换成链接的卡片_两种行一样高() {
         let app = app(), s = "\(evm) 看 https://example.com/a", web = PreviewTarget.page(URL(string: "https://example.com/a")!)
-        let sent = Row.outgoing(Outgoing(id: "a", text: s, state: .sent, at: Date(), after: 0), joined: false, time: "12:30"), back = Row.message(says(s), mine: true, joined: false, time: "12:30", atMe: false)
+        let sent = Row.outgoing(Outgoing(id: "a", text: s, state: .sent, at: Date(), after: 0), joined: false, time: "12:30"), back = Row.message(says(s), mine: true, joined: false, time: "12:30")
         func h(_ r: Row) -> CGFloat { height(RowView(row: r, chat: "c").environment(app)) }
         app.previews.reset(DemoPreviews()); let bare = h(back)
         app.previews.stage(web, PreviewSamples.make("page")!); #expect(h(back) == bare && h(sent) == bare, "还不知道是不是代币：先不出")
@@ -506,7 +517,7 @@ private final class FakeSource: PreviewSource, @unchecked Sendable {
     }
     @Test func 只有看得见的行才去要() async {
         let s = FakeSource { _, _ in .nothing }, app = app(); app.previews.reset(s)
-        let all: [Row] = (0..<60).map { n in .message(says("第 \(n) 条 https://example.com/\(n)", seq: n + 1), mine: false, joined: false, time: "12:30", atMe: false) }
+        let all: [Row] = (0..<60).map { n in .message(says("第 \(n) 条 https://example.com/\(n)", seq: n + 1), mine: false, joined: false, time: "12:30") }
         let (d, w, _) = table(app, all)
         w.displayIfNeeded(); await until { s.asked.count > 0 }; try? await Task.sleep(for: .milliseconds(200))
         // 60 行每一行都量过高度；去要的只有屏幕上那十几行（表格会多备几行）

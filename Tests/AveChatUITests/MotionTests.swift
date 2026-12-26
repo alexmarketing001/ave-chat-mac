@@ -6,7 +6,7 @@ import Testing
 
 private func said(_ n: Int, _ text: String = "示例", mine: Bool = false) -> Row {
     let m = ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(n),"sender_user_id":"\#(mine ? "me" : "b")","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8)))
-    return .message(m, mine: mine, joined: false, time: text, atMe: false)
+    return .message(m, mine: mine, joined: false, time: text)
 }
 private func sending(_ id: String, seq: Int? = nil, state: Outgoing.State = .sending) -> Row {
     var o = Outgoing(id: id, text: "示例", quote: nil, state: state, at: Date(timeIntervalSince1970: 5), after: 0); o.seq = seq
@@ -63,7 +63,7 @@ private func framed(_ r: [Row], top: CGFloat = 44, bottom: CGFloat = 54) -> [Row
         let d = MessageTableDriver(), k = Clock(); d.clock = { k.t }
         d.view = { r in
             if let h = ConversationLayout.gapHeight(r) { return AnyView(Color.clear.frame(height: h)) }
-            if case let .message(_, _, _, t, _) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }
+            if case let .message(_, _, _, t) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }
             return AnyView(Text("示例").font(.system(size: 14)).padding(8))
         }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)

@@ -399,11 +399,11 @@ private func chat(_ id: String, at: Int, direct: Bool = false) -> ChatGroup {
     private func rows(_ n: Int) -> [Row] {
         (1...n).map { i in
             let text = String(repeating: "示例文字", count: 1 + i * 7 % 40)
-            return .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(i),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8))), mine: false, joined: false, time: text, atMe: false)
+            return .message(ChatMessage(try! JSONValue(data: Data(#"{"msg_seq":\#(i),"sender_user_id":"b","sent_at":5,"body":[{"type":"text","text":"x"}]}"#.utf8))), mine: false, joined: false, time: text)
         }
     }
     private func driver(_ n: Int) -> MessageTableDriver {
-        let d = MessageTableDriver(); d.view = { r in if case let .message(_, _, _, t, _) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
+        let d = MessageTableDriver(); d.view = { r in if case let .message(_, _, _, t) = r { return AnyView(Text(t).font(.system(size: 14)).padding(8)) }; return AnyView(EmptyView()) }
         d.update(rows(n), toEnd: 0); return d
     }
     private func heights(_ d: MessageTableDriver) -> [CGFloat] { (0..<d.rows.count).map { d.table.rect(ofRow: $0).height } }
