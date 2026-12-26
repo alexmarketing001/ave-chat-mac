@@ -2,26 +2,10 @@ import SwiftUI
 import AppKit
 import ChatCore
 
-/// 各页共用的小部件。样子统一在这里改
+/// 各页共用的小部件。样子统一在这里改；玻璃、图标按钮、带字的按钮、分段切换在 Glass.swift
 extension View {
-    /// 浮在聊天背景上的半透明底（顶栏、输入框、菜单、标签栏都用它）
-    func glass<S: InsettableShape>(_ shape: S, shadow: Bool = true) -> some View {
-        background(.regularMaterial, in: shape).overlay(shape.strokeBorder(Theme.line2.opacity(0.7), lineWidth: 0.5).allowsHitTesting(false)).shadow(color: .black.opacity(shadow ? 0.10 : 0), radius: 10, y: 3)
-    }
     /// 设置页、资料页里一组一组的白卡
-    func card() -> some View { background(Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line, lineWidth: 0.5)) }
-}
-
-/// 圆形图标按钮
-struct IconButton: View {
-    let icon: String, help: String
-    var size: CGFloat = 32, active = false
-    let action: () -> Void
-    @State private var hover = false
-    var body: some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: size * 0.47, weight: .medium)).foregroundStyle(active ? Theme.accent : Theme.text2).frame(width: size, height: size).background(hover ? Theme.hover : .clear, in: .circle).contentShape(.circle) }
-            .buttonStyle(.plain).onHover { hover = $0 }.help(help).accessibilityLabel(help)
-    }
+    func card(_ radius: CGFloat = 14) -> some View { background(Theme.card, in: .rect(cornerRadius: radius)).overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.line, lineWidth: 0.5)) }
 }
 
 /// 小标签：「仅本机」「演示」「群主」这些
@@ -34,12 +18,25 @@ struct Tag: View {
     static func role(_ r: String) -> Tag? { r == "Owner" ? Tag(text: "群主", tone: Theme.warn, fill: Theme.warnSoft) : r == "Admin" ? Tag(text: "管理员", tone: Theme.accentInk, fill: Theme.accentSoft) : nil }
 }
 
+extension View {
+    /// 浮在会话列表上面的小块（撤销条、断线圆钮）：玻璃里垫半层底色，后面的头像、字滚过去时上面的字还看得清
+    @ViewBuilder func floorPlate<S: InsettableShape>(_ shape: S) -> some View {
+        if GlassLook.native { glass(shape, tint: Theme.card.opacity(0.5), rim: true).glassFollowsLook() } else { glass(shape, rim: true) }
+    }
+    /// 角标里的数变了：一位一位滚过去，框跟着变宽变窄
+    func rolls(_ n: Int) -> some View {
+        contentTransition(Motion.reduced ? .opacity : .numericText(value: Double(min(n, 100)))).animation(Motion.reduced ? .easeOut(duration: Motion.Time.fade) : .spring(duration: 0.4, bounce: 0), value: min(n, 100))
+    }
+    /// 角标出来、没了：从一半大小长出来，缩回一半再没
+    @MainActor func badgePops() -> some View { transition(.asymmetric(insertion: Motion.appear(.scale(scale: Motion.scale(0.5))), removal: Motion.appear(.scale(scale: Motion.scale(0.5))).animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : 0.2)))) }
+}
+
 /// 未读数
 struct Badge: View {
     let count: Int
     var muted = false, onAccent = false
     var body: some View {
-        Text(count > 99 ? "99+" : "\(count)").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(onAccent ? Theme.accentSolid : .white)
+        Text(count > 99 ? "99+" : "\(count)").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(onAccent ? Theme.accentSolid : .white).rolls(count)
             .padding(.horizontal, 5.5).frame(minWidth: 19, minHeight: 19).background(onAccent ? .white : muted ? Theme.faint : Theme.accentSolid, in: .capsule).accessibilityLabel("\(count) 条未读")
     }
 }

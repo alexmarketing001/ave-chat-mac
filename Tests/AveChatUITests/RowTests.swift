@@ -298,12 +298,10 @@ private func wav(seconds: Double = 0.6, rate: Int = 8000) -> Data {
         let body = Color.red.frame(width: 120, height: 21)
         let bare = height(RowAlign(trailing: false, inset: 42) { body }), with = height(RowAlign(trailing: false, inset: 42) { body; Color.blue.frame(width: 34, height: 34) })
         #expect(bare == 21 && with == 21, "头像比气泡高也不撑高这一行")
-        #expect(height(RowAlign(trailing: false, lead: 30, inset: 42) { body }) == 21 && height(RowAlign(trailing: true) { body }) == 21)
+        #expect(height(RowAlign(trailing: false) { body }) == 21 && height(RowAlign(trailing: true) { body }) == 21)
     }
-    @Test func 进出多选文字不重新折行() {
-        // 气泡最宽只看整行多宽：左边多出一个勾（lead）不会让它变窄
+    @Test func 气泡最宽只看整行多宽() {
         let long = Text(String(repeating: "示例文字", count: 60)).font(.system(size: 14))
-        #expect(height(RowAlign(trailing: false, lead: 0, inset: 42) { long }) == height(RowAlign(trailing: false, lead: 30, inset: 42) { long }))
         #expect(height(RowAlign(trailing: false, inset: 42) { long }, width: 500) > height(RowAlign(trailing: false, inset: 42) { long }, width: 711), "窗口窄了才会多折几行")
     }
     @Test func 整行消息进出多选高度不变() {

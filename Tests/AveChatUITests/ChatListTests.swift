@@ -317,7 +317,8 @@ private typealias L = ChatListLogic
         s.query = "空投"; s.move(1, count: 3); s.offset = 240
         // 还是这个数据源（换页回来）：都留着
         s.adopt(a.store); #expect(s.query == "空投" && s.cursor == 1 && s.offset == 240)
-        // 换了一个（演示 ↔ 正式）：不把上一边的带过去
+        // 换了一个（演示 ↔ 正式）：不把上一边的带过去。列表比 adopt 先建出来，那一下也不能用上一边滚到的位置
+        #expect(s.start("all", a.store) == 240 && s.start("groups", a.store) == 0 && s.start("all", b.store) == 0)
         s.adopt(b.store); #expect(s.query == "" && s.cursor == 0 && s.offset == 0 && !s.searching)
     }
 }
@@ -369,5 +370,54 @@ private typealias L = ChatListLogic
             let x = H.titleX(total: 316, lead: 32, trail: 90, title: w, start: H.clear)
             #expect(x >= H.clear + 32 + H.gap && x + w <= 316 - H.side - 90 - H.gap + 0.01)
         }
+    }
+}
+
+/// 会话列表滚到一半，整页重建（换页回来、换主色）以后还在原处。玻璃、毛玻璃各走一遍（毛玻璃那遍由 scripts/test.sh 另起一个进程跑）：头是浮在列表上还是排在上面，要让开的高度不一样
+@MainActor @Suite(.serialized) struct 会话列表回到原处 {
+    private struct Shell: View { let app: AppModel, turn: Int; var body: some View { AppShell().id(turn).environment(app).environment(\.imageLoader, app.loader).frame(width: 920, height: 560).ignoresSafeArea() } }
+    private func scroll(_ v: NSView) -> NSScrollView? {
+        if let s = v as? NSScrollView, let d = s.documentView, abs(s.frame.width - AppShell.listWidth) < 1, d.frame.height > 300 { return s }
+        return v.subviews.lazy.compactMap { scroll($0) }.first
+    }
+    private func settle() async { for _ in 0..<16 { try? await Task.sleep(for: .milliseconds(25)) } }
+
+    @Test func 重建以后还在原处() async throws {
+        let old = !GlassLook.native
+        setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1)
+        let app = AppModel(), state = ChatListState.shared; await app.store.start(); defer { app.store.stop() }
+        state.offset = 0; state.offsetFolder = "all"; defer { state.offset = 0 }
+        let host = NSHostingView(rootView: Shell(app: app, turn: 0)), w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false; w.contentView = host; host.layoutSubtreeIfNeeded(); await settle()
+        // 头浮在列表上面时，停在最上面是负数：让开头的那一截
+        let top = try #require(scroll(host)).contentView.bounds.minY
+        #expect(old ? top == 0 : top < -80)
+        func at() -> CGFloat { (scroll(host)?.contentView.bounds.minY ?? -999) - top }
+        // 打开底下的一个会话：列表自己滚过去，那一行要停在头和标签栏中间
+        await app.store.open(try #require(app.store.groups.first { $0.name.contains("摸鱼") }).id); await settle()
+        let here = at(); #expect(here > 100 && abs(state.offset - here) < 1, "记下滚过去多少：\(here)、\(state.offset)")
+        for turn in 1...2 {
+            host.rootView = Shell(app: app, turn: turn); host.layoutSubtreeIfNeeded(); await settle()
+            #expect(abs(at() - here) < 1 && abs(state.offset - here) < 1, "第 \(turn) 次重建：\(at())、\(state.offset)")
+        }
+        app.ui.tab = .contacts; await settle(); app.ui.tab = .chats; await settle()
+        #expect(abs(at() - here) < 1, "换页回来：\(at())")
+        // 换了分组：从头看起
+        app.ui.folder = "groups"; await settle(); #expect(abs(at()) < 1 && state.offset < 1)
+    }
+
+    /// 分组栏换到上面（见 RailSlide）：标签排淡入，列表（头浮着时是滚动区里的内容）从原来的位置往下让
+    @Test func 分组换到上面时列表跟着让开_标签排淡入() async throws {
+        setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1)
+        let app = AppModel(), state = ChatListState.shared; await app.store.start(); defer { app.store.stop() }
+        state.offset = 0; state.offsetFolder = "all"; defer { state.offset = 0 }
+        let host = NSHostingView(rootView: Shell(app: app, turn: 0)), w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false; w.contentView = host; host.layoutSubtreeIfNeeded(); await settle()
+        func layers(_ l: CALayer) -> [CALayer] { [l] + (l.sublayers ?? []).flatMap(layers) }
+        func from(_ key: String) -> [(CGFloat, CGSize)] { host.layer.map(layers)?.compactMap { l in (l.animation(forKey: RailSlide.key + key) as? CABasicAnimation).map { ($0.fromValue as? CGFloat ?? -1, l.frame.size) } } ?? [] }
+        RailSlide.run(in: w) { app.settings.foldersOnTop = true }
+        let down = from(".y"); #expect(down.count == 1 && abs((down.first?.0 ?? 0) + 44) < 6, "\(down)")
+        #expect(from(".fade").contains { abs($0.1.height - 36) < 12 && $0.1.width > 250 }, "\(from(".fade"))")
+        #expect(from(".x").count > 3)
     }
 }

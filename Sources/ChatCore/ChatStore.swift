@@ -36,7 +36,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     public private(set) var phase: Phase = .checking
     public private(set) var groups: [ChatGroup] = []
     public private(set) var conversations: [String: Conversation] = [:]
-    public private(set) var selected: String?
+    public private(set) var selected: String? { didSet { if selected != oldValue { syncListDrafts(); draftBox?.flush() } } }
     public private(set) var me = ""
     public private(set) var myName = ""
     public private(set) var disconnected = false
@@ -46,6 +46,12 @@ public struct Person: Identifiable, Equatable, Sendable {
     public private(set) var readSeq: [String: Int] = [:] { didSet { for (id, n) in readSeq where oldValue[id] != n { keep(id) } } }
     /// 看到哪一条记在本机，重启后接着算（见 ReadBook）。空的 = 只放内存
     @ObservationIgnored public var readBook: ReadBook?
+    /// 没发出去的草稿记在本机，重启后还在（见 DraftBox）。空的 = 只放内存
+    @ObservationIgnored public var draftBox: DraftBox? { didSet { draftBox?.source = { [weak self] in self?.draftPage ?? ("", [:]) } } }
+    /// 每条草稿里 @ 过谁。名单由界面管（见 MentionBook），这里只跟着草稿一起记到本机、重启后还回去
+    @ObservationIgnored public var draftMentions: [String: DraftBox.Mentions] = [:] { didSet { draftBox?.touch() } }
+    /// 一条消息真的发出去了（服务器收下了）。发送成功的提示音听这个
+    @ObservationIgnored public var onSent: (() -> Void)?
     /// 没看过的 @：会话 → 序号，从早到晚（见 UnseenMentions）
     public internal(set) var mentions: [String: [Int]] = [:] { didSet { for id in Set(mentions.keys).union(oldValue.keys) where mentions[id] != oldValue[id] { keep(id) } } }
     @ObservationIgnored var book = UnseenMentions()
@@ -65,8 +71,30 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// 手动标为已读时到了第几条：那之前的，离开时不再记成没看到
     public private(set) var forgotten: [String: Int] = [:]
     public var search = ""
-    public var drafts: [String: String] = [:]
-    public var quotes: [String: Quote] = [:]
+    public var drafts: [String: String] = [:] { didSet { syncListDrafts(); draftBox?.touch() } }
+    /// 会话列表上显示的草稿：不含正开着的那个会话（那一行本来就不显示草稿）。列表读 drafts 的话，每敲一个字整列都要重算
+    public private(set) var listDrafts: [String: String] = [:]
+    private func syncListDrafts() { let x = drafts.filter { $0.key != selected && !$0.value.isEmpty }; if x != listDrafts { listDrafts = x } }
+    public var quotes: [String: Quote] = [:] { didSet { draftBox?.touch() } }
+    private var draftPage: (me: String, drafts: [String: DraftBox.Draft]) {
+        var all: [String: DraftBox.Draft] = [:]
+        for (id, t) in drafts where !t.isEmpty { all[id, default: .init()].text = t }
+        for (id, q) in quotes where !q.recalled { all[id, default: .init()].quote = .init(seq: q.seq, name: q.name, summary: q.summary) }
+        for (id, m) in draftMentions where !m.isEmpty && all[id]?.text.isEmpty == false { all[id]!.mentions = m }
+        return (me, all)
+    }
+    /// 上次没发出去的还给输入框。手里已经有的（登录过期前后重进）不动
+    private func restoreDrafts() {
+        draftBox?.belongs(to: me)
+        guard let old = draftBox?.drafts(me), !old.isEmpty else { return }
+        var texts = drafts, quoted = quotes, at = draftMentions
+        for (id, d) in old where texts[id]?.isEmpty != false && quoted[id] == nil {
+            if !d.text.isEmpty { texts[id] = d.text }
+            if let q = d.quote { quoted[id] = Quote(seq: q.seq, name: q.name, summary: q.summary) }
+            if let m = d.mentions { at[id] = m }
+        }
+        draftMentions = at; drafts = texts; quotes = quoted
+    }
     /// 一次性提示
     public var toast: String?
     /// 连正式站时默认只读。两个开关由设置页控制、由用户自己打开；本机演示数据不受限
@@ -93,8 +121,13 @@ public struct Person: Identifiable, Equatable, Sendable {
         guard let t = vault.load() else { phase = .loggedOut(nil); return }
         api.setToken(t); await enter()
     }
-    public func signedIn(token: String) async { vault.save(token); api.setToken(token); phase = .checking; await enter() }
-    public func signOut() async { await api.logout(); drop(reason: nil) }
+    public func signedIn(token: String) async { vault.save(token); api.setToken(token); draftBox?.belongs(to: ""); phase = .checking; await enter() }
+    public func signOut() async {
+        // 先记下是谁：等服务器回话的工夫里，轮询可能先收到「登录过期」把账号清掉，那时再问就不知道该删谁的草稿了。
+        // 停在「没有连上」那一页时这里是空的：由 DraftBox 照上次进来的那个账号删
+        let who = me
+        await api.logout(); draftBox?.forget(who); drop(reason: nil)
+    }
     /// 换数据源时停掉轮询（不动服务器上的会话）
     public func stop() { loops.forEach { $0.cancel() }; loops = []; warming?.cancel(); warming = nil }
 
@@ -111,7 +144,7 @@ public struct Person: Identifiable, Equatable, Sendable {
             guard p.connected else { phase = .notice(title: "群聊接口未接入", detail: "服务器配好群聊接口后，这里显示所在的群"); return }
             guard p.mapped else { phase = .notice(title: "你的账号还没有对应的 App 账号", detail: "请找管理员把后台账号和 App 账号对应起来"); return }
             recall(p)
-            apply(p); phase = .ready
+            apply(p); restoreDrafts(); phase = .ready
             startLoops()
             if let g = last.flatMap({ group($0) }) {
                 // 未读数要在选中之前算：选中以后就按「正在看」算成 0 了
@@ -137,12 +170,14 @@ public struct Person: Identifiable, Equatable, Sendable {
 
     /// 退出、过期、停用：会话和手里的消息都清掉
     private func drop(reason: String?) {
+        // 登录过期不是自己要退的：没写完的草稿先存好，再登录还在
+        draftBox?.flush()
         // 还在路上的结果是上一个账号的，回来了也不要
         // 账号先清：后面清掉的是手里的，不能当成「都看完了」记进本机
         me = ""; looking = nil; gap = [:]; told = [:]
         stop(); login += 1; loading = [:]; warmed = [:]; owed = nil; book = UnseenMentions(); mentions = [:]; listShown = nil; lineUsed = [:]; unseen = [:]; forgotten = [:]; away = nil
         vault.clear(); api.setToken(nil)
-        groups = []; conversations = [:]; selected = nil; myName = ""; drafts = [:]; quotes = [:]; readSeq = [:]; failures = 0; disconnected = false; search = ""; members = [:]; people = [:]
+        groups = []; conversations = [:]; selected = nil; myName = ""; drafts = [:]; quotes = [:]; draftMentions = [:]; readSeq = [:]; failures = 0; disconnected = false; search = ""; members = [:]; people = [:]
         phase = .loggedOut(reason)
     }
 
@@ -554,7 +589,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     // ---- 发送 ----
     public static let maxText = 1000
     /// 发当前群输入框里的内容
-    public func send(at: [String] = [], atAll: Bool = false) async {
+    public func send(at: [String] = [], atAll: Bool = false, mentions: DraftBox.Mentions? = nil) async {
         guard let id = selected, canWrite else { return }
         let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -565,32 +600,48 @@ public struct Person: Identifiable, Equatable, Sendable {
             if old.state != .sending { await retry(old.id) }
             return
         }
-        let q = quotes[id]
-        drafts[id] = ""; quotes[id] = nil
-        await post(text, to: id, quote: q, at: at, atAll: atAll)
+        let q = quotes[id], who = me
+        drafts[id] = ""; quotes[id] = nil; draftBox?.flush()
+        if await post(text, to: id, quote: q, at: at, atAll: atAll) == .none { putBack(text, quote: q, mentions: mentions, to: id, of: who) }
     }
-    /// 往某个群发一段文字（转发、常用话术等）：不动输入框里的草稿
-    public func post(_ text: String, to id: String, quote: Quote? = nil, at: [String] = [], atAll: Bool = false) async {
-        guard canWrite, group(id) != nil, !text.isEmpty else { return }
+    /// 没发出去、会话里也没留下记录的话（见 SendResult.none）放回输入框，不能就这么没了。后来又写了别的就接在它前面。
+    /// who：发的时候是哪个账号。登录已经过期的话记到那个账号的草稿里，再登录还在
+    public func putBack(_ text: String, quote: Quote?, mentions: DraftBox.Mentions?, to id: String, of who: String) {
+        guard !text.isEmpty, !who.isEmpty else { return }
+        guard me == who else { draftBox?.putBack(text, quote: quote, mentions: mentions, to: id, of: who); return }
+        let now = drafts[id] ?? ""
+        drafts[id] = now.isEmpty ? text : text + "\n" + now
+        if quotes[id] == nil { quotes[id] = quote }
+        draftBox?.flush()
+    }
+    /// 一条发完是什么结果。none：没有留下记录，会话里看不到、也没法重发（只读、群不在手里、登录过期）
+    public enum SendResult: Equatable, Sendable { case sent, failed, unsure, none }
+    /// 正在路上、还没有结果的有几条
+    public var sending: Int { conversations.values.reduce(0) { $0 + $1.outgoing.count { $0.state == .sending } } }
+    /// 往某个群发一段文字（转发、常用话术等）：不动输入框里的草稿。
+    /// wait：发完以后还要等几秒补取消息，要不要等它。接着还要发下一条的不等
+    @discardableResult public func post(_ text: String, to id: String, quote: Quote? = nil, at: [String] = [], atAll: Bool = false, wait: Bool = true) async -> SendResult {
+        guard canWrite, group(id) != nil, !text.isEmpty else { return .none }
         var item = Outgoing(id: UUID().uuidString.lowercased(), text: text, quote: quote, state: .sending, at: Date(), after: conversations[id]?.messages.last?.seq ?? 0)
         item.atIDs = at; item.atAll = atAll
         conversations[id, default: Conversation()].outgoing.append(item)
-        await deliver(item, in: id)
+        return await deliver(item, in: id, wait: wait)
     }
     /// 发一张图片。data 要先压到 imageMax 以内
-    public func sendImage(_ data: Data, to id: String) async {
-        guard canWrite, group(id) != nil else { return }
-        guard data.count <= imageMax else { toast = "图片太大了，最多 \(imageMax / 1024) KB"; return }
+    @discardableResult public func sendImage(_ data: Data, to id: String, wait: Bool = true) async -> SendResult {
+        guard canWrite, group(id) != nil else { return .none }
+        guard data.count <= imageMax else { toast = "图片太大了，最多 \(imageMax / 1024) KB"; return .none }
         var item = Outgoing(id: UUID().uuidString.lowercased(), text: "", quote: nil, state: .sending, at: Date(), after: conversations[id]?.messages.last?.seq ?? 0)
         item.image = data
         conversations[id, default: Conversation()].outgoing.append(item)
-        await deliver(item, in: id)
+        return await deliver(item, in: id, wait: wait)
     }
     private func home(of itemID: String) -> String? { conversations.first { $0.value.outgoing.contains { $0.id == itemID } }?.key }
-    public func retry(_ itemID: String) async {
-        guard let id = home(of: itemID), let it = conversations[id]?.outgoing.first(where: { $0.id == itemID }) else { return }
+    /// 已经在发的不再发一遍
+    @discardableResult public func retry(_ itemID: String, wait: Bool = true) async -> SendResult {
+        guard let id = home(of: itemID), let it = conversations[id]?.outgoing.first(where: { $0.id == itemID }), it.state != .sending else { return .none }
         update(itemID, in: id) { $0.state = .sending }
-        await deliver(it, in: id)
+        return await deliver(it, in: id, wait: wait)
     }
     public func discard(_ itemID: String) { guard let id = home(of: itemID) else { return }; conversations[id]?.outgoing.removeAll { $0.id == itemID } }
 
@@ -598,18 +649,23 @@ public struct Person: Identifiable, Equatable, Sendable {
         guard let i = conversations[id]?.outgoing.firstIndex(where: { $0.id == itemID }) else { return }
         f(&conversations[id]!.outgoing[i])
     }
-    private func deliver(_ it: Outgoing, in id: String) async {
+    private func deliver(_ it: Outgoing, in id: String, wait: Bool) async -> SendResult {
         // 所有发送只有这一个出口：只读时一律不发（包括失败消息的「重发」）
-        guard canWrite else { update(it.id, in: id) { $0.state = .failed("现在是只读，没有发出去") }; toast = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发"; return }
+        guard canWrite else { update(it.id, in: id) { $0.state = .failed("现在是只读，没有发出去") }; toast = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发"; return .failed }
+        let got: SendResult
         do {
             let label = group(id)?.name ?? ""
             let seq = it.image == nil ? try await api.send(id, label: label, item: it) : try await api.sendImage(id, label: label, item: it)
             update(it.id, in: id) { $0.state = .sent; $0.seq = seq }
-        } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录"); return }
-        catch let ChatError.failed(why) { update(it.id, in: id) { $0.state = $0.maybeSent ? .unknown : .failed(why) } }
-        catch { update(it.id, in: id) { $0.maybeSent = true; $0.state = .unknown } }
-        for wait in afterSend { try? await Task.sleep(for: .seconds(wait)); if selected == id { await poll() } }
+            onSent?(); got = .sent
+        } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录"); return .none }
+        catch let ChatError.failed(why) { update(it.id, in: id) { $0.state = $0.maybeSent ? .unknown : .failed(why) }; got = it.maybeSent ? .unsure : .failed }
+        catch { update(it.id, in: id) { $0.maybeSent = true; $0.state = .unknown }; got = .unsure }
+        if wait { await lookBack(id) } else { Task { await lookBack(id) } }
+        return got
     }
+    /// 发完以后补取几次：镜像回来要一点时间
+    private func lookBack(_ id: String) async { for s in afterSend { try? await Task.sleep(for: .seconds(s)); if selected == id { await poll() } } }
     /// 撤回自己发的一条（7 天内）。回 true = 撤回了
     @discardableResult public func recall(_ m: ChatMessage, in id: String) async -> Bool {
         guard canWrite else { toast = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能撤回"; return false }

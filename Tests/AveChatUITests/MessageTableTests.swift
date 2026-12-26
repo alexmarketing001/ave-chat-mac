@@ -96,6 +96,12 @@ import Testing
         d.jumpCleared(); d.jump(to: "m120", tick: 1)
         #expect(!d.atBottom && abs(d.table.rect(ofRow: 119).midY - d.scroll.contentView.bounds.midY) < 1)
     }
+    @Test func 系统要把滚动条改成占地方的_不跟着变窄() {
+        let (d, _) = make(rows(1...80)), wide = d.scroll.contentView.bounds.width
+        // 插上鼠标、应用第一次开窗口时系统会这样改
+        d.scroll.scrollerStyle = .legacy; d.scroll.layoutSubtreeIfNeeded()
+        #expect(d.scroll.scrollerStyle == .overlay && d.scroll.contentView.bounds.width == wide)
+    }
     @Test func 行很多时改宽度_等宽度停下来只量一次() async throws {
         // 第 180 条是很长的一段：变窄以后一定会多折几行
         let (d, w) = make(rows(1...(MessageTableDriver.measureNow + 100))); scroll(d, to: 180)

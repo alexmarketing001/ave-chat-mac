@@ -7,11 +7,16 @@ import ChatCore
 @MainActor enum Probe {
     private static var ran = false
     static var window: NSWindow? { NSApp.windows.first { $0.canBecomeMain } }
+    /// 鼠标、键盘发给谁：看大图时是大图窗口
+    static var front: NSWindow? { ViewerStage.shared.open ? ViewerStage.shared.window : window }
 
     static func run(_ app: AppModel) {
         guard app.probing, !ran, let script = ProcessInfo.processInfo.environment["AVE_CHAT_DO"] else { return }
         ran = true
+        // 不能成为当前应用的进程，系统不会替它把窗口摆出来：自己摆，还是在所有窗口底下（见 Backstage）
+        if let w = window { Backstage.place(w); w.orderFrontRegardless(); Backstage.place(w) }
         Task {
+            if script.contains("winshot") || script.contains("burst"), let w = window { lookActive(w) }
             try? await Task.sleep(for: .seconds(1.2))
             for step in script.split(separator: ";") {
                 let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
@@ -35,7 +40,11 @@ import ChatCore
         // 打开名字里带这几个字的会话
         case "open": if let g = store.groups.first(where: { $0.name.contains(arg) }) { ui.tab = .chats; await store.open(g.id); await pause(0.8) } else { print("PROBE 没有会话：\(arg)") }
         // set:名字=值 → UIState.apply；setting:名字=值 → 设置
-        case "set": let kv = arg.split(separator: "=", maxSplits: 1).map(String.init); ui.apply(kv[0], kv.count > 1 ? kv[1] : ""); await pause(0.5)
+        case "set":
+            let kv = arg.split(separator: "=", maxSplits: 1).map(String.init), v = kv.count > 1 ? kv[1] : ""
+            // set:inspector=on / off / 分栏名（members、media、files、links）→ 现在这个会话的资料页
+            if kv[0] == "inspector" { if v == "off" { if ui.info != nil { ui.closePages() } } else if let id = store.selected { ui.openInfo(id, v == "on" || v.isEmpty ? nil : v) } } else { ui.apply(kv[0], v) }
+            await pause(0.5)
         case "setting":
             let kv = arg.split(separator: "=", maxSplits: 1).map(String.init), v = kv.count > 1 ? kv[1] : "", s = app.settings
             switch kv[0] {
@@ -104,15 +113,18 @@ import ChatCore
         case "type": (window?.firstResponder as? NSTextInputClient)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0)); await pause(0.3)
         case "key":
             let codes: [String: (UInt16, String)] = ["return": (36, "\r"), "escape": (53, "\u{1b}"), "tab": (48, "\t"), "delete": (51, "\u{7f}"), "up": (126, ""), "down": (125, ""), "left": (123, ""), "right": (124, "")]
-            if let k = codes[arg], let w = window { for t in [NSEvent.EventType.keyDown, .keyUp] { if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: k.1, charactersIgnoringModifiers: k.1, isARepeat: false, keyCode: k.0) { NSApp.postEvent(e, atStart: false) } }; await pause(0.4) }
+            if let k = codes[arg], let w = front { for t in [NSEvent.EventType.keyDown, .keyUp] { if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: k.1, charactersIgnoringModifiers: k.1, isARepeat: false, keyCode: k.0) { NSApp.postEvent(e, atStart: false) } }; await pause(0.4) }
         // scroll:数字 → 消息列表往上滚这么多点（负数往下）；scroll:top 一直滚到顶
         case "scroll":
             guard let sv = messageScroll() else { return }
             if arg == "top" { for _ in 0..<60 { wheel(sv, 400); await pause(0.02) } } else { wheel(sv, Int32(arg) ?? 300) }
             await pause(0.6)
+        case "viewer": await viewer(arg, app)
         case "wheel": await wheelAt(arg); await pause(0.5)
         case "shot": await pause(0.3); shot(arg)
-        case "state": print("PROBE tab=\(ui.tab.rawValue) 会话=\(store.group(store.selected)?.name ?? "-") 群=\(store.groups.count) 人=\(store.people.count) 菜单=\(ui.menu != nil) 侧栏=\(ui.inspector) 多选=\(ui.selection.sorted()) 群内搜索=\(ui.chatSearch == nil ? "关" : "开") 面板=\(ui.sheet.map { "\($0)".split(separator: "(")[0] } ?? "-") 跳转=\(ui.jump.map { "\($0.seq)" } ?? "-") 提示=\(ui.toast ?? "-")")
+        case "winshot": await pause(0.3); await winShot(arg)
+        case "burst": await burst(arg, app)
+        case "state": print("PROBE tab=\(ui.tab.rawValue) 会话=\(store.group(store.selected)?.name ?? "-") 群=\(store.groups.count) 人=\(store.people.count) 菜单=\(ui.menu != nil) 资料=\(ui.info != nil) 多选=\(ui.selection.sorted()) 群内搜索=\(ui.chatSearch == nil ? "关" : "开") 面板=\(ui.sheet.map { "\($0)".split(separator: "(")[0] } ?? "-") 跳转=\(ui.jump.map { "\($0.seq)" } ?? "-") 提示=\(ui.toast ?? "-")")
         // unread: → 打印右下角两个按钮背后的数、列表停在哪
         case "unread":
             guard let id = store.selected, let d = messageScroll()?.documentView.flatMap({ ($0 as? NSTableView)?.delegate as? MessageTableDriver }) else { return }
@@ -153,14 +165,16 @@ import ChatCore
             for i in 0..<n { await store.open(i % 2 == 0 ? a.id : b.id); try? await Task.sleep(for: .milliseconds(250)) }
             let m1 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), a1 = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
             print(String(format: "PROBE 切换会话 %d 次：主线程每次 %.1f 毫秒，整个进程每次 %.1f 毫秒", n, Double(m1 - m0) / 1e6 / Double(n), Double(a1 - a0) / 1e6 / Double(n))); fflush(stdout)
-        // 输入框的几条（lines:、mark:、grow:、typebench:）在 ProbeComposer.swift
-        default: if await !composer(cmd, arg, app) { print("PROBE 不认识的命令：\(cmd)") }
+        // 输入框的几条（lines:、mark:、grow:、typebench:）在 ProbeComposer.swift；消息区、会话列表、资料页的各在 ProbeRows、ProbeList、ProbeInfo
+        default:
+            for f in [composer, rows, list, info] where await f(cmd, arg, app) { return }
+            print("PROBE 不认识的命令：\(cmd)")
         }
     }
 
     /// 点主窗口里的一个点；这个点落在开着的面板（sheet）上时，事件发给面板
     static func target(_ p: CGPoint) -> (NSWindow, NSPoint)? {
-        guard let w = window, let h = w.contentView?.bounds.height else { return nil }
+        guard let w = front, let h = w.contentView?.bounds.height else { return nil }
         let inMain = NSPoint(x: p.x, y: h - p.y), onScreen = w.convertPoint(toScreen: inMain)
         if let s = w.attachedSheet ?? w.sheets.last, s.frame.contains(onScreen) { return (s, s.convertPoint(fromScreen: onScreen)) }
         return (w, inMain)
@@ -214,7 +228,8 @@ import ChatCore
     /// 把主窗口连同开着的弹层（另开窗口的面板、菜单）一起存成一张图。
     /// 这是在进程里离屏画的，不是屏幕上真正合成出来的画面：毛玻璃、阴影的细处会和屏幕上略有出入，拿不准的要在真窗口里再看一眼
     static func shot(_ path: String) {
-        guard let w = window, let root = w.contentView?.superview else { return }
+        // 看大图时拍大图那个窗口（锁屏时拍不了真窗口，靠这个看摆得对不对）
+        guard let w = front, let root = w.contentView?.superview else { return }
         let scale: CGFloat = 2, size = root.bounds.size
         guard let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0), let ctx = NSGraphicsContext(bitmapImageRep: out) else { return }
         out.size = size
@@ -229,7 +244,7 @@ import ChatCore
         ctx.cgContext.scaleBy(x: CGFloat(out.pixelsWide) / size.width / max(1, ctx.cgContext.ctm.a), y: CGFloat(out.pixelsHigh) / size.height / max(1, ctx.cgContext.ctm.d))
         image(root)?.draw(in: NSRect(origin: .zero, size: size))
         var extra = (w.sheets + (w.childWindows ?? []))
-        extra += NSApp.windows.filter { $0 !== w && $0.isVisible && !extra.contains($0) && $0.frame.intersects(w.frame) && !($0.className.contains("StatusBar")) }
+        if !(w is ViewerWindow) { extra += NSApp.windows.filter { $0 !== w && $0.isVisible && !extra.contains($0) && $0.frame.intersects(w.frame) && !($0.className.contains("StatusBar")) } }
         for o in extra { if let v = o.contentView?.superview ?? o.contentView, let r = image(v) { r.draw(in: NSRect(x: o.frame.minX - w.frame.minX, y: o.frame.minY - w.frame.minY, width: o.frame.width, height: o.frame.height)) } }
         NSGraphicsContext.restoreGraphicsState()
         try? out.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))

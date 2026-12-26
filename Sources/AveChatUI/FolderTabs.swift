@@ -2,44 +2,58 @@ import SwiftUI
 import ChatCore
 
 /// 分组放在「上面」时的样子：会话列表搜索框下面的一排标签，可以横着滚；末尾固定一个打开「聊天分组」页的按钮
+/// 新系统上是一条玻璃胶囊，选中块流过去；老系统上平铺，选中的下面一道线
 struct FolderTabs: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var line
+    private static let fade: CGFloat = 14
     var body: some View {
-        let x = app.chatListInput, groups = app.store.groups, now = app.listFolder
+        let x = app.chatListInput, groups = app.store.groups, now = app.listFolder, native = GlassLook.native
         HStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         ForEach(ChatListLogic.builtins) { b in tab(b.id, b.name, now, ChatListLogic.badge(groups, folder: b.id, x)) }
                         ForEach(app.local.data.folders) { f in tab(f.id, ChatListLogic.tidyName(f.name), now, ChatListLogic.badge(groups, folder: f.id, x)) }
-                    }.padding(.horizontal, 8)
+                    }
+                    .flowPill(native ? now : nil, Capsule(), .fill(Theme.onGlassChosen)).padding(.horizontal, native ? 0 : 8)
                 }
+                // 右边渐隐的那一截算成安全区：滚到头、滚到选中的那个时都停在它外面，选中块不会被吃掉一角
+                .safeAreaPadding(.trailing, native ? Self.fade : 0)
                 // 右边渐渐隐掉：看得出后面还有
-                .mask { HStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 14) } }
+                .mask { HStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade) } }
                 .onAppear { proxy.scrollTo(now) }
                 .onChange(of: now) { _, id in withAnimation(still ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) } }
             }
-            FoldersButton(size: 28).padding(.horizontal, 6)
+            FoldersButton(size: 28).padding(.horizontal, native ? 0 : 6)
         }
-        .frame(height: 36).overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .modifier(TabsBase(native: native))
         .animation(still ? nil : .snappy(duration: 0.24), value: now)
-        .padding(.bottom, 4)
+        .glassFollowsLook()
     }
 
     private func tab(_ id: String, _ name: String, _ now: String, _ badge: (count: Int, muted: Bool)) -> some View {
-        let on = now == id
-        return Button { app.ui.folder = id } label: {
+        let on = now == id, native = GlassLook.native
+        return Button { app.pickFolder(id) } label: {
             HStack(spacing: 5) {
-                Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? Theme.accentInk : Theme.muted).lineLimit(1).fixedSize()
-                if badge.count > 0 { FolderBadge(count: badge.count, muted: badge.muted, ring: .clear) }
+                Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? (native ? Theme.text : Theme.accentInk) : Theme.muted).lineLimit(1).fixedSize()
+                if badge.count > 0 { FolderBadge(count: badge.count, muted: badge.muted) }
             }
-            .padding(.horizontal, 8).frame(height: 36).contentShape(.rect)
-            .overlay(alignment: .bottom) { if on { UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2).fill(Theme.accent).frame(height: 2.5).padding(.horizontal, 6).matchedGeometryEffect(id: "line", in: line) } }
+            .padding(.horizontal, native ? 11 : 8).frame(height: native ? 28 : 36).contentShape(.rect)
+            .overlay(alignment: .bottom) { if on, !native { UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2).fill(Theme.accent).frame(height: 2.5).padding(.horizontal, 6).matchedGeometryEffect(id: "line", in: line) } }
         }
-        .buttonStyle(.plain).id(id)
+        .buttonStyle(.press).flowItem(id).id(id).contextMenu { FolderMenuItems(id: id, app: app) }
         .accessibilityLabel(badge.count > 0 ? "\(name)，\(badge.count) 个会话有未读" : name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// 这一排的底
+private struct TabsBase: ViewModifier {
+    let native: Bool
+    func body(content: Content) -> some View {
+        if native { content.clipShape(.capsule).padding(4).glass(Capsule(), rim: true).padding(.horizontal, 12).padding(.bottom, 8) }
+        else { content.frame(height: 36).overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }.padding(.bottom, 4) }
     }
 }
 

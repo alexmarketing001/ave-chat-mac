@@ -4,8 +4,29 @@ import ChatCore
 // 右键菜单里不带界面的部分：有哪些项、摆在哪、复制和转发出去的文字长什么样。
 // 都是纯函数，测试在 Tests/AveChatUITests/MenuTests.swift
 
+/// 右键菜单要对着的那条消息。point：窗口里的位置，左上角为原点
+public struct MenuTarget: Equatable {
+    /// 点的是什么：一条消息、消息旁边的头像、一条还没从群里回来的（发送中、没发出去）。后一种没有正式消息，message 是照着它拼的
+    enum Kind: Equatable { case message, person, outgoing(Outgoing) }
+    public var chat: String, message: ChatMessage, mine: Bool, point: CGPoint
+    var kind = Kind.message
+    /// 鼠标正在这条消息的第几段上（几张图连着发的时候要知道是哪张）
+    var piece: Int? = nil
+    /// 消息列表里那一行的名字
+    var row: String { if case let .outgoing(o) = kind { return "o\(o.id)" }; return "m\(message.seq)" }
+    static func outgoing(_ o: Outgoing, _ chat: String, _ point: CGPoint) -> MenuTarget {
+        let body: [JSONValue] = o.image == nil ? [.object(["MsgType": .string("TIMTextElem"), "MsgContent": .object(["Text": .string(o.text)])])] : []
+        return MenuTarget(chat: chat, message: ChatMessage(.object(["msg_seq": .number(0), "sent_at": .number(o.at.timeIntervalSince1970.rounded()), "body": .array(body)])), mine: true, point: point, kind: .outgoing(o))
+    }
+}
+
 enum MenuAction: String, Equatable, CaseIterable, Sendable {
     case reply, copyPicked, copyText, copyImage, copyLink, pin, forward, select, save, reactions, profile, recall, hideLocal, report
+    case saveMedia
+    // 头像上的
+    case person, mention, copyName, copyID
+    // 没发出去的
+    case resend, resendAll, discard
 }
 
 /// 三类功能里的哪一类：真功能不标，另外两类在行尾挂小标签
@@ -28,7 +49,7 @@ struct MenuItem: Identifiable, Equatable {
     var id: String { action.rawValue }
     var shortcut: String { key.map { $0 == "delete" ? "⌘⌫" : "⌘" + $0.uppercased() } ?? "" }
     /// 撤回会真的改掉群里的消息、本机删除会让消息从眼前消失：都要再点一次才做
-    var needsConfirm: Bool { action == .recall || action == .hideLocal }
+    var needsConfirm: Bool { action == .recall || action == .hideLocal || action == .discard }
     var confirmTitle: String { action == .recall ? "再点一次，确认撤回" : "再点一次，确认删除" }
 }
 
@@ -44,6 +65,8 @@ struct MenuContext: Equatable {
     var mineReacted = false
     /// 这条消息里正选着一段字
     var picked = false
+    /// 这个会话里明确没发出去的有几条（「不确定」的不算）
+    var failed = 0
     var now: Int
 }
 
@@ -56,6 +79,50 @@ enum MenuBuilder {
     static func image(_ m: ChatMessage) -> (thumb: String, full: String)? {
         for p in m.pieces { if case let .image(thumb, full, _, _) = p { return (thumb, full) } }
         return nil
+    }
+
+    /// 图片、视频那几段（表情包、文件不算）。at：鼠标在哪一段上；不在图上时是第一张
+    static func media(_ m: ChatMessage, at: Int? = nil) -> Piece? {
+        func ok(_ p: Piece) -> Bool { switch p { case .image, .video: return true; default: return false } }
+        if let at, m.pieces.indices.contains(at), ok(m.pieces[at]) { return m.pieces[at] }
+        return m.pieces.first(where: ok)
+    }
+    static func items(_ t: MenuTarget, _ c: MenuContext) -> [MenuItem] {
+        switch t.kind {
+        case .message: return items(t.message, mine: t.mine, c)
+        case .person: return person(t.message, c)
+        case let .outgoing(o): return outgoing(o, c)
+        }
+    }
+    /// 头像上右键：这个人能做的事。文案和群资料里成员那一行的菜单一致
+    static func person(_ m: ChatMessage, _ c: MenuContext) -> [MenuItem] {
+        guard !m.senderID.isEmpty else { return [] }
+        var at = MenuItem(action: .mention, title: "@TA", icon: "at", group: 0)
+        if !c.canWrite { at.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能 @"; at.note = "只读" }
+        return [MenuItem(action: .person, title: "查看资料", icon: "person.crop.circle", group: 0), at,
+                MenuItem(action: .copyName, title: "复制昵称", icon: "doc.on.doc", group: 1), MenuItem(action: .copyID, title: "复制账号", icon: "number", group: 1)]
+    }
+    /// 还没从群里回来的一条。正在发的不能删：请求已经出去了，删了这一行群里照样会有
+    static func outgoing(_ o: Outgoing, _ c: MenuContext) -> [MenuItem] {
+        var out: [MenuItem] = [], bad = false
+        switch o.state { case .failed, .unknown: bad = true; default: break }
+        if bad {
+            func resend(_ a: MenuAction, _ title: String, _ icon: String) -> MenuItem {
+                var it = MenuItem(action: a, title: title, icon: icon, group: 0)
+                if !c.canWrite { it.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能重发"; it.note = "只读" }
+                return it
+            }
+            out.append(resend(.resend, "重发", "arrow.clockwise"))
+            // 「不确定」的那种不并进来：可能已经发出去了，一起重发会在群里出现两遍
+            if case .failed = o.state, c.failed > 1 { out.append(resend(.resendAll, "全部重发（\(c.failed) 条）", "arrow.clockwise.circle")) }
+        }
+        if o.image == nil { out.append(MenuItem(action: .copyText, title: "复制文字", icon: "doc.on.doc", group: 1, key: "c")) }
+        if o.state != .sent {
+            var del = MenuItem(action: .discard, title: "删除", icon: "trash", group: 2, key: "delete", danger: true)
+            if !bad { del.blocked = "正在发送，有了结果再删"; del.note = "正在发送" }
+            out.append(del)
+        }
+        return out
     }
 
     /// 给定消息、是不是自己发的、现在的状态 → 菜单项。顺序就是画出来的顺序
@@ -71,6 +138,7 @@ enum MenuBuilder {
         if hasText { out.append(MenuItem(action: .copyText, title: "复制文字", icon: "doc.on.doc", group: 1, key: c.picked ? nil : "c")) }
         // 一条消息里只有图没有字时，⌘C 复制的就是图
         if image(m) != nil { out.append(MenuItem(action: .copyImage, title: "复制图片", icon: "photo.on.rectangle", group: 1, key: hasText ? nil : "c")) }
+        if media(m) != nil { out.append(MenuItem(action: .saveMedia, title: "存到「下载」", icon: "square.and.arrow.down", group: 1, key: "s")) }
         if !links(m).isEmpty { out.append(MenuItem(action: .copyLink, title: "复制链接", icon: "link", group: 1)) }
 
         out.append(MenuItem(action: .pin, title: c.pinned ? "取消置顶" : "置顶", icon: c.pinned ? "pin.slash" : "pin", group: 2, mark: .local))
@@ -125,9 +193,10 @@ enum MenuMetrics {
     static let cell: CGFloat = 38, barHeight: CGFloat = 46, more: CGFloat = 28
     static let columns = 8, gridCell: CGFloat = 36, gridHead: CGFloat = 30, gridPad: CGFloat = 10
     static func dividers(_ items: [MenuItem]) -> Int { zip(items, items.dropFirst()).filter { $0.group != $1.group }.count }
-    static func footer(lines: Int) -> CGFloat { lines > 1 ? 46 : 30 }
+    /// 0 = 下面没有小字（头像、没发出去的那种）
+    static func footer(lines: Int) -> CGFloat { lines > 1 ? 46 : lines == 1 ? 30 : 0 }
     static func panel(_ items: [MenuItem], footerLines: Int) -> CGSize {
-        CGSize(width: width, height: pad * 2 + CGFloat(items.count) * row + CGFloat(dividers(items) + 1) * rule + footer(lines: footerLines))
+        CGSize(width: width, height: pad * 2 + CGFloat(items.count) * row + CGFloat(dividers(items) + (footerLines > 0 ? 1 : 0)) * rule + footer(lines: footerLines))
     }
     static func bar(_ count: Int) -> CGSize { CGSize(width: CGFloat(count) * cell + more + 8 + 14, height: barHeight) }
     static var grid: CGSize {
@@ -144,8 +213,8 @@ struct MenuPlacement: Equatable {
 
 enum MenuLayout {
     static let margin: CGFloat = 8, gap: CGFloat = 8
-    /// 表情条比面板往外多伸出这么多（照 Telegram：表情条压在面板左上方）
-    static let lead: CGFloat = 30
+    /// 表情条比面板往外多伸出多少。现在是 0：两块靠鼠标的那一侧对齐
+    static let lead: CGFloat = 0
 
     /// 面板的一个角贴着鼠标：平时是左上角；右边放不下就翻到鼠标左边，下面放不下就翻到鼠标上面。
     /// 只有翻过去能完整放下才翻；翻完再挪一下，保证表情条和面板都完整留在窗口里（这时菜单会盖住鼠标那一点）。
@@ -186,36 +255,53 @@ enum MenuText {
 enum ForwardLogic {
     /// 一条消息最多多少个字：和 ChatStore.maxText 是同一个数（测试里核对）
     static let limit = 1000
-    /// 有没有不是纯文字的（图片、语音、文件、卡片）：这些现在只能转成文字说明
-    static func hasNonText(_ ms: [ChatMessage]) -> Bool { ms.contains { $0.pieces.contains { if case .text = $0 { return false }; return true } } }
+    /// 要发出去的一样东西：一段字，或者一张图（原图、缩略图的地址，发之前再去取）
+    enum Part: Equatable { case text(String), picture(full: String, thumb: String) }
+    /// 语音、文件、卡片、表情包：现在只能转成文字说明。图片是真的转图片，视频转不了
+    static func asWords(_ ms: [ChatMessage]) -> Bool { ms.contains { $0.pieces.contains { switch $0 { case .text, .image, .video: return false; default: return true } } } }
+    static func isVideo(_ p: Piece) -> Bool { if case .video = p { return true }; return false }
+    static func hasVideo(_ ms: [ChatMessage]) -> Bool { ms.contains { $0.pieces.contains(where: isVideo) } }
+    /// 整条只有视频：转不了
+    static func onlyVideo(_ m: ChatMessage) -> Bool { !m.recalled && !m.pieces.isEmpty && m.pieces.allSatisfy(isVideo) }
 
-    /// 真正发出去的文字。接口一条最多 limit 个字：附言 + 转发内容装得下就合成一条，装不下按消息拆成几条；单独一条就超了的截断
-    static func payloads(_ ms: [ChatMessage], note: String = "", limit: Int = limit, timeline: Timeline = Timeline(), name: (ChatMessage) -> String = { $0.name }) -> [String] {
-        let list = MenuText.ordered(ms)
+    /// 真正发出去的东西，按先后。接口一条最多 limit 个字：附言 + 转发内容装得下就合成一条，装不下按消息拆成几条；单独一条就超了的截断。
+    /// named：写明是谁、什么时候说的；关掉就只有内容。图片前面攒着的字先发，图和字的先后不变
+    static func plan(_ all: [ChatMessage], note: String = "", named: Bool = true, limit: Int = limit, timeline: Timeline = Timeline(), name: (ChatMessage) -> String = { $0.name }) -> [Part] {
+        let list = MenuText.ordered(all).filter { !onlyVideo($0) }
         guard !list.isEmpty else { return [] }
-        var parts: [String] = []
+        /// 一条消息的字（图片、视频不写进去）和图
+        func words(_ m: ChatMessage) -> String { m.recalled || m.pieces.isEmpty ? MenuText.body(m) : m.pieces.filter { if case .image = $0 { return false }; return !isVideo($0) }.map(\.summary).joined(separator: "\n") }
+        var parts: [Part] = []
         let say = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !say.isEmpty { parts.append(say) }
-        if list.count == 1 { parts.append("转发自 \(name(list[0]))：\n\(MenuText.body(list[0]))") }
-        else {
-            for (i, m) in list.enumerated() { parts.append((i == 0 ? "转发 \(list.count) 条消息\n" : "") + "\(name(m)) \(MenuText.stamp(m.sentAt, timeline))\n\(MenuText.body(m))") }
+        if !say.isEmpty { parts.append(.text(say)) }
+        for (i, m) in list.enumerated() {
+            let w = words(m), head = !named ? "" : list.count == 1 ? "转发自 \(name(m))：" : (i == 0 ? "转发 \(list.count) 条消息\n" : "") + "\(name(m)) \(MenuText.stamp(m.sentAt, timeline))"
+            let text = [head, w].filter { !$0.isEmpty }.joined(separator: "\n")
+            if !text.isEmpty { parts.append(.text(text)) }
+            for p in m.pieces { if case let .image(thumb, full, _, _) = p { parts.append(.picture(full: full, thumb: thumb)) } }
         }
         func size(_ s: String) -> Int { s.unicodeScalars.count }
-        var out: [String] = []
-        for var p in parts {
-            if size(p) > limit { p = String(String.UnicodeScalarView(p.unicodeScalars.prefix(limit - 1))) + "…" }
-            if let last = out.last, size(last) + 2 + size(p) <= limit { out[out.count - 1] = last + "\n\n" + p } else { out.append(p) }
+        var out: [Part] = []
+        for p in parts {
+            guard case var .text(s) = p else { out.append(p); continue }
+            if size(s) > limit { s = String(String.UnicodeScalarView(s.unicodeScalars.prefix(limit - 1))) + "…" }
+            if case let .text(last)? = out.last, size(last) + 2 + size(s) <= limit { out[out.count - 1] = .text(last + "\n\n" + s) } else { out.append(.text(s)) }
         }
         return out
     }
-
     /// 可以转发去的会话：本机置顶的排前面，其余照原来的先后；按名字过滤
     static func candidates(_ groups: [ChatGroup], query: String, pinned: [String] = []) -> [ChatGroup] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let hit = groups.filter { q.isEmpty || $0.name.lowercased().contains(q) }
         return pinned.compactMap { id in hit.first { $0.id == id } } + hit.filter { !pinned.contains($0.id) }
     }
-    /// 发完以后的那句提示
+    /// 发完以后的那句提示。半路停下的说清楚发到了哪，那几段没有留下记录，只能重新转发
+    static func result(_ r: MenuActions.Forwarded) -> String {
+        guard !r.cut.isEmpty else { return result(sent: r.sent, failed: r.failed) }
+        guard r.cut.contains(where: { $0.done > 0 }) || r.sent > 0 else { return "没有转发出去：登录过期了，或者「允许发送」关着" }
+        let some = r.cut.prefix(2).map { "「\($0.name)」" + ($0.done == 0 ? "一段都没发出去" : "只发出去 \($0.done) 段（共 \(r.parts) 段）") }.joined(separator: "，")
+        return (r.sent > 0 ? "\(r.sent) 个会话转发出去了；" : "") + some + (r.cut.count > 2 ? "，另有 \(r.cut.count - 2) 个会话也没发完" : "") + "。没发的要重新转发"
+    }
     static func result(sent: Int, failed: Int) -> String {
         if failed == 0 { return "已转发到 \(sent) 个会话" }
         if sent == 0 { return "没有转发出去：到那个会话里可以看到原因、重发" }

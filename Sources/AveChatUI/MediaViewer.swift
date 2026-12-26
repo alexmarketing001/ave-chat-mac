@@ -5,34 +5,54 @@ import ChatCore
 /// 同一个群里手里已有的图片、视频（旧到新）：看大图时左右翻的就是这一串
 @MainActor enum MediaGallery {
     /// 视频的中转地址带着 t=video：靠它分图片和视频，不用给 Viewing 加字段
-    static func isVideo(_ v: Viewing) -> Bool { v.full.contains("&t=video") }
-    static func items(_ app: AppModel) -> [Viewing] {
+    nonisolated static func isVideo(_ v: Viewing) -> Bool { v.full.contains("&t=video") }
+    static func items(_ app: AppModel, chat: String? = nil) -> [Viewing] {
         let store = app.store
-        guard let chat = store.selected, let c = store.conversations[chat] else { return [] }
+        guard let chat = chat ?? store.selected, let c = store.conversations[chat] else { return [] }
         let line = Timeline(), hidden = app.local.data.hiddenMessages[chat] ?? []
         var out: [Viewing] = []
         for m in c.messages where !m.recalled && !hidden.contains(m.seq) {
-            for p in m.pieces {
+            for (i, p) in m.pieces.enumerated() {
+                func add(_ thumb: String, _ full: String?, _ w: Double, _ h: Double) {
+                    guard let full else { return }
+                    let from = ViewSource(uid: m.senderID, name: app.name(of: m.senderID, fallback: m.name), avatar: store.mediaPath(m.avatarURL), chat: chat, seq: m.seq, piece: i, at: m.sentAt, width: w, height: h)
+                    out.append(Viewing(thumb: store.mediaPath(thumb), full: full, title: "\(m.name) · \(line.clock(m.sentAt))", from: from))
+                }
                 switch p {
-                case let .image(thumb, full, _, _): if let f = store.mediaPath(full) { out.append(Viewing(thumb: store.mediaPath(thumb), full: f, title: "\(m.name) · \(line.clock(m.sentAt))")) }
-                case let .video(cover, url, _, _, _): if let f = store.mediaPath(url, kind: .video) { out.append(Viewing(thumb: store.mediaPath(cover), full: f, title: "\(m.name) · \(line.clock(m.sentAt))")) }
+                case let .image(thumb, full, w, h): add(thumb, store.mediaPath(full), w, h)
+                case let .video(cover, url, w, h, _): add(cover, store.mediaPath(url, kind: .video), w, h)
                 default: break
                 }
             }
         }
         return out
     }
-    /// 现在看的是第几张（从 0 数）、一共几张。不在这一串里（比如合并转发里的图）回 nil
+    /// 是这一串里的第几张。知道是哪条消息的第几段就照着找（同一张图发了两遍也分得清），不知道的按地址找
+    static func index(_ v: Viewing, in all: [Viewing]) -> Int? {
+        if v.from.face { return nil }
+        if v.from.seq > 0 { return all.firstIndex { $0.spot == v.spot } }
+        return v.from == ViewSource() ? all.firstIndex { $0.full == v.full } : nil
+    }
+    /// 现在看的是第几张（从 0 数）、一共几张。不在这一串里（头像、合并转发里的图）回 nil
     static func place(_ app: AppModel) -> (index: Int, all: [Viewing])? {
-        guard let cur = app.ui.viewer else { return nil }
-        let all = items(app)
-        return all.firstIndex { $0.full == cur.full }.map { ($0, all) }
+        guard let cur = app.ui.viewer, !cur.from.face else { return nil }
+        let all = items(app, chat: cur.from.chat.isEmpty ? nil : cur.from.chat)
+        return index(cur, in: all).map { ($0, all) }
     }
     /// 往前（-1）、往后（+1）翻一张。到头了回 false
     @discardableResult static func move(_ app: AppModel, by step: Int) -> Bool {
         guard let (i, all) = place(app), all.indices.contains(i + step) else { return false }
         app.ui.viewer = all[i + step]; return true
     }
+    /// 点了消息里的一张图
+    static func viewing(_ c: PieceContext, thumb: String?, full: String, _ app: AppModel) -> Viewing {
+        if c.seq > 0, let v = items(app, chat: c.chat).first(where: { $0.from.seq == c.seq && $0.from.piece == c.index }) { return v }
+        return Viewing(thumb: thumb, full: full, title: c.title, from: ViewSource(uid: c.sender, name: c.title, avatar: app.store.people[c.sender].flatMap { app.store.mediaPath($0.avatarURL) }, at: c.at))
+    }
+    /// 资料页「图片和视频」里点了一格；nil = 地址不在允许的范围里
+    static func viewing(_ m: Contacts.Media, in chat: String, _ app: AppModel) -> Viewing? { items(app, chat: chat).first { $0.from.seq == m.seq && "\($0.from.seq)-\($0.from.piece)" == m.id } }
+    /// 同一格在登记表里的名字，给 .flies 用
+    static func spot(_ m: Contacts.Media, in chat: String) -> String { Viewing.spot(chat: chat, seq: m.seq, piece: Int(m.id.split(separator: "-").last ?? "") ?? 0) }
 }
 
 /// 把图片、视频存到「下载」文件夹
@@ -64,150 +84,101 @@ enum MediaSave {
     /// 存到哪：平时是「下载」；截图检查时放临时目录，不往用户的文件夹里写东西
     @MainActor static func folder(_ app: AppModel) -> URL {
         let d = app.probing ? FileManager.default.temporaryDirectory.appendingPathComponent("AveChatProbe-下载", isDirectory: true) : FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        if app.probing { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
         return d
+    }
+    /// 提示里怎么说这个地方
+    @MainActor static func place(_ app: AppModel) -> String { app.probing ? "临时文件夹（截图检查中）" : "「下载」" }
+    /// 现取一张图、一段视频放进 dir。聊天里的菜单、多选、资料页的图片墙都走这里
+    @MainActor static func keep(_ path: String, video: Bool, in dir: URL, _ api: ChatAPI) async throws -> URL {
+        if video {
+            let got = try await api.mediaFile(path: path)
+            let to = free(name(path: path, ext: MediaFile.ext(mime: got.mime, path: path, fallback: "mp4"), kind: "视频"), in: dir)
+            do { try await Task.detached { try FileManager.default.moveItem(at: got.file, to: to) }.value } catch { MediaFile.remove(got.file); throw error }
+            return to
+        }
+        // 取原样的内容，不是解码以后再压一遍的
+        let data = try await api.media(path: path), to = free(name(path: path, ext: kind(of: data) ?? "jpg"), in: dir)
+        try await Task.detached { try data.write(to: to, options: .atomic) }.value
+        return to
     }
 }
 
-/// 盖住整个窗口看大图、看视频。方向键和两侧按钮左右翻，双击放大、放大后能拖，Esc 关掉
-struct MediaViewer: View {
-    let item: Viewing, close: () -> Void
-    @Environment(AppModel.self) private var app
-    @Environment(\.imageLoader) private var loader
-    @State private var image: NSImage?
-    @State private var failed = false
-    @State private var zoom: CGFloat = 1
-    @State private var offset = CGSize.zero
-    @State private var dragFrom: CGSize?
-    @State private var pinchFrom: CGFloat?
-    @State private var index = 0
-    @State private var total = 0
-    @State private var video = VideoSession()
-    @State private var saving = false
-    /// 点了几次「再试一次」：变了就重新取
-    @State private var tries = 0
-    private var isVideo: Bool { MediaGallery.isVideo(item) }
-
-    var body: some View {
-        ZStack {
-            // 点空白处关掉
-            Button(action: close) { Color(white: 0.05).opacity(0.94).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("关闭")
-            GeometryReader { g in
-                let box = CGSize(width: max(100, g.size.width - 150), height: max(100, g.size.height - 132))
-                Group {
-                    if isVideo { VideoStage(path: item.full, thumb: item.thumb, session: video).frame(width: box.width, height: box.height) }
-                    else { picture.frame(width: box.width, height: box.height).scaleEffect(zoom).offset(offset).gesture(pan).gesture(pinch).onTapGesture(count: 2, perform: flip).onTapGesture {} }
-                }.frame(width: g.size.width, height: g.size.height).padding(.top, 8)
-            }.clipped()
-            VStack(spacing: 0) { bar; Spacer(); if total > 1 { Text("方向键左右翻 · 双击放大 · Esc 关闭").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.45)).padding(.bottom, 14) } }
-            HStack {
-                side("chevron.left", "上一张（←）", show: index > 0) { MediaGallery.move(app, by: -1) }
-                Spacer()
-                side("chevron.right", "下一张（→）", show: index < total - 1) { MediaGallery.move(app, by: 1) }
-            }.padding(.horizontal, 18)
+/// 看大图时能对这一张做的事：按钮、菜单、快捷键都走这里
+@MainActor enum ViewerActions {
+    static func run(_ a: ViewerAction, _ v: Viewing, _ app: AppModel, video: VideoSession?, window: NSWindow?) {
+        switch a {
+        case .locate:
+            ViewerStage.shared.closePlainly(app)
+            RowPanelState.shared.close(); app.ui.tab = .chats; app.ui.closePages(); app.jump(to: v.from.seq, in: v.from.chat)
+        case .copy: copy(v, app)
+        case .save: save(v, app, video: video)
+        case .saveAs: saveAs(v, app, video: video, window: window)
+        case .hide:
+            // 回到聊天里：那里有几秒钟的「撤销」
+            ViewerStage.shared.closePlainly(app)
+            RowPanelState.shared.close(); app.ui.closePages(); MenuActions.hide(v.from.chat, [v.from.seq], app)
         }
-        .task(id: "\(tries) \(item.full)") {
-            zoom = 1; offset = .zero; failed = false
-            if let p = MediaGallery.place(app) { index = p.index; total = p.all.count } else { index = 0; total = 0 }
-            guard !isVideo else { image = nil; return }
-            image = loader?.cached(item.full)
-            guard image == nil else { return }
-            // 快速来回翻：上一张的任务被取消了，它晚回来也不能改这一张的画面
-            let img = await loader?.load(item.full)
-            guard !Task.isCancelled else { return }
-            image = img; failed = img == nil
-        }
-        .background(KeyCatcher(handle: key)).onDisappear { video.close() }
-        .accessibilityAddTraits(.isModal)
+    }
+    /// 点左下角的名字：去这个人、这个会话的资料页。没有来历的回 false
+    static func canOpenSource(_ v: Viewing) -> Bool { !v.from.uid.isEmpty || !v.from.group.isEmpty }
+    static func openSource(_ v: Viewing, _ app: AppModel) {
+        guard canOpenSource(v) else { return }
+        app.ui.viewer = nil
+        if !v.from.uid.isEmpty { if app.ui.profile != v.from.uid { RowPanelState.shared.close(); app.ui.profile = v.from.uid } }
+        else { openGroup(v.from.group, app) }
+    }
+    /// 打开一个会话的资料页。先切到那个会话：资料页是盖在它上面的
+    private static func openGroup(_ chat: String, _ app: AppModel) {
+        if app.store.selected != chat { app.open(chat) } else { app.ui.tab = .chats }
+        app.ui.openInfo(chat)
     }
 
-    @ViewBuilder private var picture: some View {
-        // 小图不硬拉大（会糊）：最多画到原图那么大
-        if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: max(120, image.size.width), maxHeight: max(120, image.size.height)) }
-        else {
-            ZStack {
-                // 原图没到之前先垫着小图
-                RemoteImage(path: item.thumb, fill: false) { Color.clear }.opacity(failed ? 0.3 : 0.6)
-                if failed {
-                    VStack(spacing: 8) {
-                        Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30, weight: .light)); Text("原图没有取到").font(.system(size: 14, weight: .regular))
-                        // 和视频的失败页一样给一个重试
-                        Button { loader?.forget(item.full); tries += 1 } label: { Text("再试一次").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 30).background(.white.opacity(0.16), in: .capsule).contentShape(.capsule) }.buttonStyle(.plain).padding(.top, 4)
-                    }.foregroundStyle(.white.opacity(0.85))
-                }
-                else { ProgressView().controlSize(.large).colorScheme(.dark) }
-            }
+    static func copy(_ v: Viewing, _ app: AppModel) {
+        guard !MediaGallery.isVideo(v) else { return }
+        // 截图检查时不动用户的剪贴板：写进一块用完就丢的
+        let scratch = app.probing ? NSPasteboard.withUniqueName() : nil, loader = app.loader
+        Task {
+            app.toast(await MenuActions.copyImage(at: v.full, loader: loader, to: scratch ?? .general) ? "图片已复制" : "图片没有取到，没有复制")
+            scratch?.releaseGlobally()
         }
     }
-    private var pan: some Gesture {
-        DragGesture().onChanged { v in guard zoom > 1 else { return }; let from = dragFrom ?? offset; dragFrom = from; offset = CGSize(width: from.width + v.translation.width, height: from.height + v.translation.height) }.onEnded { _ in dragFrom = nil }
-    }
-    private var pinch: some Gesture {
-        MagnifyGesture().onChanged { v in let from = pinchFrom ?? zoom; pinchFrom = from; zoom = min(6, max(1, from * v.magnification)); if zoom == 1 { offset = .zero } }.onEnded { _ in pinchFrom = nil }
-    }
-
-    private var bar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.system(size: 13.5, weight: .regular)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
-                if total > 1 { Text("第 \(index + 1) 张，共 \(total) 张").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.white.opacity(0.6)) }
-            }
-            Spacer()
-            if !isVideo { tool(zoom > 1 ? "minus.magnifyingglass" : "plus.magnifyingglass", zoom > 1 ? "还原大小" : "放大（也可以双击图片）", off: image == nil, flip) }
-            if !isVideo { tool("doc.on.doc", "复制图片", off: image == nil, copy) }
-            tool("arrow.down.to.line", isVideo ? "把视频存到「下载」" : "存到「下载」", off: saving || (!isVideo && failed), save)
-            tool("xmark", "关闭（Esc）", off: false, close)
-        }
-        // 左上角是红黄绿三个钮，字从它们右边开始
-        .padding(.leading, 88).padding(.trailing, 16).frame(height: 56)
-    }
-    private func tool(_ icon: String, _ help: String, off: Bool, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(off ? 0.35 : 1)).frame(width: 34, height: 34).background(.white.opacity(0.14), in: .circle).contentShape(.circle) }
-            .buttonStyle(.plain).disabled(off).help(help).accessibilityLabel(help)
-    }
-    @ViewBuilder private func side(_ icon: String, _ help: String, show: Bool, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 42, height: 42).background(.white.opacity(0.14), in: .circle).contentShape(.circle) }
-            .buttonStyle(.plain).help(help).accessibilityLabel(help).opacity(show ? 1 : 0).disabled(!show)
-    }
-
-    /// 键盘：左右翻、Esc 关、空格播放 / 暂停视频
-    private func key(_ e: NSEvent) -> Bool {
-        guard app.ui.viewer != nil, !e.modifierFlags.contains(.command), !(e.keyCode == 53 && ConfirmCenter.shared.current != nil) else { return false }
-        switch e.keyCode {
-        case 123: MediaGallery.move(app, by: -1); return true
-        case 124: MediaGallery.move(app, by: 1); return true
-        case 53: close(); return true
-        case 49: if isVideo { NotificationCenter.default.post(name: .mediaViewerSpace, object: nil); return true }; return false
-        default: return false
-        }
-    }
-    /// 放大 / 还原
-    private func flip() { withAnimation(.easeOut(duration: 0.18)) { if zoom > 1 { zoom = 1; offset = .zero } else { zoom = 2.5 } } }
-    private func copy() {
-        guard let image else { return }
-        // 截图检查时不动用户的剪贴板
-        if !app.probing { NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([image]) }
-        app.toast("图片已复制")
-    }
-    private func save() {
-        let dir = MediaSave.folder(app), path = item.full, api = app.store.api, where_ = app.probing ? "临时文件夹（截图检查中）" : "「下载」"
-        if isVideo {
+    /// 取到要存的内容：视频是手里那份文件，图片取原样的内容（不是解码以后再压一遍的）
+    private static func fetch(_ v: Viewing, _ app: AppModel, _ video: VideoSession?) async throws -> (name: String, write: @Sendable (URL) throws -> Void) {
+        if MediaGallery.isVideo(v) {
             // 视频都是整段取成文件再播的：手里没有文件就是还没取完或者没取到
-            guard let f = video.file else { app.toast(video.phase == .loading ? "视频还没取完，等一下再存" : "视频没有取到，存不了"); return }
-            let to = MediaSave.free(MediaSave.name(path: path, ext: f.pathExtension.isEmpty ? "mp4" : f.pathExtension, kind: "视频"), in: dir)
-            do { try FileManager.default.copyItem(at: f, to: to); app.toast("已存到\(where_)：\(to.lastPathComponent)") } catch { app.toast("没有存上：\(error.localizedDescription)") }
-            return
+            guard let f = video?.file else { throw ChatError.failed(video?.phase == .loading ? "视频还没取完，等一下再存" : "视频没有取到") }
+            return (MediaSave.name(path: v.full, ext: f.pathExtension.isEmpty ? "mp4" : f.pathExtension, kind: "视频"), { to in
+                if FileManager.default.fileExists(atPath: to.path) { try FileManager.default.removeItem(at: to) }
+                try FileManager.default.copyItem(at: f, to: to)
+            })
         }
+        let data = try await app.store.api.media(path: v.full)
+        return (MediaSave.name(path: v.full, ext: MediaSave.kind(of: data) ?? "jpg", kind: v.from.face ? "头像" : "图片"), { try data.write(to: $0, options: .atomic) })
+    }
+    private static func why(_ e: Error) -> String { "没有存上：" + ((e as? ChatError)?.text ?? e.localizedDescription) }
+    private static var saving = false
+    static func save(_ v: Viewing, _ app: AppModel, video: VideoSession?) {
+        // 连点几下只存一份
+        guard !saving else { return }
         saving = true
+        let dir = MediaSave.folder(app), place = MediaSave.place(app)
         Task {
             defer { saving = false }
+            do { let f = try await fetch(v, app, video), to = try await ViewerStage.shared.aside { let to = MediaSave.free(f.name, in: dir); try f.write(to); return to }; app.toast("已存到\(place)：\(to.lastPathComponent)", saved: [to]) } catch { app.toast(why(error)) }
+        }
+    }
+    static func saveAs(_ v: Viewing, _ app: AppModel, video: VideoSession?, window: NSWindow?) {
+        Task {
             do {
-                // 存原样的文件，不是解码以后再压一遍的
-                let data = try await api.media(path: path)
-                let to = MediaSave.free(MediaSave.name(path: path, ext: MediaSave.kind(of: data) ?? "jpg"), in: dir)
-                try data.write(to: to, options: .atomic)
-                app.toast("已存到\(where_)：\(to.lastPathComponent)")
-            } catch let e as ChatError { app.toast("没有存上：\(e.text)") } catch { app.toast("没有存上：\(error.localizedDescription)") }
+                let f = try await fetch(v, app, video)
+                // 截图检查时不弹系统面板：它会露到用户眼前
+                guard !app.probing, !Backstage.on, let window, window.isVisible, window.attachedSheet == nil else { app.toast("另存为：\(f.name)（截图检查中，不弹保存面板）"); return }
+                let p = NSSavePanel(); p.nameFieldStringValue = f.name; p.canCreateDirectories = true
+                // 挂在大图窗口上：它比普通窗口高，单独弹出来会被压在后面
+                guard await p.beginSheetModal(for: window) == .OK, let to = p.url else { return }
+                try await ViewerStage.shared.aside { try f.write(to) }; app.toast("已存为：\(to.lastPathComponent)", saved: [to])
+            } catch { app.toast(why(error)) }
         }
     }
 }

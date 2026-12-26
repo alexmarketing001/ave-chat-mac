@@ -127,11 +127,9 @@ struct BubbleShape: InsettableShape {
 }
 
 /// 一行消息怎么摆：第一个子视图是内容（气泡），靠左或靠右，最宽不超过 bubbleWidth；第二个（可以没有）是头像，贴在内容左边的底下。
-/// 宽度只看整行有多宽，不看旁边多了什么（多选的勾、头像）：这样进出多选时文字不会重新折行，行高不变
+/// 宽度只看整行有多宽，不看旁边多了什么（头像）；多选的勾是盖上去的，不占这里的位置：这样进出多选时文字不会重新折行，行高不变
 struct RowAlign: Layout {
     var trailing: Bool
-    /// 靠左时左边让出多少（多选的勾）
-    var lead: CGFloat = 0
     /// 靠左时头像那一格的宽：内容从它右边开始，不管这一行画不画头像
     var inset: CGFloat = 0
     private func offer(_ w: CGFloat) -> ProposedViewSize { ProposedViewSize(width: RowStyle.bubbleWidth(row: w), height: nil) }
@@ -143,8 +141,8 @@ struct RowAlign: Layout {
     func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let v = subviews.first else { return }
         let size = v.sizeThatFits(offer(b.width))
-        v.place(at: CGPoint(x: trailing ? b.maxX - size.width : b.minX + lead + inset, y: b.maxY), anchor: .bottomLeading, proposal: offer(b.width))
-        if subviews.count > 1 { subviews[1].place(at: CGPoint(x: b.minX + lead, y: b.maxY), anchor: .bottomLeading, proposal: .unspecified) }
+        v.place(at: CGPoint(x: trailing ? b.maxX - size.width : b.minX + inset, y: b.maxY), anchor: .bottomLeading, proposal: offer(b.width))
+        if subviews.count > 1 { subviews[1].place(at: CGPoint(x: b.minX, y: b.maxY), anchor: .bottomLeading, proposal: .unspecified) }
     }
 }
 

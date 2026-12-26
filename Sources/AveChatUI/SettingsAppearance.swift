@@ -46,7 +46,7 @@ struct AppearancePage: View {
                     StepSlider(value: shown, range: 13...18, moved: { size = $0 }) { v in size = v; if v != set.textSize { set.textSize = v } }
                     Text("A").font(.system(size: 18, weight: .regular)).foregroundStyle(Theme.muted)
                     Text("\(Int(shown)) 号").font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.text2).frame(width: 40, alignment: .trailing)
-                    SmallButton(title: "默认", disabled: shown == 14) { size = nil; set.textSize = 14 }
+                    PushButton(title: "默认", height: 26, disabled: shown == 14) { size = nil; set.textSize = 14 }
                 }.padding(.horizontal, 14).frame(minHeight: 50)
             }
         }
@@ -54,12 +54,22 @@ struct AppearancePage: View {
     }
 }
 
-/// 一格一格的滑杆。拖的时候只报 moved，松手才报 done
+/// 一格一格的滑杆。拖的时候只报 moved，松手才报 done。新系统用原生的（玻璃滑块），老系统自己画
 private struct StepSlider: View {
     let value: Double, range: ClosedRange<Double>
     let moved: (Double) -> Void, done: (Double) -> Void
+    /// 原生滑杆正拖着，拖到了哪。没在拖却变了，是键盘、辅助功能调的：直接算数
+    @State private var held: Double?
     private let knob: CGFloat = 20
     var body: some View {
+        if GlassLook.native {
+            Slider(value: Binding(get: { held ?? value }, set: { v in if held == nil { done(v) } else { held = v; moved(v) } }), in: range, step: 1) { EmptyView() } onEditingChanged: { on in
+                if on { held = value } else if let v = held { held = nil; done(v) }
+            }
+                .labelsHidden().tint(Theme.accent).accessibilityLabel("消息字号").accessibilityValue("\(Int(value)) 号")
+        } else { old }
+    }
+    private var old: some View {
         GeometryReader { g in
             let span = range.upperBound - range.lowerBound, track = max(1, g.size.width - knob)
             let x = CGFloat((value - range.lowerBound) / span) * track
@@ -110,22 +120,31 @@ private struct WindowThumb: View {
     }
     private func hex(_ h: UInt32) -> Color { Color(red: Double(h >> 16 & 255) / 255, green: Double(h >> 8 & 255) / 255, blue: Double(h & 255) / 255) }
     private func one(dark: Bool) -> some View {
-        let rail = hex(dark ? 0x141519 : 0xeceef3), card = hex(dark ? 0x1a1b20 : 0xffffff), wall = hex(dark ? 0x0f1014 : 0xe4e7f2)
-        let ink = hex(dark ? 0x3a3b45 : 0xd5d8e2), bubble = hex(dark ? 0x26272e : 0xffffff)
+        let list = hex(dark ? 0x1a1b20 : 0xffffff), wall = hex(dark ? 0x16171d : 0xdfe3f1), ink = hex(dark ? 0x3f414c : 0xd0d4e0)
+        // 浮着的玻璃：比底下亮一点，带一圈细边
+        let glass = dark ? Color.white.opacity(0.15) : Color.white.opacity(0.78), edge = dark ? Color.white.opacity(0.14) : Color.black.opacity(0.09), bubble = hex(dark ? 0x2a2b34 : 0xffffff)
+        func float<S: InsettableShape>(_ s: S) -> some View { s.fill(glass).overlay(s.strokeBorder(edge, lineWidth: 0.5)) }
         return HStack(spacing: 0) {
-            rail.frame(width: 13).overlay(alignment: .top) { VStack(spacing: 4) { ForEach(0..<3, id: \.self) { i in Circle().fill(i == 0 ? Theme.accent : ink).frame(width: 5, height: 5) } }.padding(.top, 9) }
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(0..<4, id: \.self) { i in
-                    HStack(spacing: 4) { Circle().fill(i == 1 ? Color.white.opacity(0.9) : ink).frame(width: 8, height: 8); Capsule().fill(i == 1 ? Color.white.opacity(0.9) : ink).frame(width: i % 2 == 0 ? 26 : 20, height: 4) }
-                        .padding(.horizontal, 4).frame(width: 46, height: 13, alignment: .leading).background(i == 1 ? Theme.accent : .clear, in: .rect(cornerRadius: 3.5))
-                }
+            HStack(alignment: .top, spacing: 3) {
+                // 内缩的分组栏
+                RoundedRectangle(cornerRadius: 5).fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045)).frame(width: 11)
+                    .overlay(alignment: .top) { VStack(spacing: 4) { ForEach(0..<3, id: \.self) { i in Circle().fill(i == 0 ? Theme.accent : ink).frame(width: 5, height: 5) } }.padding(.top, 5) }.padding(.vertical, 4)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(0..<4, id: \.self) { i in
+                        HStack(spacing: 4) { Circle().fill(i == 1 ? Color.white.opacity(0.92) : ink).frame(width: 8, height: 8); Capsule().fill(i == 1 ? Color.white.opacity(0.92) : ink).frame(width: i % 2 == 0 ? 25 : 19, height: 4) }
+                            .padding(.horizontal, 3).frame(width: 44, height: 13, alignment: .leading).background(i == 1 ? Theme.accent : .clear, in: .rect(cornerRadius: 4))
+                    }
+                }.padding(.top, 5)
+            }
+            .padding(.horizontal, 4).frame(maxHeight: .infinity, alignment: .top).background(list)
+            // 左下角的标签胶囊浮在列表上面
+            .overlay(alignment: .bottom) { float(Capsule()).background(list, in: .capsule).frame(width: 32, height: 11).overlay { HStack(spacing: 4) { ForEach(0..<3, id: \.self) { i in Circle().fill(i == 1 ? Theme.accent : ink).frame(width: 5, height: 5) } } }.offset(x: 7).padding(.bottom, 4) }
+            VStack(spacing: 4) {
+                HStack(spacing: 3) { float(Capsule()).frame(height: 10); float(Capsule()).frame(width: 17, height: 10) }
+                RoundedRectangle(cornerRadius: 5).fill(bubble).frame(width: 38, height: 11).frame(maxWidth: .infinity, alignment: .leading)
+                RoundedRectangle(cornerRadius: 5).fill(Theme.accent).frame(width: 32, height: 11).frame(maxWidth: .infinity, alignment: .trailing)
                 Spacer(minLength: 0)
-            }.padding(.top, 7).padding(.horizontal, 3).frame(width: 52).frame(maxHeight: .infinity).background(card)
-            VStack(spacing: 5) {
-                Spacer(minLength: 0)
-                RoundedRectangle(cornerRadius: 5).fill(bubble).frame(width: 40, height: 12).frame(maxWidth: .infinity, alignment: .leading)
-                RoundedRectangle(cornerRadius: 5).fill(Theme.accent).frame(width: 34, height: 12).frame(maxWidth: .infinity, alignment: .trailing)
-                Capsule().fill(card).frame(height: 8)
+                HStack(spacing: 3) { float(Capsule()).frame(height: 10); Circle().fill(Theme.accent).frame(width: 10, height: 10) }
             }.padding(5).frame(maxWidth: .infinity, maxHeight: .infinity).background(wall)
         }
     }

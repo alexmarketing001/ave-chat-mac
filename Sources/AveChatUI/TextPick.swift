@@ -204,7 +204,7 @@ enum PickSource {
     }
     /// 反过来，又去输入框里选了字（⌘A、Shift + 方向键都不经过鼠标）：消息里的清掉。拼字时选着的是拼音，不算
     private func fieldPicked(_ n: Notification) {
-        guard let t = n.object as? NSTextView, t.window != nil, t.window === driver?.table.window, t.window?.firstResponder === t, !t.hasMarkedText(), t.selectedRange().length > 0 else { return }
+        guard let t = n.object as? NSTextView, t.window != nil, t.window === driver?.table.window, t.window !== SheetStage.covering, t.window?.firstResponder === t, !t.hasMarkedText(), t.selectedRange().length > 0 else { return }
         clear()
     }
 
@@ -222,7 +222,8 @@ enum PickSource {
         // 按住 Control 点就是右键：和右键一样留着选中的，菜单里才有「复制选中的文字」
         if e.modifierFlags.contains(.control) { return }
         guard let t = driver?.table, let w = t.window else { clear(); return }
-        guard e.window === w, !hooks.menuOpen(), let root = w.contentView?.superview else { return }
+        // 面板盖在这个窗口上时，点的是面板，不是「点到别处」
+        guard e.window === w, SheetStage.covering !== w, !hooks.menuOpen(), let root = w.contentView?.superview else { return }
         let hit = root.hitTest(root.convert(e.locationInWindow, from: nil))
         if hit is NSScroller || (hit === t && wants(e)) { return }
         clear()

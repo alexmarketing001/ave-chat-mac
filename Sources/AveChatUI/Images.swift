@@ -45,20 +45,86 @@ import ChatCore
 private struct LoaderKey: EnvironmentKey { static let defaultValue: ImageLoader? = nil }
 extension EnvironmentValues { var imageLoader: ImageLoader? { get { self[LoaderKey.self] } set { self[LoaderKey.self] = newValue } } }
 
+/// 一张从中转取的图。手里已经有的直接画；要现取的，到了以后在占位上面淡进来，占位自己不动、等淡完才撤
 struct RemoteImage<Fallback: View>: View {
     let path: String?
     var fill = true
     /// 会动的图就动起来（表情包用）
     var animated = false
+    /// 这是谁的图。同一个主人换了地址（换了头像）时，旧的一直画到新的到；不给，或者主人也换了（列表里的行拿去画别人），旧的马上撤掉，不张冠李戴
+    var owner: String? = nil
     @ViewBuilder let fallback: () -> Fallback
     @Environment(\.imageLoader) private var loader
-    @State private var image: NSImage?
+    /// 手里这张
+    @State private var held: ImageHeld?
+    /// 换下来的那张。只在淡入的那一下里垫在底下
+    @State private var old: ImageHeld?
+    /// 正在淡进来：底下垫的还不能撤
+    @State private var fading = false
     var body: some View {
+        let now = ImageHeld.pick(path, owner: owner, held: held, cached: path.flatMap { loader?.cached($0) })
         ZStack {
-            if let img = image ?? path.flatMap({ loader?.cached($0) }) { Image(nsImage: img).resizable().aspectRatio(contentMode: fill ? .fill : .fit); if animated, let path, let d = loader?.movingData(path) { MovingImage(data: d).id(path) } } else { fallback() }
+            if now == nil || fading { Group { if fading, let old { picture(old) } else { fallback() } }.transition(.identity) }
+            // 只有现取回来的才淡入。别处的动画里顺带换成手里有的图时不淡
+            if let now {
+                if fading { FadeInImage(image: now.image).aspectRatio(now.image.size, contentMode: fill ? .fill : .fit).id(now.path).transition(.identity) }
+                else { picture(now).id(now.path).transition(.identity) }
+            }
         }
+        .task(id: path) { await load() }
+    }
+    @ViewBuilder private func picture(_ h: ImageHeld) -> some View {
+        Image(nsImage: h.image).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+        if animated, let d = loader?.movingData(h.path) { MovingImage(data: d).id(h.path) }
+    }
+    private func load() async {
+        fading = false; old = nil
+        guard let path else { held = nil; return }
+        // 滚出去又滚回来：还是这一张，什么都不用动
+        if held?.path == path { return }
+        if let hit = loader?.cached(path) { held = ImageHeld(path: path, owner: owner, image: hit); return }
+        let img = await loader?.load(path)
         // 换了地址，上一张的任务被取消：它晚回来也不能把图换回去
-        .task(id: path) { image = nil; if let path { let img = await loader?.load(path); if !Task.isCancelled { image = img } } }
+        if Task.isCancelled { return }
+        let last = held.flatMap { $0.owner != nil && $0.owner == owner ? $0 : nil }
+        guard let img else { held = last; return }
+        old = last
+        // 不用 withAnimation：那样淡入的每一帧整行都要重算，第一次往上翻、头像和图片陆续取回来时会掉帧
+        fading = true; held = ImageHeld(path: path, owner: owner, image: img)
+        // 按时间收尾，不等系统报动画结束：窗口被挡住时它不一定报，占位会一直垫着
+        try? await Task.sleep(for: .seconds(Motion.Time.row + 0.05))
+        if !Task.isCancelled { fading = false; old = nil }
+    }
+}
+/// 淡进来的那 0.2 秒里画的图：透明度由图层自己走，走完就换回普通的图
+struct FadeInImage: NSViewRepresentable {
+    static let key = "ave.fade"
+    final class V: NSView {
+        override func hitTest(_ p: NSPoint) -> NSView? { nil }
+        override var wantsUpdateLayer: Bool { true }
+    }
+    let image: NSImage
+    func makeNSView(context: Context) -> V {
+        let v = V(); v.wantsLayer = true; v.setAccessibilityElement(false)
+        guard let l = v.layer else { return v }
+        // 比例由外面定好了，这里铺满就行
+        l.contents = image; l.contentsGravity = .resize; l.minificationFilter = .trilinear
+        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0; a.toValue = 1; a.duration = Motion.reduced ? Motion.Time.fade : Motion.Time.row; a.timingFunction = .init(name: .easeOut)
+        l.add(a, forKey: Self.key)
+        return v
+    }
+    func updateNSView(_ v: V, context: Context) {}
+    func sizeThatFits(_ p: ProposedViewSize, nsView: V, context: Context) -> CGSize? { p.replacingUnspecifiedDimensions(by: image.size) }
+}
+/// 手里的一张图：哪个地址的、谁的
+struct ImageHeld: Equatable {
+    var path: String, owner: String?, image: NSImage
+    /// 现在该画哪张。地址对得上的 > 缓存里有的 > 同一个主人的旧图；都没有就是 nil（画占位）
+    static func pick(_ path: String?, owner: String?, held: ImageHeld?, cached: NSImage?) -> ImageHeld? {
+        guard let path else { return nil }
+        if let held, held.path == path { return held }
+        if let cached { return ImageHeld(path: path, owner: owner, image: cached) }
+        return held.flatMap { $0.owner != nil && $0.owner == owner ? $0 : nil }
     }
 }
 
@@ -98,7 +164,7 @@ struct Avatar: View {
     var size: CGFloat = 36, corner: CGFloat? = nil
     var body: some View {
         let c = Theme.avatar(key)
-        RemoteImage(path: path) {
+        RemoteImage(path: path, owner: key) {
             Text(name.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "?")
                 .font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(c.ink)
                 .frame(width: size, height: size).background(c.bg)

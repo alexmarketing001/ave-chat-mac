@@ -270,6 +270,21 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         await s.open(g)
         #expect(!f.hit)
     }
+    @MainActor @Test func 写草稿不惊动会话列表_切走才显示() async {
+        let s = ChatStore(api: make(Self.threeGroups), vault: MemoryVault("tok"), canWrite: true); await s.start(); s.stop()
+        await s.open("g1")
+        final class Flag: @unchecked Sendable { var hit = false }
+        func watch() -> Flag { let f = Flag(); withObservationTracking { _ = s.listDrafts } onChange: { f.hit = true }; return f }
+        let typing = watch()
+        for t in ["写", "写到", "写到一半"] { s.drafts["g1"] = t }
+        #expect(!typing.hit && s.listDrafts.isEmpty)
+        await s.open("g2"); #expect(typing.hit && s.listDrafts == ["g1": "写到一半"])
+        // 别的会话的草稿变了照样看得到；清空的不留
+        s.drafts["g3"] = "三"; #expect(s.listDrafts == ["g1": "写到一半", "g3": "三"])
+        s.drafts["g3"] = ""; #expect(s.listDrafts == ["g1": "写到一半"])
+        await s.open("g1"); #expect(s.listDrafts.isEmpty)
+        await s.open("g2"); await s.signOut(); #expect(s.listDrafts.isEmpty)
+    }
     @MainActor @Test func 没在看的时候不标已读回来再补() async {
         var last = 3
         let a = make { r in

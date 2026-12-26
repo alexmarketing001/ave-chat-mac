@@ -15,6 +15,8 @@ struct ChatListSearchField: NSViewRepresentable {
     var onSubmit: () -> Void = {}
     var onEscape: () -> Void = {}
     var onFocus: (Bool) -> Void = { _ in }
+    /// 框建好了交出去：要当场拿焦点、等不到下一次刷新的地方用
+    var onField: (Field) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> Field {
@@ -29,6 +31,7 @@ struct ChatListSearchField: NSViewRepresentable {
         // 开窗口时系统会把第一个能输入的框设成焦点：搜索框不要，只在点它或按 ⌘K 时才拿
         f.refusesFirstResponder = !tabs
         context.coordinator.blurTick = blurTick; context.coordinator.focusTick = focusTick
+        onField(f)
         return f
     }
     func updateNSView(_ f: Field, context: Context) {

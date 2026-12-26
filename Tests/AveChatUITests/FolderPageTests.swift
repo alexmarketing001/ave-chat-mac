@@ -75,7 +75,41 @@ private func chat(_ id: String, at: Int, direct: Bool = false) -> ChatGroup {
         #expect(!EscCatcher.elsewhere(nil) && !EscCatcher.elsewhere(w))
         w.beginSheet(sheet); #expect(EscCatcher.elsewhere(w) && EscCatcher.elsewhere(sheet)); w.endSheet(sheet); #expect(!EscCatcher.elsewhere(w))
     }
-    @Test func 名字来回转不丢() { for p in [CoverPage.person("folder:x"), .folders, .folder("a:b"), .person("")] { #expect(CoverPage(key: p.key) == p) } }
+    /// 26 上「新建」「关于」这些是窗口里的一层，不是单独的窗口：焦点、按键、点击都要自己管住
+    @Test func 窗口里的面板管住焦点和按键_关上还回去() async throws {
+        let app = await ready(), w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false; w.alphaValue = 0; w.orderFrontRegardless(); defer { w.orderOut(nil) }
+        let page = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700)), behind = NSTextField(frame: NSRect(x: 10, y: 10, width: 200, height: 24)), stage = SheetStage(app: app)
+        w.contentView = page; stage.frame = page.bounds; page.addSubview(behind); page.addSubview(stage)
+        func key(_ c: String, _ code: UInt16) -> NSEvent { NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)! }
+        func at() -> NSView? { PageFocus.view(w) }
+        func until(_ ok: () -> Bool) async throws { for _ in 0..<200 where !ok() { try await Task.sleep(for: .milliseconds(10)) }; #expect(ok()) }
+        w.makeFirstResponder(behind); #expect(at() === behind && stage.hitTest(NSPoint(x: 20, y: 20)) == nil && !stage.key(key("a", 0)))
+        // 打开：焦点进面板的搜索框，后面点不到，后面的整页也不接 Esc
+        app.ui.openFolders(); app.ui.sheet = .newChat; stage.show(.newChat)
+        try await until { at() != nil && at() !== behind }
+        #expect(at()?.isDescendant(of: stage) == true && stage.hitTest(NSPoint(x: 20, y: 20)) != nil && EscCatcher.elsewhere(w) && stage.isAccessibilityModal())
+        // 后面的东西抢焦点：拿回来
+        w.makeFirstResponder(behind); try await until { at()?.isDescendant(of: stage) == true }
+        // Esc 只关面板，后面的整页留着；焦点还给原来的框
+        #expect(stage.key(key("\u{1b}", 53)) && app.ui.sheet == nil && app.ui.pages == [.folders])
+        stage.show(nil); #expect(at() === behind && stage.hitTest(NSPoint(x: 20, y: 20)) == nil && !EscCatcher.elsewhere(w))
+        // 没有输入框的面板：字母、回车都不落到后面
+        app.ui.sheet = .about; stage.show(.about); try await until { at() !== behind }
+        #expect(stage.key(key("a", 0)) && stage.key(key("\r", 36)) && behind.stringValue.isEmpty)
+        // 焦点停在面板的按钮上（系统开了键盘导航）：空格照样归按钮，回车不落到后面
+        #expect(w.makeFirstResponder(stage.subviews.first) && !stage.key(key(" ", 49)) && stage.key(key("\r", 36)) && stage.key(key("\r", 76)))
+        app.ui.sheet = nil; stage.show(nil); #expect(at() === behind)
+        // 框里原来有字：关上以后光标、选中的几个字还在原处，不是全选（全选的话接着打字就盖掉了）
+        behind.stringValue = "交易讨论"
+        for r in [NSRange(location: 4, length: 0), NSRange(location: 1, length: 2)] {
+            w.makeFirstResponder(behind); (w.firstResponder as? NSTextView)?.setSelectedRange(r)
+            app.ui.sheet = .about; stage.show(.about); try await until { at() !== behind }
+            app.ui.sheet = nil; stage.show(nil); #expect(at() === behind && (w.firstResponder as? NSTextView)?.selectedRange() == r)
+        }
+        stage.stop()
+    }
+    @Test func 名字来回转不丢() { for p in [CoverPage.person("folder:x"), .info("person:@TGS#1"), .info(""), .folders, .folder("a:b"), .person("")] { #expect(CoverPage(key: p.key) == p) } }
 
     private func ready() async -> AppModel {
         setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1)
@@ -94,7 +128,9 @@ private func chat(_ id: String, at: Int, direct: Bool = false) -> ChatGroup {
         // 盖着的时候上下键不换后面的会话
         #expect(ChatListKeys.quiet(app)); ui.openFolders(); #expect(!ChatListKeys.quiet(app))
         // 要用到聊天区的命令先把它露出来
-        for c in ["write", "find", "info"] { ui.openFolders("a"); AppCommands.run(c, app); #expect(ui.pages.isEmpty, "\(c)") }
+        for c in ["write", "find"] { ui.openFolders("a"); AppCommands.run(c, app); #expect(ui.pages.isEmpty, "\(c)") }
+        // 群资料自己也是一页：换成它，不叠在分组页上
+        ui.openFolders("a"); AppCommands.run("info", app); #expect(ui.pages == [.info(ids[1])]); ui.closePages()
         ui.openFolders("a"); AppCommands.run("escape", app); #expect(ui.pages == [.folders]); AppCommands.run("escape", app); #expect(ui.pages.isEmpty)
         AppCommands.run("settings:folders", app); #expect(ui.tab == .settings && ui.pages == [.folders])
     }
@@ -390,7 +426,7 @@ private func chat(_ id: String, at: Int, direct: Bool = false) -> ChatGroup {
             s.setFrameSize(NSSize(width: 420, height: 500)); #expect(heights(d) == old, "盖着：先不动")
             try await until { d.batches > 0 && !d.catchingUp }; #expect(d.batches > 2, "分了好几批，不是一口气量完"); #expect(heights(d) == want)
             if bottom { #expect(d.atBottom && abs(d.table.rect(ofRow: 199).maxY + MessageTableDriver.foot - d.scroll.contentView.bounds.maxY) < 1) } else { #expect(abs(y(90) - before) < 1) }
-            #expect(MessageTableDriver.gentle == 0); _ = w
+            #expect(s.easing == 0); _ = w
         }
     }
     @Test func 量到一半就露出来_看得见的马上是对的() async throws {
@@ -403,6 +439,6 @@ private func chat(_ id: String, at: Int, direct: Bool = false) -> ChatGroup {
         s.follow(stack: []); try await until { d.scroll.contentView.bounds.width == 420 }
         for i in 390..<400 { #expect(d.table.rect(ofRow: i).height == right.table.rect(ofRow: i).height) }
         try await until { !d.catchingUp }; for i in stride(from: 0, to: 400, by: 13) { #expect(d.table.rect(ofRow: i).height == right.table.rect(ofRow: i).height) }
-        #expect(d.atBottom && MessageTableDriver.gentle == 0); _ = w
+        #expect(d.atBottom && s.easing == 0); _ = w
     }
 }

@@ -9,6 +9,7 @@ import ChatCore
 ///   motion:send=文字 / recv=文字 / burst / settle     自己发 / 别人发 / 连发三条 / 发完等正式消息换上来
 ///   motion:click=x,y          点资料页上的某处，看它怎么滑出去
 ///   motion:enter / esc / goto=名字   真的按回车发送 / 按 Esc 返回 / 从资料页去另一个会话
+///   motion:info               打开（再来一次就收起）群资料
 ///   motion:folders / edit=分组名 / popped   打开（再来一次就收起）聊天分组页 / 再进这个分组的编辑页 / 退一层
 ///   motion:foldertap          分组页、编辑页快速开开关关，中途换标签页
 ///   motion:place              把分组栏换到另一边，量整个窗口挪动时的停顿（=图片路径：挪到一半画一张）
@@ -83,6 +84,7 @@ extension Probe {
         switch kv[0] {
         case "open": await sample("打开资料", page: true) { ui.profile = who }
         case "back": await sample("返回", page: true) { ui.profile = nil }
+        case "info": await sample("群资料页", page: true) { ui.toggleInfo(id) }
         case "folders": await sample("聊天分组页", page: true) { ui.toggleFolders() }
         case "edit": if let f = app.local.data.folders.first(where: { $0.name.contains(v) }) { await sample("编辑「\(f.name)」", page: true, level: 1) { ui.openFolders(f.id) } }
         case "popped": await sample("退一层", page: true, level: max(0, ui.pages.count - 1)) { ui.back() }
@@ -161,7 +163,7 @@ extension Probe {
 
     /// 按图层「此刻」的样子画（带着走到一半的位移和透明度）。毛玻璃画不出来，那几块是空的
     static func layerShot(_ path: String) {
-        guard let root = window?.contentView?.superview, let l = root.layer?.presentation() ?? root.layer else { return }
+        guard let root = front?.contentView?.superview, let l = root.layer?.presentation() ?? root.layer else { return }
         let size = root.bounds.size
         guard let ctx = CGContext(data: nil, width: Int(size.width * 2), height: Int(size.height * 2), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
         ctx.scaleBy(x: 2, y: 2); l.render(in: ctx)

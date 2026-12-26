@@ -24,7 +24,7 @@ struct RowView: View {
         case let .day(_, label): Pill(text: label).padding(.top, 10).padding(.bottom, 4)
         case .unread:
             Text("以下是新消息").font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.accentInk)
-                .frame(maxWidth: .infinity).frame(height: 24).glass(Capsule(), shadow: false).padding(.top, 10).padding(.bottom, 2)
+                .frame(maxWidth: .infinity).frame(height: 24).rowPlate(Capsule()).padding(.top, 10).padding(.bottom, 2)
         case let .tip(_, text, time): Pill(text: text, time: time).padding(.top, 6).padding(.bottom, 1)
         case let .message(m, mine, joined, time, atMe): MessageRow(m: m, mine: mine, joined: joined, time: time, atMe: atMe, chat: chat, end: end)
         case let .outgoing(o, joined, time): OutgoingRow(item: o, joined: joined, time: time, chat: chat, end: end)
@@ -44,7 +44,7 @@ struct Pill: View {
         }
         .font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.text2)
         .padding(.horizontal, 11).padding(.vertical, 4).frame(minHeight: 24)
-        .glass(RoundedRectangle(cornerRadius: 12), shadow: false)
+        .rowPlate(RoundedRectangle(cornerRadius: 12))
         .frame(maxWidth: .infinity)
     }
 }
@@ -60,7 +60,7 @@ private struct FoldedRow: View {
                 Text("还有 \(messages.count) 条一样的内容"); Text("·").foregroundStyle(Theme.faint); Text("展开").foregroundStyle(Theme.accentInk)
             }
             .font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.text2)
-            .padding(.horizontal, 11).frame(height: 24).glass(Capsule(), shadow: false).contentShape(.capsule)
+            .padding(.horizontal, 11).frame(height: 24).rowPlate(Capsule()).contentShape(.capsule)
         }
         .buttonStyle(.plain).help("同一段话连着发了很多条，这里收起来了").frame(maxWidth: .infinity).padding(.top, 5).padding(.bottom, 1)
     }

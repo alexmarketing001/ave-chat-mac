@@ -12,8 +12,21 @@ enum ChatSearch {
             guard !m.recalled, !m.hidden, !m.isTip, !skip(m.seq) else { return nil }
             // 文字消息找正文；图片、文件、卡片这些找它的摘要（文件名、卡片标题在里面）
             let body = m.plainText.isEmpty ? m.summary : m.plainText
-            return body.range(of: k, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]) != nil ? m.seq : nil
+            return body.range(of: k, options: loose) != nil ? m.seq : nil
         }
+    }
+    static let loose: String.CompareOptions = [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]
+    /// 这段字里命中的都在哪（和上面找消息用同一套规矩）。一条里命中太多次的只标前面这些
+    static func ranges(_ text: String, keyword: String, most: Int = 100) -> [NSRange] {
+        let s = text as NSString, k = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty else { return [] }
+        var out: [NSRange] = [], from = 0
+        while from < s.length, out.count < most {
+            let r = s.range(of: k, options: NSString.CompareOptions(rawValue: loose.rawValue), range: NSRange(location: from, length: s.length - from))
+            guard r.location != NSNotFound, r.length > 0 else { break }
+            out.append(r); from = NSMaxRange(r)
+        }
+        return out
     }
     /// 上一条（更早，step = +1）/ 下一条（更新，step = -1）。到头了就停在那里。current 不在结果里时从最新一条开始
     static func move(_ hits: [Int], current: Int?, step: Int) -> Int? {
@@ -27,7 +40,7 @@ enum ChatSearch {
 struct ConversationSearchBar: View {
     @Environment(AppModel.self) private var app
     let chat: String
-    /// 聊天区窄（开着群资料、窗口小）时用短写法
+    /// 聊天区窄（窗口小）时用短写法
     var compact = false
     /// 现在停在哪一条
     @State private var current: Int?
@@ -51,7 +64,7 @@ struct ConversationSearchBar: View {
                 // 输入框自己收到 Esc 只会把字清掉，这里接过来直接关掉搜索条
                 .onKeyPress(.escape) { escape(menuOpen); return .handled }
             Text(Self.status(blank: blank, at: at, count: hits.count, compact: compact))
-                .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
+                .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.onGlassMuted).lineLimit(1).fixedSize()
             if conv?.hasOlder == true {
                 if compact {
                     IconButton(icon: "arrow.up.to.line", help: "再往前取一些：把更早的消息取下来一页，再接着找", size: 28) { Task { await app.store.loadOlder(chat) } }.disabled(loading).opacity(loading ? 0.4 : 1)
@@ -68,6 +81,11 @@ struct ConversationSearchBar: View {
         .padding(.leading, 14).padding(.trailing, 6).frame(height: 40).glass(Capsule())
         .onExitCommand { escape(menuOpen) }
         .onAppear { typing = true }
+        // 正文里标出命中的字：找什么、停在哪条都告诉消息列表（见 FoundSurface）
+        .onChange(of: Finding(chat: chat, key: key, seq: current), initial: true) { _, f in MenuCenter.shared.find(f) }
+        .onDisappear { MenuCenter.shared.find(nil) }
+        // 盖着的整页收起来、露出这一条：接着在这里打字
+        .onChange(of: app.ui.pages.isEmpty) { _, clear in if clear { typing = true } }
         // 停手 0.3 秒再跳到最新的一条命中：每打一个字都跳，画面会乱晃
         .task(id: key) {
             current = nil
@@ -93,5 +111,40 @@ struct ConversationSearchBar: View {
     private func escape(_ menuOpen: Bool) {
         if menuOpen || app.ui.menu != nil || NSApp.currentEvent?.timestamp == MenuCenter.shared.handledKey { return }
         close()
+    }
+}
+
+/// 群内搜索正在找什么、停在哪一条
+struct Finding: Equatable {
+    var chat: String, key: String, seq: Int?
+    /// false：搜索条关了，标记正在淡掉
+    var on = true
+}
+
+/// 命中的字垫一块黄底，停在的那条深一些。只有开着搜索、而且这段字里真有命中时才挂；不改字的大小和位置，行高不变
+struct FoundSurface: ViewModifier {
+    static let plain = 0.35, current = 0.7, corner: CGFloat = 3, fade = 0.2
+    let text: String, hits: [NSRange], now: Bool, on: Bool
+    var atAll = false
+    var room: String? = nil
+    @Environment(AppModel.self) private var app
+    private static let ink = RowStyle.dyn(0xffcc00, 0xc08a00)
+
+    func body(content: Content) -> some View {
+        let t = PickText(text, RichText.cut(text, atAll: atAll, app))
+        if #available(macOS 15, *) {
+            content.backgroundPreferenceValue(Text.LayoutKey.self) { found in
+                GeometryReader { g in paint(PickBlock(block: 0, text: t, frame: .zero, lines: PickBlock.lines(found.map { (g[$0.origin], $0.layout) }, t))) }
+            }
+        } else {
+            content.background { GeometryReader { g in paint(PickBlock(block: 0, text: t, frame: .zero, lines: PickBlock.oldLines(t, room: room, size: g.size, font: Theme.textSize))) } }
+        }
+    }
+    private func paint(_ b: PickBlock) -> some View {
+        let boxes = PickLayout([b]).map { l in hits.flatMap { l.boxes($0)[0] ?? [] } } ?? []
+        return Path { p in for r in boxes { p.addRoundedRect(in: r.insetBy(dx: -1, dy: 0), cornerSize: CGSize(width: Self.corner, height: Self.corner)) } }
+            .fill(Self.ink).opacity(!on ? 0 : now ? Self.current : Self.plain)
+            .animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : Self.fade), value: now).animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : Self.fade), value: on)
+            .accessibilityHidden(true)
     }
 }

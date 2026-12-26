@@ -14,6 +14,8 @@ public final class AveAppDelegate: NSObject, NSApplicationDelegate {
     }
     /// 关掉窗口只是收起来：应用还在程序坞里，继续按慢节奏看有没有新消息
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    /// 退出（⌘Q、菜单、程序坞）：还有没发完的先问一句。截图检查不问
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { Backstage.on || AppLifecycle.shared.mayQuit() ? .terminateNow : .terminateCancel }
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { AppLifecycle.showMainWindow() }
         return true
@@ -38,10 +40,18 @@ public struct AppHooks: ViewModifier {
     private var monitor: Any?
     /// 已经处理过「打开上次的会话」的那一次登录
     private var restored: ObjectIdentifier?
+    /// 已经点过「仍然退出」
+    private var quitting = false
+    func mayQuit() -> Bool {
+        guard !quitting, let app, !QuitAsk.pass(app, quit: { [weak self] in self?.quitting = true; NSApp.terminate(nil) }) else { return true }
+        Self.showMainWindow(); return false
+    }
 
     static var mainWindow: NSWindow? { NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) } }
     static func showMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
+        if !Backstage.on { NSApp.activate(ignoringOtherApps: true) }
+        // 要看的是主窗口：盖在它上面的大图先收掉
+        ViewerStage.shared.drop()
         if let w = mainWindow { if w.isMiniaturized { w.deminiaturize(nil) }; w.makeKeyAndOrderFront(nil) } else { shared.reopen?() }
         shared.interceptClose()
     }
@@ -49,6 +59,7 @@ public struct AppHooks: ViewModifier {
     /// 真的关掉的话，重新打开时界面会从头来一遍，回到第一个会话
     static func hideMainWindow() {
         guard let w = mainWindow, w.attachedSheet == nil else { return }
+        ViewerStage.shared.drop()
         if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil); return }
         w.orderOut(nil)
     }
@@ -65,6 +76,7 @@ public struct AppHooks: ViewModifier {
         guard self.app !== app else { return }
         self.app = app
         SettingsActions.dropDemoWrites(app)
+        ViewerStage.shared.attach(app)
         CopyMenu.shared.watch()
         // 注意不能写成 self?.key(e) ?? e：key 回 nil 的意思是「这一下用掉了」，那样写会又把按键放回去，
         // 结果是这里收了一层，按键还接着传给别的监听和输入框（一次 Esc 收两层、盖着东西时回车照样发出去，都是这么来的）
@@ -105,11 +117,13 @@ public struct AppHooks: ViewModifier {
 
     /// 全局的 Esc 和回车：只管主窗口，面板开着、输入法正在拼字时不插手
     private func key(_ e: NSEvent) -> NSEvent? {
+        if ViewerStage.shared.eats(e) { return nil }
         if e.keyCode == 36 || e.keyCode == 76 { return enter(e) }
+        if let c = AppChords.command(e.keyCode, e.charactersIgnoringModifiers ?? "", e.modifierFlags) { return chord(c, e) }
         guard e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return e }
         // 同一次 Esc 只收一层。Esc 有好几处各自在听，先后不固定：别处（右键菜单、资料页、面板）收过这一下了，这里就到此为止
         if e.timestamp == MenuCenter.shared.handledKey { return nil }
-        guard let app, app.store.phase == .ready, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
+        guard let app, app.store.phase == .ready, app.ui.sheet == nil, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
         let text = w.firstResponder as? NSTextView
         if text?.hasMarkedText() == true { return e }
         // 确认框开着：Esc 就是取消
@@ -125,21 +139,30 @@ public struct AppHooks: ViewModifier {
         if ui.menu == nil, ui.viewer == nil, !ui.pages.isEmpty, PageFocus.typingBeside(w) { return e }
         // 不在聊天页时，聊天页里的多选、群内搜索看不见，不算可收的层
         let inChat = ui.tab == .chats
-        guard let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: !ui.pages.isEmpty, viewer: ui.viewer != nil, selecting: inChat && ui.selecting, chatSearch: inChat && ui.chatSearch != nil, typing: text != nil) else {
-            // 别的层都没开：窗口窄、群资料是盖在聊天区上的摆法时，Esc 收起它
-            let room = (w.contentView?.bounds.width ?? 0) - AppShell.rail(app) - AppShell.listWidth - 1
-            if inChat, ui.inspector, !AppShell.inspectorBeside(room), text?.hasMarkedText() != true { MenuCenter.shared.handledKey = e.timestamp; ui.inspector = false; return nil }
-            return e
-        }
+        guard let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: !ui.pages.isEmpty, viewer: ui.viewer != nil, selecting: inChat && ui.selecting, chatSearch: inChat && ui.chatSearch != nil, typing: text != nil,
+                                              blank: Self.blank(text, app), panel: ComposerMemory.opened(app) != nil, listSearch: inChat && ChatListState.shared.searching, folder: inChat && app.listFolder != "all") else { return e }
         // 记下这一下已经用掉了：别的监听后看到时，上面那层已经没了，不记的话它们会接着再收一层
         MenuCenter.shared.handledKey = e.timestamp
         AppCommands.close(t, app)
         return nil
     }
+    /// 焦点在空着的聊天输入框里，而且没有引用、没开表情那些面板：Esc 对它没有用处
+    static func blank(_ text: NSTextView?, _ app: AppModel) -> Bool {
+        guard let text, !text.isFieldEditor, text.string.isEmpty, let id = app.store.selected else { return false }
+        return app.store.quotes[id] == nil && ComposerMemory.draft(id, store: app.store).panel == nil
+    }
+    /// 菜单里没有的那几组键（见 AppChords）。只管主窗口；拼字时归输入法，面板、右键菜单开着时不动后面的列表
+    private func chord(_ c: String, _ e: NSEvent) -> NSEvent? {
+        guard let app, app.store.phase == .ready, app.ui.menu == nil, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
+        guard e.timestamp != MenuCenter.shared.handledKey, (w.firstResponder as? NSTextView)?.hasMarkedText() != true else { return e }
+        guard AppCommands.allowed(c, ready: true, sheet: app.ui.sheet, asking: ConfirmCenter.shared.current != nil) else { return e }
+        MenuCenter.shared.handledKey = e.timestamp
+        AppCommands.run(c, app); return nil
+    }
     /// 回车。这些层都只是画在窗口上，键盘焦点一直留在后面的聊天输入框里：不拦的话，确认框的「回车确认」轮不到，
     /// 资料页、大图、面板盖着时回车还会把看不见的草稿发出去
     private func enter(_ e: NSEvent) -> NSEvent? {
-        guard let app, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
+        guard let app, app.ui.sheet == nil, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
         // 右键菜单已经用掉的那一下（选中了某一项）：到此为止，别再拿它去点确认框
         if e.timestamp == MenuCenter.shared.handledKey { return nil }
         let text = w.firstResponder as? NSTextView

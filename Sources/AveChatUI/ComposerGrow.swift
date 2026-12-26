@@ -26,9 +26,17 @@ enum ComposerGrow {
     /// 只加一边的空：滚起来时另一边的空不在画面里，多给 3 点就会露出上一行的字脚
     static func field(content: CGFloat, given: CGFloat?) -> CGFloat {
         let want = max(ComposerField.minHeight, content)
-        guard let given, given.isFinite, want > given else { return want }
-        return min(want, max(leastField, ((given - inset) / line).rounded(.down) * line + inset))
+        // 玻璃分组会拿算好的高度再问一遍，小数尾巴差一点点不算不够高，不然会少掉一行
+        guard let given, given.isFinite, want > given + 0.01 else { return want }
+        return min(want, max(leastField, ((given + 0.01 - inset) / line).rounded(.down) * line + inset))
     }
+}
+
+/// 面板要不要撑到规定的高（表情面板：里面能滚，自己说不出该多高）。写在最外面一层才读得到
+struct PanelTall: LayoutValueKey {
+    static let defaultValue = false
+    /// 窗口高减 250，最矮 300、最高 550；上面剩的地方不够就再矮一点
+    static func height(pane: CGFloat, room: CGFloat) -> CGFloat { min(room, min(550, max(300, pane - 250))) }
 }
 
 /// 第一个子视图是输入区，后面的（有的话）是浮在它上面的面板。面板不占地方，消息列表不会因为开了面板往上挪
@@ -43,7 +51,18 @@ struct ComposerStage: Layout {
         guard let first = subviews.first else { return }
         first.place(at: r.origin, proposal: ProposedViewSize(width: r.width, height: ComposerGrow.limit(pane: pane(proposal))))
         let room = ComposerGrow.room(pane: pane(proposal), bar: r.height)
-        for s in subviews.dropFirst() { s.place(at: CGPoint(x: r.minX, y: r.minY - ComposerGrow.gap), anchor: .bottomLeading, proposal: ProposedViewSize(width: r.width, height: room)) }
+        for s in subviews.dropFirst() { s.place(at: CGPoint(x: r.minX, y: r.minY - ComposerGrow.gap), anchor: .bottomLeading, proposal: ProposedViewSize(width: r.width, height: s[PanelTall.self] ? PanelTall.height(pane: pane(proposal), room: room) : room)) }
+    }
+}
+
+/// 几块东西底边对齐叠在一起（输入区和多选条互相换的那一下），把聊天区有多高原样告诉每一块。
+/// 不能用 ZStack、玻璃分组代替：它们先问好多高、再按那个高度重新分一遍，输入区就以为聊天区只有那么高了
+struct PaneBottom: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.reduce(.zero) { let s = $1.sizeThatFits(proposal); return CGSize(width: max($0.width, s.width), height: max($0.height, s.height)) }
+    }
+    func placeSubviews(in r: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for s in subviews { s.place(at: CGPoint(x: r.minX, y: r.maxY), anchor: .bottomLeading, proposal: proposal) }
     }
 }
 

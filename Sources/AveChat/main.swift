@@ -18,4 +18,6 @@ struct AveChatApp: App {
 }
 // 文字不要系统的「字体平滑」：它会把每一笔描粗一圈，高清屏上看着又粗又糊（Telegram 也是关掉的）。要赶在画第一个字之前设
 UserDefaults.standard.set(0, forKey: "AppleFontSmoothing")
+// 截图检查一律待在后台（平时什么都不做）
+MainActor.assumeIsolated { Backstage.enter() }
 AveChatApp.main()

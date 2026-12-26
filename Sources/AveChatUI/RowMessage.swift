@@ -14,6 +14,9 @@ struct PieceContext {
     var inPanel = false
     /// 外面已经是红包的红底
     var onRed = false
+    /// 是哪条消息的第几段：看大图时靠它找到自己。不在消息列表里的（合并转发里的）为 0，用 sender、at 说明是谁什么时候发的
+    var seq = 0, index = 0
+    var sender = "", at = 0
 }
 
 /// 别人和我的一条消息：头像、气泡（或者不套气泡的图片 / 大表情）、时间、表情回应、多选的勾。
@@ -41,15 +44,20 @@ struct MessageRow: View {
         let ui = app.ui
         let selecting = ui.selecting, picked = selecting && ui.selection.contains(m.seq), flash = ui.flash == m.seq
         let pinned = app.local.isPinned(chat, m.seq), saved = app.local.isSaved(chat, m.seq)
-        let row = RowAlign(trailing: mine, lead: selecting ? 30 : 0, inset: mine ? 0 : RowStyle.avatar + RowStyle.gap) {
+        let row = RowAlign(trailing: mine, inset: mine ? 0 : RowStyle.avatar + RowStyle.gap) {
             if pinned || saved { content(end).overlay(alignment: mine ? .bottomLeading : .bottomTrailing) { marks(pinned, saved) } } else { content(end) }
             if !mine, end { avatar }
         }
         .padding(.top, joined ? 2 : 9)
-        // 平时什么都不多挂。多选、跳过来闪一下时才加：浅底铺满整行（两边的留白也盖住）；多选时整行可点，里面的链接、按钮都不响应
-        if selecting { row.background(RowBack(picked: picked)).overlay { SelectCover(on: picked) { ui.toggle(m.seq) } } }
-        else if flash { row.background(RowFlash()) }
-        else { row }
+        // 进出多选时行的结构不能变，不然整行重建、动画也没有了。自己的往左让出勾选圈的地方，别人的不动；
+        // 多选、跳过来闪一下时才垫一层浅底（两边的留白也盖住）；多选时整行可点，里面的链接、按钮都不响应
+        row.offset(x: selecting && mine ? -SelectCover.room : 0)
+            .background { if selecting { RowBack(picked: picked).transition(.opacity) } else if flash { RowFlash() } }
+            .overlay { if selecting { SelectCover(on: picked) { shift in MenuActions.pick(m.seq, chat, app, shift: shift) } } }
+            // 单独一层：和上面那层写在一起的话圈会跑到正中间，压着字。
+            // 滚动时新露出来的行直接带着圈；只有进出多选那一下，已经在屏幕上的行才弹一下
+            .overlay(alignment: .trailing) { if selecting { CheckMark(on: picked).padding(.trailing, SelectCover.edge - MessageTableDriver.side).allowsHitTesting(false).transition(Motion.appear(.scale(scale: 0.5))) } }
+            .animation(Motion.row, value: selecting)
     }
 
     @ViewBuilder private func content(_ end: Bool) -> some View {
@@ -66,7 +74,7 @@ struct MessageRow: View {
             VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
                 if showName { namePill }
                 ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in
-                    MediaPiece(piece: p, ctx: ctx(), stamp: i == m.pieces.count - 1 ? Stamp(time: time, mine: mine, onMedia: true) : nil)
+                    MediaPiece(piece: p, ctx: ctx(i), stamp: i == m.pieces.count - 1 ? Stamp(time: time, mine: mine, onMedia: true) : nil)
                 }
                 let r = reactions
                 if !r.isEmpty { ReactionBar(items: r, chat: chat, seq: m.seq, style: .floating) }
@@ -74,7 +82,7 @@ struct MessageRow: View {
         }
     }
 
-    private func ctx(red: Bool = false) -> PieceContext { PieceContext(chat: chat, mine: mine, title: "\(m.name) · \(time)", atAll: m.atAll, onRed: red) }
+    private func ctx(_ i: Int, red: Bool = false) -> PieceContext { PieceContext(chat: chat, mine: mine, title: "\(m.name) · \(time)", atAll: m.atAll, onRed: red, seq: m.seq, index: i) }
     private var showName: Bool { !mine && !joined }
     private var reactions: [(emoji: String, count: Int, mine: Bool)] { app.local.reactions(chat, m.seq) }
     private var name: String { app.name(of: m.senderID, fallback: m.name) }
@@ -99,15 +107,15 @@ struct MessageRow: View {
             if pinned { Image(systemName: "pin.fill").rotationEffect(.degrees(45)).help("置顶的消息（仅本机）") }
             if saved { Image(systemName: "star.fill").help("收藏的消息（仅本机）") }
         }
-        .font(.system(size: 10)).foregroundStyle(Theme.accentInk).padding(.horizontal, 5).frame(height: 18).glass(Capsule(), shadow: false).padding(.bottom, 3).fixedSize()
+        .font(.system(size: 10)).foregroundStyle(Theme.accentInk).padding(.horizontal, 5).frame(height: 18).rowPlate(Capsule()).padding(.bottom, 3).fixedSize()
         .alignmentGuide(.trailing) { mine ? $0[.trailing] : $0[.leading] - 10 }.alignmentGuide(.leading) { mine ? $0[.trailing] + 10 : $0[.leading] }
     }
     private func nameLine(_ ink: Color) -> some View {
-        HStack(spacing: 5) { Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).lineLimit(1); Tag.role(m.role) }.contentShape(.rect)
+        HStack(spacing: 5) { Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).lineLimit(1); Tag.role(m.role)?.fixedSize() }.contentShape(.rect)
     }
     /// 不套气泡的内容上面，名字放在一个小胶囊里（直接写在聊天背景上看不清）
     private var namePill: some View {
-        Button { app.ui.profile = m.senderID } label: { nameLine(NameColor.of(m.senderID)).padding(.horizontal, 8).frame(height: 22).glass(Capsule(), shadow: false) }.buttonStyle(.plain)
+        Button { app.ui.profile = m.senderID } label: { nameLine(NameColor.of(m.senderID)).padding(.horizontal, 8).frame(height: 22).rowPlate(Capsule()) }.buttonStyle(.plain)
     }
 
     // ---- 气泡 ----
@@ -145,6 +153,11 @@ struct MessageRow: View {
         else { shape.fill(Theme.other) }
     }
     @ViewBuilder private func words(_ s: String, _ inline: Bool) -> some View {
+        if let f = MenuCenter.shared.finding, f.chat == chat, case let hits = ChatSearch.ranges(s, keyword: f.key), !hits.isEmpty {
+            bare(s, inline).modifier(FoundSurface(text: s, hits: hits, now: f.seq == m.seq, on: f.on, atAll: m.atAll, room: inline ? Stamp.roomString(time, mine: mine) : nil))
+        } else { bare(s, inline) }
+    }
+    @ViewBuilder private func bare(_ s: String, _ inline: Bool) -> some View {
         // 绝大多数消息就是一段没有网址、没有 @ 的字：直接画，不绕别的
         if RichText.isPlain(s) { (inline ? Text(verbatim: s) + Stamp.room(time, mine: mine) : Text(verbatim: s)).richBody(true) }
         else { RichTextView(text: s, atAll: m.atAll, trailing: inline ? Stamp.room(time, mine: mine) : nil, pickable: true) }
@@ -154,7 +167,7 @@ struct MessageRow: View {
         case let .text(s):
             if let pick { words(s, inline).modifier(PickSurface(mark: pick, block: at, text: s, atAll: m.atAll, mine: mine, room: inline ? Stamp.roomString(time, mine: mine) : nil)) }
             else { words(s, inline) }
-        default: PieceView(piece: p, ctx: ctx(red: red), trailing: inline ? Stamp.room(time, mine: mine) : nil)
+        default: PieceView(piece: p, ctx: ctx(at, red: red), trailing: inline ? Stamp.room(time, mine: mine) : nil)
         }
     }
 }
@@ -162,41 +175,47 @@ struct MessageRow: View {
 /// 多选时选中的行的浅底
 private struct RowBack: View {
     let picked: Bool
-    var body: some View { Theme.accent.opacity(picked ? 0.14 : 0).padding(.horizontal, -MessageTableDriver.side) }
+    var body: some View { Theme.accent.opacity(picked ? 0.14 : 0).padding(.horizontal, -MessageTableDriver.side).animation(Motion.row, value: picked) }
 }
 
-/// 跳到这条消息时整行闪一下主色浅底，再自己淡出（不等外面什么时候把「正在闪」清掉）
+/// 跳到这条消息时整行亮一下主色浅底：半秒亮起来、半秒淡下去（不等外面什么时候把「正在闪」清掉）。开了「减弱动态效果」时一直亮着，等外面清
 private struct RowFlash: View {
-    @State private var on = true
+    static let half = 0.5
+    @State private var on = false
     var body: some View {
-        Theme.accent.opacity(on ? 0.24 : 0).padding(.horizontal, -MessageTableDriver.side)
-            .onAppear { if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }; withAnimation(.easeOut(duration: 0.6).delay(1.0)) { on = false } }
+        Theme.accent.opacity(on || Motion.reduced ? 0.30 : 0).padding(.horizontal, -MessageTableDriver.side)
+            .task { if Motion.reduced { return }; withAnimation(.easeOut(duration: Self.half)) { on = true }; try? await Task.sleep(for: .seconds(Self.half)); withAnimation(.easeInOut(duration: Self.half)) { on = false } }
     }
 }
 
-/// 多选时盖在一行上面：整行都能点，左边是圆形的勾
-private struct SelectCover: View {
-    let on: Bool, tap: () -> Void
+/// 多选时盖在一行上面：整行都能点
+struct SelectCover: View {
+    /// 自己的消息往左让多少；勾离右边多远
+    static let room: CGFloat = 32, edge: CGFloat = 15
+    let on: Bool, tap: (_ shift: Bool) -> Void
     var body: some View {
-        Button(action: tap) { Color.clear.contentShape(.rect) }.buttonStyle(.plain).padding(.horizontal, -MessageTableDriver.side)
-            .overlay(alignment: .bottomLeading) { CheckMark(on: on).padding(.bottom, 6).allowsHitTesting(false) }
+        Button { tap(NSApp.currentEvent?.modifierFlags.contains(.shift) == true) } label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
+            .padding(.horizontal, -MessageTableDriver.side)
             .accessibilityLabel(on ? "取消选中" : "选中这条")
     }
 }
 
-/// 多选时每行左边的圆形勾选框
+/// 多选时每行右边的圆形勾选框：选上时勾从小弹到位，去掉时缩回去
 struct CheckMark: View {
+    static let side: CGFloat = 22
     let on: Bool
     var body: some View {
         ZStack {
             Circle().fill(on ? Theme.accent : Theme.card)
             Circle().strokeBorder(on ? Theme.accent : Theme.line2, lineWidth: 1.5)
-            if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white) }
-        }.frame(width: 22, height: 22)
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                .scaleEffect(on ? 1 : Motion.scale(0.2)).opacity(on ? 1 : 0).animation(on ? Motion.small : Motion.row, value: on)
+        }.frame(width: Self.side, height: Self.side).animation(Motion.row, value: on)
     }
 }
 
-/// 表情回应的小标签：表情 + 人数，我点过的用主色底。点一下加上 / 取消（只存在这台电脑上）
+/// 表情回应的小标签：表情 + 人数，我点过的用主色底。点一下加上 / 取消（只存在这台电脑上）。
+/// 新点上的弹进来，去掉的缩没，剩下的挪过去补位
 struct ReactionBar: View {
     enum Style { case mine, other, floating }
     let items: [(emoji: String, count: Int, mine: Bool)]
@@ -206,18 +225,42 @@ struct ReactionBar: View {
     var body: some View {
         Flow(spacing: 5) {
             ForEach(items, id: \.emoji) { r in
-                Button { app.local.toggleReaction(chat, seq, r.emoji) } label: {
-                    HStack(spacing: 3) {
-                        Text(r.emoji).font(.system(size: 13))
-                        Text("\(r.count)").font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(r.mine ? Color.white : style == .floating ? Theme.text2 : Theme.accentInk)
-                    }
-                    .padding(.leading, 6).padding(.trailing, 8).frame(height: 24)
-                    .background(r.mine ? AnyShapeStyle(Theme.accent) : style == .floating ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Theme.accent.opacity(0.13)), in: .capsule)
-                    .contentShape(.capsule)
-                }
-                .buttonStyle(.plain).help(r.mine ? "取消我点的这个表情（仅本机）" : "我也点一个（仅本机）")
-                .accessibilityLabel("\(r.emoji) \(r.count) 人" + (r.mine ? "，我点过" : ""))
+                ReactionPill(emoji: r.emoji, count: r.count, mine: r.mine, style: style, fresh: FreshReactions.shared.has(chat, seq, r.emoji)) { MenuActions.toggleReaction(r.emoji, chat: chat, seq: seq, app) }
+                    .transition(.asymmetric(insertion: .identity, removal: Motion.appear(.scale(scale: 0.1))))
             }
         }
+        .animation(Motion.row, value: items.map(\.emoji))
+    }
+}
+
+/// 刚刚才点上的那几个：只有这些弹进来，滚动时重新建出来的行不弹
+@MainActor final class FreshReactions {
+    static let shared = FreshReactions()
+    static let life = 0.4
+    private var at: [String: CFTimeInterval] = [:]
+    var clock: () -> CFTimeInterval = CACurrentMediaTime
+    func note(_ chat: String, _ seq: Int, _ emoji: String) { let t = clock(); at = at.filter { t - $0.value < Self.life }; at["\(chat)|\(seq)|\(emoji)"] = t }
+    func has(_ chat: String, _ seq: Int, _ emoji: String) -> Bool { !at.isEmpty && at["\(chat)|\(seq)|\(emoji)"].map { clock() - $0 < Self.life } == true }
+}
+
+private struct ReactionPill: View {
+    let emoji: String, count: Int, mine: Bool, style: ReactionBar.Style, fresh: Bool, tap: () -> Void
+    @State private var here = false
+    var body: some View {
+        let out = fresh && !here
+        Button(action: tap) {
+            HStack(spacing: 3) {
+                Text(emoji).font(.system(size: 13))
+                Text("\(count)").font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(mine ? Color.white : style == .floating ? Theme.text2 : Theme.accentInk)
+                    .contentTransition(.numericText(value: Double(count))).animation(Motion.row, value: count)
+            }
+            .padding(.leading, 6).padding(.trailing, 8).frame(height: 24)
+            .background { ZStack { Capsule().fill(style == .floating ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Theme.accent.opacity(0.13))); Capsule().fill(Theme.accent).opacity(mine ? 1 : 0) }.animation(Motion.small, value: mine) }
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.press).help(mine ? "取消我点的这个表情（仅本机）" : "我也点一个（仅本机）")
+        .accessibilityLabel("\(emoji) \(count) 人" + (mine ? "，我点过" : ""))
+        .scaleEffect(out ? Motion.scale(0.1) : 1).opacity(out ? 0 : 1)
+        .onAppear { if fresh { withAnimation(Motion.reduced ? .easeOut(duration: Motion.Time.fade) : .spring(duration: 0.3, bounce: 0.3)) { here = true } } else { here = true } }
     }
 }

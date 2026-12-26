@@ -14,11 +14,11 @@ struct MediaPiece: View {
         switch piece {
         case let .image(thumb, full, w, h):
             picture(thumb, RowStyle.fit(w, h, maxWidth: ctx.inPanel ? 240 : 300, maxHeight: ctx.inPanel ? 260 : 340), help: "点开看大图", label: "图片") {
-                if let f = store.mediaPath(full) { app.ui.viewer = Viewing(thumb: store.mediaPath(thumb), full: f, title: ctx.title) } else { app.toast("这张图片的地址不在允许的范围里，打不开") }
+                if let f = store.mediaPath(full) { app.ui.viewer = MediaGallery.viewing(ctx, thumb: store.mediaPath(thumb), full: f, app) } else { app.toast("这张图片的地址不在允许的范围里，打不开") }
             }
         case let .video(cover, url, w, h, seconds):
             picture(cover, RowStyle.fit(w, h, maxWidth: ctx.inPanel ? 240 : 300, maxHeight: ctx.inPanel ? 260 : 340, fallback: CGSize(width: 220, height: 140)), help: "播放视频", label: "视频") {
-                if let f = store.mediaPath(url, kind: .video) { app.ui.viewer = Viewing(thumb: store.mediaPath(cover), full: f, title: ctx.title) } else { app.toast("这个视频的地址不在允许的范围里，打不开") }
+                if let f = store.mediaPath(url, kind: .video) { app.ui.viewer = MediaGallery.viewing(ctx, thumb: store.mediaPath(cover), full: f, app) } else { app.toast("这个视频的地址不在允许的范围里，打不开") }
             }
             .overlay { Image(systemName: "play.fill").font(.system(size: 20)).foregroundStyle(.white).offset(x: 1.5).frame(width: 48, height: 48).background(.black.opacity(0.46), in: .circle).allowsHitTesting(false) }
             .overlay(alignment: .topLeading) { if seconds > 0 { Text(PieceFormat.clock(seconds)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.white).padding(.horizontal, 6).frame(height: 18).background(RowStyle.onMedia, in: .capsule).padding(7).allowsHitTesting(false) } }
@@ -30,6 +30,15 @@ struct MediaPiece: View {
         default: EmptyView()
         }
     }
+    /// 点开的大图从这里飞出来、关掉飞回来
+    private var spot: String? {
+        if ctx.seq > 0 { return Viewing.spot(chat: ctx.chat, seq: ctx.seq, piece: ctx.index) }
+        switch piece {
+        case let .image(_, full, _, _): return store.mediaPath(full).map(Viewing.spot(full:))
+        case let .video(_, url, _, _, _): return store.mediaPath(url, kind: .video).map(Viewing.spot(full:))
+        default: return nil
+        }
+    }
     private func placeholder(_ icon: String, _ text: String) -> some View {
         ZStack { Theme.chip; VStack(spacing: 4) { Image(systemName: icon).font(.system(size: 20, weight: .light)); Text(text).font(.system(size: 11)) }.foregroundStyle(Theme.faint) }
     }
@@ -37,7 +46,7 @@ struct MediaPiece: View {
     private func picture(_ url: String, _ size: CGSize, help: String, label: String, _ tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             RemoteImage(path: store.mediaPath(url)) { placeholder(label == "视频" ? "film" : "photo", label) }
-                .frame(width: size.width, height: size.height).clipShape(.rect(cornerRadius: corner))
+                .frame(width: size.width, height: size.height).clipShape(.rect(cornerRadius: corner)).flies(spot, corner: corner)
                 .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
                 .overlay(alignment: .bottomTrailing) { stamp.padding(6) }
                 .contentShape(.rect(cornerRadius: corner))

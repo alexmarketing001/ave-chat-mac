@@ -14,6 +14,9 @@ struct FolderEditPage: View {
     let back: () -> Void
     @State private var name: String
     @FocusState private var naming: Bool
+    /// 加一次，「按名字找」那个框拿一次焦点
+    @State private var find = 0
+    private static let list = "folder-chats"
 
     init(id: String, start: LocalData.Folder?, order: [String], back: @escaping () -> Void) {
         self.id = id; self.start = start; self.order = order; self.back = back
@@ -30,10 +33,9 @@ struct FolderEditPage: View {
         let f = index.map { app.local.data.folders[$0] } ?? start ?? LocalData.Folder(id: id, name: "")
         let q = ChatListLogic.normalized(ui.folderQuery)
         CoverFrame(title: "编辑分组") { back() } trailing: {
-            Button { FolderActions.askRemove(f, app) } label: { Text("删除").font(.system(size: 13.5)).foregroundStyle(Theme.crit).padding(.horizontal, 8).frame(height: 30).contentShape(.rect) }
-                .buttonStyle(.plain).help("删除这个分组").accessibilityLabel("删除分组")
+            PushButton(title: "删除", kind: .remove, height: 36) { FolderActions.askRemove(f, app) }.help("删除这个分组").accessibilityLabel("删除分组")
         } content: {
-            ScrollView {
+            ScrollViewReader { proxy in ScrollView {
                 LazyVStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 22) {
                         SettingsSection(title: "名字") {
@@ -44,7 +46,7 @@ struct FolderEditPage: View {
                                 .background { Button { naming = true } label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain).focusable(false).accessibilityHidden(true) }
                         }
                         SettingsSection(title: "图标") { icons(f) }
-                        if f.kind == .chats { chatsHead(f) }
+                        if f.kind == .chats { chatsHead(f).id(Self.list) }
                     }
                     if f.kind == .chats { chats(f, q) } else {
                         SettingsNote(icon: "envelope.badge", text: "这个分组按规则算：有没看过的新消息的会话会自己进来，看完就出去。只能改名字和图标，不用挑会话。").padding(.top, 22)
@@ -52,6 +54,13 @@ struct FolderEditPage: View {
                 }
                 .frame(maxWidth: 640).padding(.horizontal, 28).padding(.top, 2).padding(.bottom, 36).frame(maxWidth: .infinity)
             }.scrollIndicators(.never)
+            // 从右键「添加会话」来的：直接停在选会话那里。焦点等页面停稳再给，滑的时候给会顿一下
+            .onChange(of: ChatListState.shared.addTo, initial: true) { _, to in
+                guard to == id, f.kind == .chats else { return }
+                ChatListState.shared.addTo = nil
+                DispatchQueue.main.async { proxy.scrollTo(Self.list, anchor: .top) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if ui.pages.last == .folder(id) { find += 1 } }
+            } }
         }
         .onAppear {
             ui.folderQuery = ""
@@ -91,7 +100,7 @@ struct FolderEditPage: View {
             Spacer()
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted)
-                ChatListSearchField(text: $ui.folderQuery, placeholder: "按名字找", tabs: true, onEscape: { ui.folderQuery = "" }).frame(width: 150, height: 18)
+                ChatListSearchField(text: $ui.folderQuery, placeholder: "按名字找", focusTick: find, tabs: true, onEscape: { ui.folderQuery = "" }).frame(width: 150, height: 18)
             }.padding(.horizontal, 10).frame(height: 28).background(Theme.card, in: .capsule).overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
         }.padding(.leading, 14).padding(.bottom, 7)
     }

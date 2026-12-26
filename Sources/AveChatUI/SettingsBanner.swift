@@ -27,20 +27,29 @@ struct BannerItem: Identifiable, Equatable {
     private func snaps(_ store: ChatStore) -> [SettingsLogic.ChatSnap] { store.groups.map { SettingsLogic.ChatSnap(id: $0.id, name: $0.name, lastSeq: $0.lastSeq, unread: store.unread($0), lastText: $0.lastText) } }
 
     /// 群列表变了就来看一眼。第一次（刚登录、刚换数据源）只记下各群最新到哪儿，不提示
-    func check(_ app: AppModel) {
-        let store = app.store, now = snaps(store)
+    /// store：测试里换成自己的一份
+    func check(_ app: AppModel, _ other: ChatStore? = nil) {
+        let store = other ?? app.store, now = snaps(store)
+        // 发送成功的那一声。换了数据源就是另一个 store，跟着重新挂
+        if store.onSent == nil { store.onSent = { [weak app] in if let app { NotifyBell.shared.sent(app) } } }
         defer { seen = Dictionary(now.map { ($0.id, $0.lastSeq) }) { a, b in max(a, b) } }
         guard watching == ObjectIdentifier(store) else { watching = ObjectIdentifier(store); current = nil; return }
-        guard app.settings.inAppBanner, store.phase == .ready else { return }
+        guard store.phase == .ready else { return }
         let fresh = SettingsLogic.freshChats(seen: seen, now: now, selected: store.selected, muted: app.local.data.mutedChats)
         guard let g = fresh.first else { return }
-        let parts = SettingsLogic.split(g.lastText)
+        // 声音、程序坞图标和提示条各管各的：关了提示条，声音照样响
+        NotifyBell.shared.arrived(app)
+        guard app.settings.inAppBanner else { return }
+        let parts = words(SettingsLogic.split(g.lastText), app)
         show(BannerItem(id: 0, chat: g.id, name: g.name, who: parts.who, text: parts.what, avatar: store.group(g.id).flatMap { store.mediaPath($0.avatarURL) }, more: fresh.count - 1))
     }
     /// 设置页里「看一下提示条的样子」
     func preview(_ app: AppModel) {
-        show(BannerItem(id: 0, chat: nil, name: "示例群", who: "示例用户", text: "有新消息时，提示条就是这个样子", sample: true))
+        let parts = words(("示例用户", "有新消息时，提示条就是这个样子"), app)
+        show(BannerItem(id: 0, chat: nil, name: "示例群", who: parts.who, text: parts.what, sample: true))
     }
+    /// 关了「显示消息内容」：只说来了消息，谁说的、说了什么都不露
+    private func words(_ p: (who: String, what: String), _ app: AppModel) -> (who: String, what: String) { NotifySettings.showsText(app.settings) ? p : ("", "来了新消息") }
     private func show(_ item: BannerItem) { tick += 1; var i = item; i.id = tick; hovering = false; current = i }
     func dismiss() { current = nil; hovering = false }
     func dismiss(ifStill id: Int) { if current?.id == id, !hovering { current = nil } }
@@ -74,7 +83,7 @@ struct SettingsBannerLayer: View {
         }
         // 顶栏的按钮在最上面一排：提示条放在它下面，不挡搜索和群资料
         .padding(.top, 66).padding(.trailing, 14)
-        .animation(.easeOut(duration: 0.18), value: center.current)
+        .animation(Motion.pop, value: center.current)
         .onChange(of: app.store.groups) { center.check(app) }
         .task(id: ObjectIdentifier(app.store)) { center.check(app) }
     }
@@ -99,11 +108,10 @@ private struct BannerCard: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(.rect)
             }.buttonStyle(.plain).help(item.sample ? "这是示例" : "打开这个会话")
-            Button { center.dismiss() } label: { Image(systemName: "xmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(Theme.muted).frame(width: 20, height: 20).background(Theme.chip, in: .circle).contentShape(.circle) }
-                .buttonStyle(.plain).help("收起").accessibilityLabel("收起提示")
+            IconButton(icon: "xmark", help: "收起提示", size: 22, glyph: 10) { center.dismiss() }
         }
         .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 11).frame(width: 316)
-        .glass(RoundedRectangle(cornerRadius: 14))
+        .glassPanel(18)
         .onHover { center.hovering = $0 }
         .accessibilityElement(children: .contain).accessibilityLabel("新消息：\(item.name)")
     }

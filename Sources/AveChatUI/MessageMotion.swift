@@ -54,10 +54,14 @@ enum RowMotion {
     static func isMine(_ r: Row) -> Bool { switch r { case .outgoing: return true; case let .message(_, mine, _, _, _): return mine; default: return false } }
 
     /// 先快后慢，没有回弹
-    static let curve: (x1: Double, y1: Double, x2: Double, y2: Double) = (0.22, 0.72, 0.22, 1)
-    static var timing: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2)) }
-    /// 上面那条曲线在 t（0…1）走到了几成。中途又来一条时要从屏幕上此刻的位置接着走，得自己算得出来
-    static func eased(_ t: Double) -> Double {
+    static let curve: Curve = (0.22, 0.72, 0.22, 1)
+    /// 行让位、变高（和输入框变高用同一档，见 MotionKit 的 Motion.row）；列表滚过去
+    static let settling: Curve = (0, 0, 0.58, 1), gliding: Curve = (0.2, 0.8, 0.2, 1)
+    typealias Curve = (x1: Double, y1: Double, x2: Double, y2: Double)
+    static func timing(_ curve: Curve) -> CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2)) }
+    /// 这条曲线在 t（0…1）走到了几成。中途又来一条时要从屏幕上此刻的位置接着走，得自己算得出来
+    static func eased(_ t: Double) -> Double { eased(t, curve) }
+    static func eased(_ t: Double, _ curve: Curve) -> Double {
         guard t > 0 else { return 0 }; guard t < 1 else { return 1 }
         func at(_ s: Double, _ a: Double, _ b: Double) -> Double { let r = 1 - s; return 3 * r * r * s * a + 3 * r * s * s * b + s * s * s }
         var lo = 0.0, hi = 1.0
@@ -69,24 +73,28 @@ enum RowMotion {
     struct Flight {
         var dy: CGFloat, alpha: Double = 1
         var start: CFTimeInterval, duration: Double
-        func left(_ now: CFTimeInterval) -> Double { 1 - eased((now - start) / duration) }
+        var curve = RowMotion.curve
+        func left(_ now: CFTimeInterval) -> Double { 1 - eased((now - start) / duration, curve) }
         func shift(_ now: CFTimeInterval) -> CGFloat { dy * left(now) }
         func opacity(_ now: CFTimeInterval) -> Double { 1 - (1 - alpha) * left(now) }
         func over(_ now: CFTimeInterval) -> Bool { now >= start + duration }
     }
 
-    static let shiftKey = "ave.rise", fadeKey = "ave.fade"
-    @MainActor static func clear(_ l: CALayer?) { l?.removeAnimation(forKey: shiftKey); l?.removeAnimation(forKey: fadeKey) }
+    static let shiftKey = "ave.rise", fadeKey = "ave.fade", growKey = "ave.grow"
+    @MainActor static func clear(_ l: CALayer?) {
+        l?.removeAnimation(forKey: shiftKey); l?.removeAnimation(forKey: fadeKey)
+        if l?.mask?.name == growKey { l?.mask = nil }
+    }
     @MainActor static func attach(_ f: Flight, to v: NSView) {
         // 刚建出来、还没画过的行没有图层：先要一个
         v.wantsLayer = true
         guard let l = v.layer else { return }
-        clear(l)
+        l.removeAnimation(forKey: shiftKey); l.removeAnimation(forKey: fadeKey)
         // 图层的 y 往哪边是下，跟着外面那个视图走（表格、滚动区都是从上往下排的）
         let down: CGFloat = v.superview?.isFlipped ?? true ? 1 : -1
         func add(_ key: String, _ path: String, _ from: Double, _ to: Double, additive: Bool) {
             let a = CABasicAnimation(keyPath: path)
-            a.fromValue = from; a.toValue = to; a.isAdditive = additive; a.timingFunction = timing; a.duration = f.duration
+            a.fromValue = from; a.toValue = to; a.isAdditive = additive; a.timingFunction = timing(f.curve); a.duration = f.duration
             // 用算好的开始时间：行视图中途被重建时重新挂上，还是接着原来的进度走。开始前那一点点时间停在起点
             a.beginTime = l.convertTime(f.start, from: nil); a.fillMode = .backwards
             l.add(a, forKey: key)

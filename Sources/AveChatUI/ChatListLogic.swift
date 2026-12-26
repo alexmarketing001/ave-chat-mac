@@ -8,7 +8,7 @@ enum ChatListLogic {
     static let builtins: [Builtin] = [
         .init(id: "all", icon: "bubble.left.and.bubble.right.fill", name: "全部"),
         .init(id: "mentions", icon: "at", name: "@我"),
-        .init(id: "groups", icon: "person.3.fill", name: "群聊"),
+        .init(id: "groups", icon: "person.2.fill", name: "群聊"),
         .init(id: "direct", icon: "person.fill", name: "私聊"),
         .init(id: "archived", icon: "archivebox.fill", name: "归档"),
     ]
@@ -82,6 +82,13 @@ enum ChatListLogic {
         return (l.count, !l.isEmpty && l.allSatisfy { x.data.mutedChats.contains($0.id) })
     }
 
+    /// 标签栏「聊天」上的数：有没看过的新消息的会话有几个，归档的不算；全是免打扰的画成灰的。和分组栏「全部」的角标一个口径。
+    /// 不走 badge：那个要先把每个会话的 @ 都算一遍，标签栏在别的页也画着，用不着
+    static func tabBadge(_ groups: [ChatGroup], _ data: LocalData, unread: (ChatGroup) -> Int) -> (count: Int, muted: Bool) {
+        let l = groups.filter { !data.archivedChats.contains($0.id) && (unread($0) > 0 || data.unreadMarks.contains($0.id)) }
+        return (l.count, !l.isEmpty && l.allSatisfy { data.mutedChats.contains($0.id) })
+    }
+
     /// 有未读的会话数：有未读数的，加上手动标了「未读」的（没有未读数、只有一个圆点的那种）
     static func unreadChats(_ groups: [ChatGroup], unread: (ChatGroup) -> Int, marks: Set<String>) -> Int {
         groups.filter { unread($0) > 0 || marks.contains($0.id) }.count
@@ -125,10 +132,16 @@ enum ChatListLogic {
         return (direct ? "" : String(lastText[..<cut.lowerBound]), String(lastText[cut.upperBound...]))
     }
 
-    /// 上下键换会话：没有选中的时候，往下进第一个、往上进最后一个；到头就停住
-    static func step(_ list: [String], from current: String?, by d: Int) -> String? {
+    /// 分组的先后，和分组栏从上到下一样：⌘1–9 按这个数
+    static func folderOrder(_ data: LocalData) -> [String] { builtins.map(\.id) + data.folders.map(\.id) }
+    /// 分组栏上写的名字（标题栏上「全部」写成「聊天」，见 title）
+    static func folderName(_ id: String, _ data: LocalData) -> String { builtins.first { $0.id == id }?.name ?? tidyName(data.folders.first { $0.id == id }?.name ?? "") }
+
+    /// 上下键换会话：没有选中的时候，往下进第一个、往上进最后一个；到头就停住。loops：到头接着从另一头来
+    static func step(_ list: [String], from current: String?, by d: Int, loops: Bool = false) -> String? {
         guard !list.isEmpty, d != 0 else { return nil }
         guard let current, let i = list.firstIndex(of: current) else { return d > 0 ? list.first : list.last }
+        if loops { let j = ((i + d) % list.count + list.count) % list.count; return j == i ? nil : list[j] }
         let j = min(max(i + d, 0), list.count - 1)
         return j == i ? nil : list[j]
     }

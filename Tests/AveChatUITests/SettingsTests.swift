@@ -132,14 +132,18 @@ import ChatCore
         }
         #expect(t() == nil)
         #expect(t(menu: true, profile: true, viewer: true, selecting: true, search: true) == .menu)
-        #expect(t(profile: true, viewer: true, selecting: true, search: true) == .profile)
-        #expect(t(viewer: true, selecting: true, search: true) == .viewer)
+        // 大图盖住整个窗口：从群资料的图片里点开时，先收大图，群资料留着
+        #expect(t(profile: true, viewer: true, selecting: true, search: true) == .viewer)
+        #expect(t(profile: true, selecting: true, search: true) == .profile)
         #expect(t(selecting: true, search: true) == .selection)
         #expect(t(search: true) == .chatSearch)
         // 焦点在输入框里：盖在上面的照样收，多选和搜索留给那一页自己处理
         #expect(t(menu: true, typing: true) == .menu)
         #expect(t(viewer: true, selecting: true, typing: true) == .viewer)
         #expect(t(selecting: true, search: true, typing: true) == nil)
+        // 输入框边上的面板：焦点不在框里时排在多选前面；焦点在框里时由输入框自己收
+        func p(typing: Bool = false, profile: Bool = false) -> EscTarget? { SettingsLogic.escTarget(menu: false, profile: profile, viewer: false, selecting: true, chatSearch: true, typing: typing, panel: true, listSearch: true, folder: true) }
+        #expect(p() == .panel && p(typing: true) == nil && p(profile: true) == .profile)
     }
     @Test func 回车先给确认框盖着东西时不发草稿() {
         func m(confirm: Bool = false, covered: Bool = false, composing: Bool = false, plain: Bool = true) -> EnterMove {
@@ -190,9 +194,9 @@ import ChatCore
     @Test func 群资料和群内搜索() async {
         let app = await ready()
         #expect(app.store.selected != nil)
-        app.ui.tab = .settings; app.ui.inspector = false
-        AppCommands.run("info", app); #expect(app.ui.tab == .chats); #expect(app.ui.inspector)
-        AppCommands.run("info", app); #expect(!app.ui.inspector)
+        app.ui.tab = .settings
+        AppCommands.run("info", app); #expect(app.ui.tab == .chats); #expect(app.ui.info == app.store.selected && app.ui.pages.count == 1)
+        AppCommands.run("info", app); #expect(app.ui.info == nil && app.ui.pages.isEmpty && app.ui.tab == .chats)
         #expect(app.ui.chatSearch == nil)
         AppCommands.run("find", app); #expect(app.ui.chatSearch == "")
         app.ui.chatSearch = "规则"
@@ -285,5 +289,28 @@ import ChatCore
         for _ in 0..<50 where app.store.phase == .ready || app.ui.tab != .chats { try? await Task.sleep(for: .milliseconds(20)) }
         #expect(app.store.phase != .ready)
         #expect(app.ui.tab == .chats); #expect(app.ui.contact == nil); #expect(app.ui.chatSearch == nil); #expect(!app.ui.selecting)
+    }
+}
+
+/// 玻璃按钮用的是系统自己的，四周的边距是减出来的：和老系统上的一样高，宽窄差不到一个字，换了系统版面不挪
+@MainActor @Suite(.serialized) struct 统一的按钮 {
+    private func size<V: View>(_ v: V, old: Bool) -> CGSize {
+        let was = GlassLook.off; GlassLook.off = old; defer { GlassLook.off = was }
+        let h = NSHostingView(rootView: v); h.layoutSubtreeIfNeeded(); return h.fittingSize
+    }
+    @Test func 新老系统一样大() {
+        for height in [26.0, 28, 30, 32, 36, 42] {
+            for kind in [PushButton.Kind.main, .plain, .danger, .remove] {
+                let b = PushButton(title: "清空", kind: kind, height: height) {}
+                let new = size(b, old: false), old = size(b, old: true), inside = size(b.environment(\.flatButtons, true), old: false)
+                #expect(abs(old.height - height) < 0.6 && abs(new.height - height) < 0.6 && abs(inside.height - height) < 0.6, "\(kind) \(height)：\(new) \(old) \(inside)")
+                #expect(abs(new.width - old.width) <= 6, "\(kind) \(height)：\(new) \(old)")
+            }
+        }
+    }
+    @Test func 群资料的几栏放得进最小的窗口() {
+        // 窗口最小 920 时的内容区；胶囊居中，吸顶时左边不能碰到返回钮（14 + 36，再留 12）
+        let room = 920 - AppShell.railWidth - AppShell.listWidth - 1
+        for old in [false, true] { #expect(size(InfoTabs(options: GroupInfoPage.tabs, now: "members") { _ in }, old: old).width < room - 2 * (14 + 36 + 12)) }
     }
 }

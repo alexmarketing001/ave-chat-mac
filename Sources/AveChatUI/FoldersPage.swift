@@ -26,9 +26,7 @@ struct FoldersPage: View {
                     if !folders.contains(where: { $0.kind == .unread }) {
                         SettingsSection(title: "推荐") {
                             SettingsRow(title: "未读", detail: "所有会话里没看过的新消息") {
-                                Button { withAnimation(still ? nil : .snappy(duration: 0.28)) { _ = ChatListLogic.addUnread(&app.local.data.folders) } } label: {
-                                    Text("添加").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 27).background(Theme.accentSolid, in: .capsule).contentShape(.capsule)
-                                }.buttonStyle(.plain).accessibilityLabel("添加未读分组")
+                                PushButton(title: "添加", kind: .main, height: 28, flat: true) { withAnimation(still ? nil : .snappy(duration: 0.28)) { _ = ChatListLogic.addUnread(&app.local.data.folders) } }.accessibilityLabel("添加未读分组")
                             }
                         }.transition(.opacity)
                     }
@@ -55,13 +53,27 @@ struct CoverFrame<Trailing: View, Content: View>: View {
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let content: () -> Content
     var body: some View {
-        VStack(spacing: 0) {
-            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 60).accessibilityAddTraits(.isHeader)
+        content().frame(maxWidth: .infinity, maxHeight: .infinity).floatingTop(Theme.page) {
+            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 52).accessibilityAddTraits(.isHeader)
                 .overlay(alignment: .topLeading) { PageBack(action: back) }
-                .overlay(alignment: .trailing) { trailing().padding(.trailing, 16) }
-            content().frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .trailing) { trailing().padding(.trailing, 12) }
         }.background(Theme.page)
     }
+}
+
+/// 系统的开关、玻璃按钮第一次用时要现装一遍，会算进这一页（和里面的编辑页）第一次滑进来之前的停顿里（量过，约占六分之一）。
+/// 应用开起来、人还没点之前先各建一个扔掉。分两拍，每拍十毫秒左右，正在做的事不会顿
+@MainActor enum FoldersWarm {
+    private static var done = false
+    static func run() async {
+        guard GlassLook.native, !done else { return }
+        try? await Task.sleep(for: .seconds(1)); if Task.isCancelled || done { return }
+        done = true
+        build(Toggle("", isOn: .constant(false)).aveSwitch().labelsHidden())
+        try? await Task.sleep(for: .milliseconds(200))
+        build(PushButton(title: "删除", kind: .remove, height: 36) {})
+    }
+    private static func build<V: View>(_ v: V) { let h = NSHostingView(rootView: v); h.frame.size = h.fittingSize; h.layoutSubtreeIfNeeded() }
 }
 
 /// 自定义分组一行一个，最后一行「新建分组」。按住一行上下拖就能改顺序：拿起来的那行跟着鼠标，别的行让开，松手落到位
@@ -178,9 +190,13 @@ private struct FolderAddRow: View {
     static func remove(_ id: String, _ app: AppModel) {
         // 正开着它的编辑页：先退回分组页
         if app.ui.pages.last == .folder(id) { app.ui.back() }
+        let wasOn = app.ui.folder == id
         // 列表正停在这个分组上：回到「全部」
         if app.ui.folder == id { app.ui.folder = "all" }
+        guard let at = app.local.data.folders.firstIndex(where: { $0.id == id }) else { return }
+        let f = app.local.data.folders[at]
         withAnimation(Motion.reduced ? nil : .snappy(duration: 0.28)) { _ = ChatListLogic.remove(id, &app.local.data.folders) }
+        ListActions.removed(f, at: at, wasOn: wasOn, app)
     }
 }
 
@@ -197,34 +213,38 @@ private struct FolderPlace: View {
             }.frame(maxWidth: .infinity).contentShape(.rect)
         }.buttonStyle(.plain).accessibilityLabel("分组栏\(name)").accessibilityAddTraits(on ? .isSelected : [])
     }
-    private var ink: Color { Theme.faint.opacity(0.55) }
-    private var soft: Color { Theme.accent.opacity(0.28) }
-    private func bar(_ w: CGFloat, _ c: Color) -> some View { Capsule().fill(c).frame(width: w, height: 3.5) }
+    /// 一整张画出来，不用一块块视图去拼：两张拼起来要七八十个小视图，打开这一页时有四分之一的功夫花在排它们上
     private var thumb: some View {
-        HStack(alignment: .top, spacing: 0) {
-            if !top {
-                VStack(spacing: 7) { ForEach(0..<4, id: \.self) { i in Circle().fill(i == 1 ? Theme.accent : soft).frame(width: 17, height: 17) } }.padding(.top, 9).frame(width: 32)
-                Rectangle().fill(ink).frame(width: 1)
+        Canvas { g, size in
+            let ink = Theme.faint.opacity(0.55), soft = Theme.accent.opacity(0.28)
+            func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ c: Color, round r: CGFloat? = nil) {
+                g.fill(Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r ?? min(w, h) / 2), with: .color(c))
             }
-            VStack(spacing: 0) {
-                RoundedRectangle(cornerRadius: 4).fill(ink).frame(height: 17).padding(.horizontal, 9).padding(.top, 9)
-                if top {
-                    HStack(spacing: 9) { bar(33, Theme.accent); bar(33, soft); bar(33, soft) }.padding(.top, 9)
-                    HStack { bar(33, Theme.accent); Spacer() }.padding(.leading, 9).padding(.top, 6)
-                } else { Color.clear.frame(height: 10) }
-                Rectangle().fill(ink).frame(height: 1)
-                VStack(spacing: 8) { ForEach(0..<3, id: \.self) { _ in line } }.padding(.top, 8).padding(.horizontal, 9)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            var from: CGFloat = 0, y: CGFloat = 34
+            if !top {
+                // 左边那一栏是内缩的一块圆角玻璃，和真的一样
+                box(4, 4, 25, size.height - 8, Theme.chip, round: 7)
+                g.stroke(Path(roundedRect: CGRect(x: 4.25, y: 4.25, width: 24.5, height: size.height - 8.5), cornerRadius: 6.75), with: .color(Theme.line2), lineWidth: 0.5)
+                for i in 0..<4 { box(9, 12 + CGFloat(i) * 21, 15, 15, i == 1 ? Theme.accent : soft) }
+                from = 29
+            }
+            let left = from + 9, right = size.width - 9
+            box(left, 9, right - left, 15, ink)
+            if top {
+                // 分组排成一条胶囊，选中的垫一块
+                let each = (right - left - 4) / 3
+                box(left, 30, right - left, 15, Theme.chip); box(left + 2, 32, each, 11, Theme.accent.opacity(0.16))
+                for i in 0..<3 { box(left + 2 + each * (CGFloat(i) + 0.5) - 11, 36, 22, 3.5, i == 0 ? Theme.accent : soft) }
+                y = 52
+            }
+            g.fill(Path(CGRect(x: from, y: y, width: size.width - from, height: 1)), with: .color(ink))
+            // 下面几行会话：头像、名字和时间、两行字。最后一行露一半
+            for i in 0..<3 {
+                let t = y + 9 + CGFloat(i) * 40, x = left + 41
+                box(left, t, 32, 32, ink); box(x, t + 4, 24, 3.5, ink); box(right - 10, t + 4, 10, 3.5, ink)
+                for d in [14.5, 25] as [CGFloat] { box(x, t + d, right - x, 3.5, ink) }
+            }
         }
-    }
-    private var line: some View {
-        HStack(alignment: .top, spacing: 9) {
-            Circle().fill(ink).frame(width: 32, height: 32)
-            VStack(alignment: .leading, spacing: 7) {
-                HStack { bar(24, ink); Spacer(minLength: 0); bar(10, ink) }
-                ForEach(0..<2, id: \.self) { _ in Capsule().fill(ink).frame(height: 3.5) }
-            }.padding(.top, 4)
-        }.frame(height: 32)
     }
 }
 

@@ -10,15 +10,14 @@ struct SettingsScaffold<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
     var body: some View {
-        VStack(spacing: 0) {
-            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 52)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) { content() }
-                    .frame(maxWidth: 640).padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 36).frame(maxWidth: .infinity)
-            }
-            // 不留系统滚动条的位置：接着鼠标时它会占掉右边一条，内容溢出的页会整体偏左，和上面居中的标题对不上
-            .scrollIndicators(.never)
-        }.background(Theme.canvas)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) { content() }
+                .frame(maxWidth: 640).padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 36).frame(maxWidth: .infinity)
+        }
+        // 不留系统滚动条的位置：接着鼠标时它会占掉右边一条，内容溢出的页会整体偏左，和上面居中的标题对不上
+        .scrollIndicators(.never)
+        .floatingTop(Theme.canvas) { Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 52) }
+        .background(Theme.canvas)
     }
 }
 
@@ -33,7 +32,7 @@ struct SettingsSection<Content: View>: View {
             if !title.isEmpty || tag != nil {
                 HStack(spacing: 6) { Text(title).font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.muted); if let tag { tag } }.padding(.leading, 14)
             }
-            VStack(spacing: 0) { _VariadicView.Tree(DividedRows()) { content() } }.clipShape(.rect(cornerRadius: 14)).card()
+            VStack(spacing: 0) { _VariadicView.Tree(DividedRows()) { content() } }.clipShape(.rect(cornerRadius: 14)).card().environment(\.flatButtons, true)
             if !footer.isEmpty { Text(footer).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(2).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14) }
         }
     }
@@ -79,7 +78,7 @@ struct SettingsToggle: View {
     var disabled = false
     var body: some View {
         SettingsRow(title: title, detail: detail, tag: tag, tone: disabled ? Theme.muted : Theme.text) {
-            Toggle(title, isOn: $isOn).toggleStyle(AveSwitch()).labelsHidden().disabled(disabled)
+            Toggle(title, isOn: $isOn).aveSwitch().labelsHidden().disabled(disabled)
         }
     }
 }
@@ -132,40 +131,7 @@ struct SettingsAction: View {
     }
 }
 
-/// 卡片里的小按钮（「清空」「显示」这类）
-struct SmallButton: View {
-    let title: String
-    var danger = false
-    var disabled = false
-    let action: () -> Void
-    @State private var hover = false
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 12.5, weight: .regular)).foregroundStyle(disabled ? Theme.faint : danger ? Theme.crit : Theme.accentInk)
-                .padding(.horizontal, 11).frame(height: 26).background(hover && !disabled ? Theme.line2 : Theme.chip, in: .capsule).contentShape(.capsule)
-        }.buttonStyle(.plain).disabled(disabled).onHover { hover = $0 }
-    }
-}
-
-/// 两三个选项里选一个（发送键、语言这类）
-struct ChoicePills: View {
-    let options: [(id: String, name: String)]
-    @Binding var selection: String
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.id) { o in
-                let on = o.id == selection
-                Button { selection = o.id } label: {
-                    Text(o.name).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? Theme.text : Theme.text2)
-                        .padding(.horizontal, 11).frame(height: 24)
-                        .background(on ? Theme.card : .clear, in: .rect(cornerRadius: 7)).shadow(color: .black.opacity(on ? 0.10 : 0), radius: 1.5, y: 0.5).contentShape(.rect)
-                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }.padding(2).background(Theme.chip, in: .rect(cornerRadius: 9))
-    }
-}
-
-/// 开关：胶囊形，开着是主色。自己画是为了深浅色、各种主色下都一个样
+/// 老系统上的开关：胶囊形，开着是主色。用的地方都写 .aveSwitch()，由它挑
 struct AveSwitch: ToggleStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var still
@@ -218,7 +184,7 @@ struct KeyCombo: View {
     var body: some View {
         HStack(spacing: 6) {
             ForEach(Array(combos.enumerated()), id: \.offset) { i, keys in
-                if i > 0 { Text("或").font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
+                if i > 0 { Text("或").fixedSize().font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
                 HStack(spacing: 3) { ForEach(Array(keys.enumerated()), id: \.offset) { _, k in KeyCap(text: k) } }
             }
         }
@@ -255,7 +221,7 @@ struct ConfirmRequest: Identifiable {
         ConfirmCenter.shared.ask(ConfirmRequest(title: title, detail: detail, ok: ok, danger: danger, then: then))
     }
 }
-/// 确认框那一层：压暗整个窗口，中间一张卡片。回车确认，Esc 或点外面取消
+/// 确认框那一层：压暗整个窗口，中间一块玻璃。回车确认，Esc 或点外面取消
 struct ConfirmLayer: View {
     private let center = ConfirmCenter.shared
     @Environment(\.accessibilityReduceMotion) private var still
@@ -269,19 +235,16 @@ struct ConfirmLayer: View {
                     // 短的一句居中；长的、分段的左对齐，免得最后一行只剩一两个字悬在中间
                     Text(r.detail).font(.system(size: 13)).foregroundStyle(Theme.text2).lineSpacing(3).multilineTextAlignment(r.detail.count > 34 ? .leading : .center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: r.detail.count > 34 ? .leading : .center).padding(.top, 8)
                     HStack(spacing: 10) {
-                        Button { center.cancel() } label: { Text("取消").font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 36).background(Theme.chip, in: .rect(cornerRadius: 10)).contentShape(.rect) }
-                            .buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                        Button { center.accept() } label: { Text(r.ok).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 36).background(r.danger ? Color(red: 0.83, green: 0.26, blue: 0.22) : Theme.accent, in: .rect(cornerRadius: 10)).contentShape(.rect) }
-                            .buttonStyle(.plain).keyboardShortcut(.defaultAction)
+                        PushButton(title: "取消", height: 36, wide: true) { center.cancel() }.keyboardShortcut(.cancelAction)
+                        PushButton(title: r.ok, kind: r.danger ? .danger : .main, height: 36, wide: true) { center.accept() }.keyboardShortcut(.defaultAction)
                     }.padding(.top, 20)
                 }
                 .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 20).frame(width: 372)
-                .background(Theme.card, in: .rect(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.line2.opacity(0.7), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.25), radius: 30, y: 10)
-                .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                .background(Theme.card.opacity(GlassLook.native ? 0.6 : 1), in: .rect(cornerRadius: 28)).glassPanel(28).glassFollowsLook()
+                .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
                 .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
             }
-        }.animation(.easeOut(duration: 0.14), value: center.current?.id)
+        }.animation(Motion.pop, value: center.current?.id)
     }
 }
 

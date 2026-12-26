@@ -66,7 +66,7 @@ struct GeneralPage: View {
         let reopen = Binding(get: { set.flag("reopenLast", true) }, set: { set.setFlag("reopenLast", $0) })
         SettingsScaffold(title: "通用") {
             SettingsSection(title: "输入", footer: set.sendWithEnter ? "按回车发送，Shift + 回车换行。" : "按 ⌘ + 回车发送，回车换行。") {
-                SettingsRow(title: "发送键") { ChoicePills(options: [("enter", "回车发送"), ("cmd", "⌘ 回车发送")], selection: sendKey) }
+                SettingsRow(title: "发送键") { GlassSegments(options: [("enter", "回车发送"), ("cmd", "⌘ 回车发送")], selection: sendKey) }
             }
             SettingsSection(title: "界面") {
                 SettingsToggle(title: "紧凑列表", detail: "会话列表每行矮一些，一屏能多看几个群。", isOn: $set.compactList)
@@ -90,24 +90,35 @@ struct GeneralPage: View {
 // ---- 通知 ----
 struct NotificationsPage: View {
     @Environment(AppModel.self) private var app
+    private func flag(_ k: String, _ fallback: Bool = false) -> Binding<Bool> { let set = app.settings; return Binding(get: { set.flag(k, fallback) }, set: { set.setFlag(k, $0) }) }
     var body: some View {
         @Bindable var set = app.settings
-        let badge = Binding(get: { set.flag("dockBadge", true) }, set: { set.setFlag("dockBadge", $0) })
+        let badge = flag("dockBadge", true)
         let unread = app.store.unreadGroups, muted = app.local.data.mutedChats.count
         SettingsScaffold(title: "通知") {
             SettingsSection(title: "窗口里的提示") {
                 SettingsToggle(title: "新消息提示条", detail: "没在看的群来了新消息时，窗口右上角滑出一条小提示，几秒后自己收起；点一下打开那个群。免打扰的群不提示。", isOn: $set.inAppBanner)
+                SettingsToggle(title: "提示条里显示消息内容", detail: "关掉后只显示是哪个群来了消息，不显示谁说的、说了什么。", isOn: flag(NotifySettings.text, true), disabled: !set.inAppBanner)
                 SettingsAction(title: "看一下提示条的样子", icon: "eye") { BannerCenter.shared.preview(app) }
+            }
+            SettingsSection(title: "提示音", footer: "没在看的群来了新消息时响一声，点一下可以试听。同一秒里来再多也只响一次；免打扰的群不响。应用关着时不会响。") { SoundPicker() }
+            SettingsSection(title: "发送") {
+                SettingsToggle(title: "发送成功时响一声", detail: "消息真的发到群里以后，轻轻响一下。", isOn: Binding(get: { set.flag(NotifySettings.sent) }, set: { set.setFlag(NotifySettings.sent, $0); if $0 { NotifyBell.shared.preview(NotifySettings.sentSound, app) } }))
             }
             SettingsSection(title: "程序坞") {
                 SettingsToggle(title: "程序坞角标", detail: "在程序坞的图标上显示有未读消息的会话数（是会话数，不是消息条数）。现在是 \(unread) 个。", isOn: badge)
+                SettingsToggle(title: "来新消息时图标弹一下", detail: "应用不在最前面时，程序坞里的图标跳一下。免打扰的群不跳。", isOn: flag(NotifySettings.bounce))
             }
-            SettingsSection(title: "系统通知和声音", footer: "这一版不向系统申请通知权限，所以不会弹系统通知，通知中心里也没有；新消息只在窗口里提示。") {
+            SettingsSection(title: "系统通知", footer: "这一版不向系统申请通知权限，所以不会弹系统通知，通知中心里也没有；新消息只在窗口里提示，或者响一声。") {
                 SettingsToggle(title: "macOS 系统通知", detail: "未开通：这一版不做。", tag: Tag(text: "演示 · 未开通", tone: Theme.warn, fill: Theme.warnSoft), isOn: .constant(false), disabled: true)
-                SettingsToggle(title: "提示音", detail: "新消息来的时候响一声。", tag: .demo, isOn: Binding(get: { false }, set: { _ in app.demoOnly("提示音") }))
             }
-            SettingsSection(title: "免打扰", tag: .local, footer: "在会话上点右键可以设成免打扰。只保存在这台电脑上，手机 App 里不受影响。") {
-                SettingsValue(title: "免打扰的会话", value: muted == 0 ? "没有" : "\(muted) 个")
+            SettingsSection(title: "免打扰", tag: .local, footer: "在会话上点右键可以设成免打扰，点开这里能逐个改。只保存在这台电脑上，手机 App 里不受影响。") {
+                SettingsValue(title: "免打扰的会话", value: muted == 0 ? "没有" : "\(muted) 个", chevron: true) { SettingsDepth.shared.page = SettingsDepth.muted }
+            }
+            SettingsSection {
+                SettingsAction(title: "恢复默认", icon: "arrow.counterclockwise", disabled: NotifySettings.untouched(set)) {
+                    Confirm.ask("通知设置恢复默认？", "提示条、声音、程序坞这几项回到刚装好的样子。免打扰的会话不变。", ok: "恢复默认") { NotifySettings.restore(set) }
+                }
             }
         }
     }
@@ -147,7 +158,7 @@ struct PrivacyPage: View {
                 SettingsAction(title: "退出登录", icon: "rectangle.portrait.and.arrow.right", danger: true) { SettingsActions.signOut(app) }
             }
             SettingsSection(title: "本机数据", tag: .local, footer: "聊天消息和图片不存在这里：它们只在内存里，退出应用就没了。语音和视频播放时会临时放到系统的临时文件夹，播完就删。") {
-                SettingsRow(title: "保存的位置", detail: "~/Library/Application Support/AveChat") { SmallButton(title: "在访达里显示") { SettingsActions.revealLocalFolder(app) } }
+                SettingsRow(title: "保存的位置", detail: "~/Library/Application Support/AveChat") { PushButton(title: "在访达里显示", height: 26) { SettingsActions.revealLocalFolder(app) } }
                 SettingsValue(title: "里面有什么", detail: "置顶、免打扰、分组、表情回应、置顶消息、收藏、备注名、常用话术。这些功能接口里没有，只存在这台电脑上，别人看不到。", value: "去清理", chevron: true) { app.ui.settingsPage = "data" }
             }
         }.onAppear { app.previews.checkKey() }
@@ -175,7 +186,7 @@ struct DataPage: View {
                     let n = c.count(data)
                     SettingsRow(title: c.name) {
                         Text(n == 0 ? "没有" : "\(n) 项").font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.muted)
-                        SmallButton(title: "清空", danger: true, disabled: n == 0) { SettingsActions.clear(c, app) }
+                        PushButton(title: "清空", kind: .remove, height: 26, disabled: n == 0) { SettingsActions.clear(c, app) }
                     }
                 }
                 SettingsAction(title: "全部清空", icon: "trash", danger: true, disabled: total == 0) { SettingsActions.clearAll(app) }
@@ -191,7 +202,7 @@ struct AccountPage: View {
         let store = app.store
         SettingsScaffold(title: "我的账号") {
             VStack(spacing: 6) {
-                PersonAvatar(uid: store.me, name: store.myName.isEmpty ? store.me : store.myName, size: 84)
+                PersonAvatar(uid: store.me, name: store.myName.isEmpty ? store.me : store.myName, size: 84).peeks(person: store.me, name: store.myName, size: 84)
                 Text(store.myName.isEmpty ? "—" : store.myName).font(.system(size: 19, weight: .medium)).foregroundStyle(Theme.text).padding(.top, 6)
                 HStack(spacing: 6) {
                     Circle().fill(app.demo ? Theme.warn : Theme.good).frame(width: 6, height: 6)
@@ -249,7 +260,7 @@ struct AboutBody: View {
         SettingsSection(title: "三类功能") {
             legend(Tag(text: "真功能", tone: Theme.good, fill: Theme.good.opacity(0.13)), "界面上不标", "接口已经有，做了就是真的：看群、看消息、发文字、引用回复、@ 人、发图片、撤回、群成员、看图 / 视频 / 语音。")
             legend(.local, "带这个小标签，或做完提示一句", "接口里没有，只存在这台电脑上，别人看不到，换一台电脑也没有：置顶、免打扰、分组、表情回应、置顶消息、只在本机删除、收藏、备注名、常用话术。")
-            legend(.demo, "带这个小标签，或点了以后提示", "只展示样子，没有接口也不保存：私聊、语音输入、通话、举报、群管理、系统通知、提示音、多语言。")
+            legend(.demo, "带这个小标签，或点了以后提示", "只展示样子，没有接口也不保存：私聊、语音输入、通话、举报、群管理、系统通知、多语言。")
         }
         if !compact {
             SettingsSection(title: "现在") {

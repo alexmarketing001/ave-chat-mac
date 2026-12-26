@@ -8,18 +8,15 @@ struct ContactsPage<Trailing: View, Content: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
+        ScrollView { VStack(alignment: .leading, spacing: 8) { content() }.frame(maxWidth: 600).padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 36).frame(maxWidth: .infinity) }
+            // 系统设成「始终显示滚动条」时滚动条会占掉一条宽度，内容就和上面的标题对不齐了
+            .scrollIndicators(.never)
+            .floatingTop(Theme.canvas) {
                 VStack(spacing: 1) {
                     Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                     if !subtitle.isEmpty { Text(subtitle).font(.system(size: 11.5)).foregroundStyle(Theme.muted) }
-                }
-                HStack { Spacer(); trailing() }.padding(.trailing, 16)
-            }.frame(height: 52)
-            ScrollView { VStack(alignment: .leading, spacing: 8) { content() }.frame(maxWidth: 600).padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 36).frame(maxWidth: .infinity) }
-                // 系统设成「始终显示滚动条」时滚动条会占掉一条宽度，内容就和上面的标题对不齐了
-                .scrollIndicators(.never)
-        }
+                }.frame(maxWidth: .infinity).frame(height: 52).overlay(alignment: .trailing) { trailing().padding(.trailing, 16) }
+            }
     }
 }
 extension ContactsPage where Trailing == EmptyView {
@@ -35,8 +32,8 @@ struct ContactsGroupsPage: View {
         let store = app.store, k = Contacts.GroupKind(rawValue: kind) ?? .all
         let list = Contacts.groups(store.groups, k), total = Contacts.groups(store.groups, .all).count
         ContactsPage(title: "群聊", subtitle: "你在 \(total) 个群里") {
-            PillTabs(items: Contacts.GroupKind.allCases.map { c in (id: c.rawValue, title: "\(c.title) \(Contacts.groups(store.groups, c).count)") }, selection: $kind).padding(.bottom, 8)
-            if list.isEmpty { EmptyNote(icon: "person.3", title: k == .managed ? "没有你管理的群" : "这里没有群").frame(height: 220) }
+            GlassSegments(options: Contacts.GroupKind.allCases.map { c in (id: c.rawValue, name: "\(c.title) \(Contacts.groups(store.groups, c).count)") }, selection: $kind, height: 30).padding(.bottom, 8)
+            if list.isEmpty { EmptyNote(icon: "person.2", title: k == .managed ? "没有你管理的群" : "这里没有群").frame(height: 220) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 10)], spacing: 10) {
                 ForEach(list) { g in GroupTile(group: g) }
             }
@@ -66,6 +63,7 @@ private struct GroupTile: View {
                 if n > 0 { Badge(count: n, muted: local.isMuted(group.id)) }
             }.padding(.horizontal, 12).frame(height: 70).background(hover ? Theme.hover : Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line, lineWidth: 0.5)).contentShape(.rect)
         }.buttonStyle(.plain).onHover { hover = $0 }.help("打开这个群")
+            .contextMenu { Button("打开") { app.open(group.id) }; Button("查看群资料") { app.ui.openInfo(group.id) } }
     }
 }
 
@@ -181,12 +179,12 @@ struct ContactsNewPage: View {
                         }
                         Spacer(minLength: 8)
                         if i == 2 { Text("已添加").font(.system(size: 12.5)).foregroundStyle(Theme.faint) } else {
-                            Button("拒绝") { app.demoOnly("好友申请") }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Theme.text2).padding(.horizontal, 12).frame(height: 28).background(Theme.chip, in: .capsule)
-                            Button("通过") { app.demoOnly("好友申请") }.buttonStyle(.plain).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 28).background(Theme.accent, in: .capsule)
+                            PushButton(title: "拒绝", height: 28) { app.demoOnly("好友申请") }
+                            PushButton(title: "通过", kind: .main, height: 28, flat: true) { app.demoOnly("好友申请") }
                         }
                     }.padding(.horizontal, 14).frame(height: 58)
                 }
-            }.card().opacity(0.8)
+            }.card().environment(\.flatButtons, true).opacity(0.8)
             Text("上面三行是编的样例，不是真的申请。").font(.system(size: 11.5)).foregroundStyle(Theme.muted).padding(.horizontal, 14)
         }
     }

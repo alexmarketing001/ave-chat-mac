@@ -20,53 +20,53 @@ struct ContactsPane: View {
         let sections = Contacts.sections(Contacts.filter(all, query))
         let lines = sections.flatMap { s in [Line.letter(s.letter)] + s.items.map(Line.person) }
         let plain = query.trimmingCharacters(in: .whitespaces).isEmpty
-        VStack(spacing: 0) {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if plain { fixedItems.padding(.bottom, 4) }
+                    ForEach(lines) { line in
+                        switch line {
+                        case let .letter(l): Text(l).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).frame(height: 24)
+                        case let .person(e): PersonRow(entry: e) { picked = e.id }
+                        }
+                    }
+                    if !plain, lines.isEmpty { Text("没有找到「\(query)」").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 28).modifier(Centered()) }
+                    if plain, all.isEmpty { noFriends.modifier(Centered()) }
+                    if plain, !all.isEmpty { Text(verbatim: "\(all.count) 位好友").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 16).modifier(Centered()) }
+                }.padding(.leading, 6).padding(.trailing, 20).padding(.bottom, 70).background { ListScrollGrip() }
+            }
+            // 右边让给字母索引：这一栏不显示系统滚动条（两条叠在同一个位置会互相挡）
+            .scrollIndicators(.never)
+            .overlay(alignment: .trailing) {
+                if plain, sections.count > 5 { LetterIndex(present: sections.map(\.letter)) { l in proxy.scrollTo("sec-\(l)", anchor: .top) }.padding(.trailing, 2).padding(.bottom, 66) }
+            }
+            // 从别处选好了人过来时，列表滚到那个人。那一行多半还没生成（懒加载），带动画的滚动对它不起作用，所以直接跳过去；
+            // 只有在这一栏里自己点的才带动画
+            .onChange(of: app.ui.contact) { _, c in
+                guard let c, !Contacts.fixed.contains(c) else { return }
+                if picked == c { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(c, anchor: .center) } } else { proxy.scrollTo(c, anchor: .center) }
+                picked = nil
+            }
+            // 改了备注，这个人会换到别的字母下面：跟过去
+            .onChange(of: app.local.data.remarks) { if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } }
+            // 切到通讯录页的同时就选好了人：那时这一栏还没出来，上面那句收不到
+            .onAppear { if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } }
+        }
+        .floatingTop(Theme.card) { VStack(spacing: 0) {
             Text("通讯录").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(height: 52)
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 TextField("", text: $query, prompt: Text("搜索名字、备注、账号").foregroundStyle(Theme.faint)).textFieldStyle(.plain).font(.system(size: 13.5)).focused($searching).onExitCommand { query = ""; searching = false }
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("清空") }
             }.padding(.horizontal, 12).frame(height: 32).background(Theme.chip, in: .capsule).padding(.horizontal, 12).padding(.bottom, 6)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if plain { fixedItems.padding(.bottom, 4) }
-                        ForEach(lines) { line in
-                            switch line {
-                            case let .letter(l): Text(l).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).frame(height: 24)
-                            case let .person(e): PersonRow(entry: e) { picked = e.id }
-                            }
-                        }
-                        if !plain, lines.isEmpty { Text("没有找到「\(query)」").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 28) }
-                        if plain, all.isEmpty { noFriends }
-                        if plain, !all.isEmpty { Text(verbatim: "\(all.count) 位好友").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 16) }
-                    }.padding(.leading, 6).padding(.trailing, 20).padding(.bottom, 70)
-                }
-                // 右边让给字母索引：这一栏不显示系统滚动条（两条叠在同一个位置会互相挡）
-                .scrollIndicators(.never)
-                .overlay(alignment: .trailing) {
-                    if plain, sections.count > 5 { LetterIndex(present: sections.map(\.letter)) { l in proxy.scrollTo("sec-\(l)", anchor: .top) }.padding(.trailing, 2).padding(.bottom, 66) }
-                }
-                // 从别处选好了人过来时，列表滚到那个人。那一行多半还没生成（懒加载），带动画的滚动对它不起作用，所以直接跳过去；
-                // 只有在这一栏里自己点的才带动画
-                .onChange(of: app.ui.contact) { _, c in
-                    guard let c, !Contacts.fixed.contains(c) else { return }
-                    if picked == c { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(c, anchor: .center) } } else { proxy.scrollTo(c, anchor: .center) }
-                    picked = nil
-                }
-                // 改了备注，这个人会换到别的字母下面：跟过去
-                .onChange(of: app.local.data.remarks) { if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } }
-                // 切到通讯录页的同时就选好了人：那时这一栏还没出来，上面那句收不到
-                .onAppear { if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } }
-            }
-        }
+        } }
         .task { ContactsSeed.run(app) }
     }
 
     private var fixedItems: some View {
         let local = app.local.data
         return VStack(spacing: 0) {
-            FixedRow(id: "groups", icon: "person.3.fill", tint: Color(red: 0.20, green: 0.72, blue: 0.42), title: "群聊", count: "\(Contacts.groups(app.store.groups, .all).count)")
+            FixedRow(id: "groups", icon: "person.2.fill", tint: Color(red: 0.20, green: 0.72, blue: 0.42), title: "群聊", count: "\(Contacts.groups(app.store.groups, .all).count)")
             FixedRow(id: "starred", icon: "star.fill", tint: Color(red: 0.96, green: 0.68, blue: 0.10), title: "星标联系人", count: local.starredPeople.isEmpty ? "" : "\(local.starredPeople.count)")
             FixedRow(id: "saved", icon: "bookmark.fill", tint: Color(red: 0.23, green: 0.56, blue: 0.93), title: "收藏的消息", count: local.saved.isEmpty ? "" : "\(local.saved.count)")
             FixedRow(id: "new", icon: "person.badge.plus", tint: Color(red: 0.95, green: 0.52, blue: 0.20), title: "新的朋友", demo: true)
@@ -81,6 +81,9 @@ struct ContactsPane: View {
         }.padding(.horizontal, 28).padding(.top, 34).frame(maxWidth: .infinity)
     }
 }
+
+/// 列表右边给字母索引多让了 14 点：说明文字左边补上一样多，才在整栏正中间
+private struct Centered: ViewModifier { func body(content: Content) -> some View { content.padding(.leading, 14).frame(maxWidth: .infinity) } }
 
 /// 固定项的一行：彩色圆角方块图标 + 名字 + 数量
 private struct FixedRow: View {

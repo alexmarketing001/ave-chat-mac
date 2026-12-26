@@ -50,18 +50,19 @@ import ChatCore
     /// 打开（或换到另一条消息上）：状态归零，重新放一次出现的动画
     func open(_ t: MenuTarget, calm: Bool) {
         hot = nil; expanded = false; confirming = nil
-        band = MenuAnchor.rowFrame(seq: t.message.seq, at: t.point, in: MenuAnchor.window)
+        band = MenuAnchor.rowFrame(t.row, at: t.point, in: MenuAnchor.window)
         shown = calm
-        if !calm { DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.14)) { self.shown = true } } }
+        if !calm { DispatchQueue.main.async { withAnimation(Motion.pop) { self.shown = true } } }
     }
     private func follow() {
         guard let t = app?.ui.menu else { return }
-        let now = MenuAnchor.rowFrame(seq: t.message.seq, at: t.point, in: MenuAnchor.window)
+        let now = MenuAnchor.rowFrame(t.row, at: t.point, in: MenuAnchor.window)
         if now != band { band = now }
     }
     /// 每次重画时记下现在有哪些项、占了哪些地方，给按键和点击用
     func sync(items: [MenuItem], frames: [CGRect]) { self.items = items; self.frames = frames }
-    func close() { app?.ui.menu = nil }
+    /// 收起比出现快：只淡掉
+    func close() { withAnimation(.easeOut(duration: 0.1)) { app?.ui.menu = nil } }
 
     func activate(_ it: MenuItem) {
         guard let app, let t = app.ui.menu else { return }
@@ -150,35 +151,39 @@ struct MessageMenuLayer: View {
 
     @ViewBuilder private func content(_ t: MenuTarget, _ size: CGSize) -> some View {
         let ctx = MenuActions.context(t, app)
-        let items = MenuBuilder.items(t.message, mine: t.mine, ctx)
-        let foot = MenuBuilder.footer(t.message, ctx)
+        // 菜单开着的时候那一条可能发成了、没发成：照现在的样子给
+        let items = MenuBuilder.items(MenuActions.live(t, app), ctx)
+        // 头像上的、没发出去的：没有表情条，下面也没有小字
+        let whole = t.kind == .message, foot = whole ? MenuBuilder.footer(t.message, ctx) : nil
         let emoji = MenuEmoji.strip(recent: app.local.data.recentEmoji)
-        let place = MenuLayout.place(point: t.point, in: size, bar: MenuMetrics.bar(emoji.count), panel: MenuMetrics.panel(items, footerLines: foot.local == nil ? 1 : 2))
+        let place = MenuLayout.place(point: t.point, in: size, bar: whole ? MenuMetrics.bar(emoji.count) : .zero, panel: MenuMetrics.panel(items, footerLines: foot.map { $0.local == nil ? 1 : 2 } ?? 0))
         let grid = MenuLayout.fit(CGRect(origin: place.bar.origin, size: MenuMetrics.grid), in: size)
         let mine = app.local.myReactions(t.chat, t.message.seq)
-        let _ = s.sync(items: items, frames: s.expanded ? [grid] : [place.bar, place.panel])
+        let _ = s.sync(items: items, frames: s.expanded ? [grid] : whole ? [place.bar, place.panel] : [place.panel])
         ZStack(alignment: .topLeading) {
             // 挡住下面的东西：点菜单外面只是收起，不会顺手点到别的按钮
             Color.black.opacity(0.001).contentShape(.rect).onTapGesture { s.close() }
-            if let b = s.band {
-                // 窗口窄、群资料盖在聊天区右边时：浅色底只画到群资料左边为止
-                let all = MenuAnchor.window?.contentView?.bounds.width ?? 0
-                let covered: CGFloat = app.ui.inspector && !AppShell.inspectorBeside(all - AppShell.rail(app) - AppShell.listWidth - 1) ? AppShell.inspectorWidth : 0
-                RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.09)).frame(width: max(0, min(b.width, all - covered - b.minX) - 12), height: b.height).offset(x: b.minX + 6, y: b.minY).allowsHitTesting(false) }
-            ZStack(alignment: .topLeading) {
-                if s.expanded {
-                    MenuEmojiGrid(mine: mine, pick: s.react) { s.expanded = false }.frame(width: grid.width, height: grid.height).offset(x: grid.minX, y: grid.minY)
-                } else {
-                    MenuEmojiBar(emoji: emoji, mine: mine, pick: s.react) { s.expanded = true }.frame(width: place.bar.width, height: place.bar.height).offset(x: place.bar.minX, y: place.bar.minY)
-                    MenuPanel(items: items, foot: foot, s: s).frame(width: place.panel.width, height: place.panel.height).offset(x: place.panel.minX, y: place.panel.minY)
+            if let b = s.band { RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.09)).frame(width: max(0, b.width - 12), height: b.height).offset(x: b.minX + 6, y: b.minY).allowsHitTesting(false) }
+            GlassGroup(spacing: 4) {
+                ZStack(alignment: .topLeading) {
+                    // 表情条和展开的大格子是同一块玻璃：里面两份各按自己的大小排好，变的只是外面这块的大小和圆角
+                    let at = s.expanded ? grid : place.bar
+                    if whole { ZStack(alignment: .topLeading) {
+                        if s.expanded { MenuEmojiGrid(mine: mine, pick: s.react) { fold(false) }.frame(width: grid.width, height: grid.height).transition(.opacity) }
+                        else { MenuEmojiBar(emoji: emoji, mine: mine, pick: s.react) { fold(true) }.frame(width: place.bar.width, height: place.bar.height).transition(.opacity) }
+                    }
+                    .frame(width: at.width, height: at.height, alignment: .topLeading).clipShape(.rect(cornerRadius: s.expanded ? 20 : at.height / 2, style: .continuous))
+                    .popPanel(s.expanded ? 20 : at.height / 2).offset(x: at.minX, y: at.minY) }
+                    if !s.expanded { MenuPanel(items: items, foot: foot, s: s).frame(width: place.panel.width, height: place.panel.height).offset(x: place.panel.minX, y: place.panel.minY).transition(.opacity) }
                 }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
             // 从鼠标那一点长出来
-            .scaleEffect(s.shown ? 1 : 0.94, anchor: UnitPoint(x: t.point.x / max(size.width, 1), y: t.point.y / max(size.height, 1)))
-            .opacity(s.shown ? 1 : 0)
+            .scaleEffect(s.shown ? 1 : 0.3, anchor: UnitPoint(x: t.point.x / max(size.width, 1), y: t.point.y / max(size.height, 1)))
+            .environment(\.panelShown, s.shown)
         }
     }
+    private func fold(_ open: Bool) { withAnimation(calm ? nil : Motion.flow) { s.expanded = open } }
 }
 
 private struct MenuEmojiCell: View {
@@ -207,7 +212,7 @@ private struct MenuEmojiBar: View {
             Button(action: more) { Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted).frame(width: MenuMetrics.more, height: MenuMetrics.more).background(Theme.text.opacity(0.09), in: .circle).contentShape(.circle) }
                 .buttonStyle(.plain).help("更多表情").accessibilityLabel("更多表情")
         }
-        .padding(.horizontal, 7).frame(height: MenuMetrics.barHeight).glass(Capsule())
+        .padding(.horizontal, 7).frame(height: MenuMetrics.barHeight)
     }
 }
 
@@ -220,7 +225,7 @@ private struct MenuEmojiGrid: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("表情回应").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text2)
-                Tag.local
+                Tag.local.onGlass
                 Spacer()
                 Button(action: fold) { Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted).frame(width: 24, height: 24).background(Theme.text.opacity(0.09), in: .circle).contentShape(.circle) }.buttonStyle(.plain).help("收起")
             }.padding(.horizontal, 6).frame(height: MenuMetrics.gridHead, alignment: .top)
@@ -228,13 +233,13 @@ private struct MenuEmojiGrid: View {
                 HStack(spacing: 0) { ForEach(all[from..<min(from + n, all.count)], id: \.self) { e in MenuEmojiCell(emoji: e, on: mine.contains(e), size: MenuMetrics.gridCell, font: 22) { pick(e) } }; Spacer(minLength: 0) }
             }
         }
-        .padding(MenuMetrics.gridPad).glass(RoundedRectangle(cornerRadius: 18))
+        .padding(MenuMetrics.gridPad)
     }
 }
 
 private struct MenuPanel: View {
     let items: [MenuItem]
-    let foot: (time: String, local: String?)
+    let foot: (time: String, local: String?)?
     let s: MenuSession
     private var rule: some View { Rectangle().fill(Theme.line2).frame(height: 1).padding(.horizontal, 12).frame(height: MenuMetrics.rule) }
     var body: some View {
@@ -243,18 +248,19 @@ private struct MenuPanel: View {
                 if i > 0, items[i - 1].group != it.group { rule }
                 MenuRow(item: it, hot: s.hot == it.id, confirming: s.confirming == it.action) { s.activate(it) }.onHover { s.hover(it, $0) }
             }
-            rule
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "clock").font(.system(size: 11))
+            // 图标那一格、和字的间距跟上面的菜单项一样，竖着看才对得齐
+            if let foot { rule
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Image(systemName: "clock").font(.system(size: 11)).frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(foot.time).monospacedDigit()
                     if let l = foot.local { Text(l).lineLimit(1).minimumScaleFactor(0.8) }
                 }
             }
             .font(.system(size: 11.5)).foregroundStyle(Theme.muted).padding(.horizontal, 15)
-            .frame(height: MenuMetrics.footer(lines: foot.local == nil ? 1 : 2), alignment: .leading)
+            .frame(height: MenuMetrics.footer(lines: foot.local == nil ? 1 : 2), alignment: .leading) }
         }
-        .padding(.vertical, MenuMetrics.pad).glass(RoundedRectangle(cornerRadius: 14))
+        .padding(.vertical, MenuMetrics.pad).popPanel(16)
     }
 }
 
@@ -263,21 +269,26 @@ private struct MenuRow: View {
     let action: () -> Void
     var body: some View {
         let off = item.blocked != nil
-        let tone = item.danger ? Theme.crit : Theme.text
+        // 玻璃上照系统菜单：高亮的一行是主色（删除、撤回是红的）实底白字。老系统照旧一层淡底
+        let lit = GlassLook.native && !off && (hot || confirming), quiet = lit ? Color.white : nil
+        let tone = lit ? .white : item.danger ? Theme.crit : Theme.text
+        let back: Color = lit ? (item.danger || confirming ? PushButton.red : Theme.accentSolid) : confirming ? Theme.crit.opacity(0.14) : hot && !off ? Theme.text.opacity(0.075) : .clear
         Button(action: action) {
             HStack(spacing: 9) {
-                Image(systemName: confirming ? "exclamationmark.triangle" : item.icon).font(.system(size: 14)).foregroundStyle(item.danger ? Theme.crit : Theme.text2).frame(width: 20)
+                // 笑脸在深色里系统会自己换成实心的：形状固定按浅色的取（见 IconButton）
+                let mark = Image(systemName: confirming ? "exclamationmark.triangle" : item.icon).font(.system(size: 14)).frame(width: 20)
+                (lit ? Color.white : item.danger ? Theme.crit : Theme.text2).frame(width: 20, height: 18).mask { mark.environment(\.colorScheme, .light) }
                 Text(confirming ? item.confirmTitle : item.title).font(.system(size: 13.5, weight: confirming ? .semibold : .regular)).foregroundStyle(tone).lineLimit(1)
                 Spacer(minLength: 6)
                 if confirming { EmptyView() }
-                else if !item.note.isEmpty { Text(item.note).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                else if !item.note.isEmpty { Text(item.note).font(.system(size: 12)).foregroundStyle(quiet ?? Theme.muted) }
                 else {
-                    if item.mark == .local { Tag.local } else if item.mark == .demo { Tag.demo }
-                    if !item.shortcut.isEmpty { Text(item.shortcut).font(.system(size: 12.5)).foregroundStyle(Theme.faint) }
+                    if item.mark != .real { let t = item.mark == .local ? Tag.local : Tag.demo; if lit { Tag(text: t.text, tone: .white, fill: .black.opacity(0.2)) } else { t.onGlass } }
+                    if !item.shortcut.isEmpty { Text(item.shortcut).font(.system(size: 12.5)).foregroundStyle(quiet ?? Theme.faint) }
                 }
             }
             .padding(.horizontal, 10).frame(height: MenuMetrics.row - 2)
-            .background(confirming ? Theme.crit.opacity(0.14) : hot && !off ? Theme.text.opacity(0.075) : .clear, in: .rect(cornerRadius: 8))
+            .background(back, in: .rect(cornerRadius: 11))
             .padding(.horizontal, 5).frame(height: MenuMetrics.row).contentShape(.rect).opacity(off ? 0.45 : 1)
         }
         .buttonStyle(.plain).help(item.blocked ?? "")
@@ -285,29 +296,15 @@ private struct MenuRow: View {
     }
 }
 
-/// 弹出面板最上面的那一行：标题 + 关闭
-struct MenuSheetHead: View {
-    let title: String
-    var local = false
-    let close: () -> Void
-    var body: some View {
-        ZStack {
-            HStack(spacing: 6) { Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text); if local { Tag.local } }
-            HStack { Spacer(); IconButton(icon: "xmark", help: "关闭", size: 28, action: close).keyboardShortcut(.cancelAction) }.padding(.trailing, 10)
-        }.frame(height: 48)
-    }
-}
-
 /// 谁点了什么表情。表情回应是仅本机的：自己点的记在这台电脑上；「别人」只有演示数据里有，而且只有人数
 struct ReactionsSheet: View {
     let chat: String, seq: Int
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     var body: some View {
         let list = app.local.reactions(chat, seq)
         let m = app.store.conversations[chat]?.messages.first { $0.seq == seq }
         VStack(spacing: 0) {
-            MenuSheetHead(title: "表情回应", local: true) { dismiss() }
+            SheetHead(title: "表情回应", local: true)
             if let m {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 1.5).fill(Theme.accent).frame(width: 3, height: 30)
@@ -325,7 +322,7 @@ struct ReactionsSheet: View {
             Text("表情回应只保存在这台电脑上，群里的其他人看不到。" + (app.demo ? "别人点的表情是演示数据，只有人数、没有名单。" : ""))
                 .font(.system(size: 11.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(width: 400).frame(minHeight: 300, maxHeight: 520).background(Theme.canvas)
+        .frame(width: 400).frame(minHeight: 300, maxHeight: 520).sheetBase()
     }
 
     private func block(_ emoji: String, _ count: Int, _ mine: Bool) -> some View {

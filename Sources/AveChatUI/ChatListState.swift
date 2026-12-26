@@ -14,6 +14,12 @@ import ChatCore
     var cursor = 0
     /// 加一次，搜索框丢一次焦点
     var blurTick = 0
+    /// 搜索框拿着焦点（还没打字也算）
+    var focused = false
+    /// 列表上面那个搜索框：没选会话时直接打字，要当场把焦点给它
+    @ObservationIgnored weak var field: ChatListSearchField.Field?
+    /// 从分组的右键菜单里点了「添加会话」：编辑页一出来就停在选会话那里，用过就清掉
+    var addTo: String?
     /// 会话列表滚到的位置：换页回来接着用（ChatListPane 量出来交过来）；是在哪个分组里量的也记着，换了分组就不算数
     @ObservationIgnored var offset: CGFloat = 0
     @ObservationIgnored var offsetFolder = "all"
@@ -32,6 +38,8 @@ import ChatCore
         owner = store; ownerMe = store.me
         clear(); offset = 0; cache = nil
     }
+    /// 列表刚建出来时从哪开始滚。那时 adopt 还没跑（它在页面的 onAppear 里），先认一遍是不是同一个数据源、同一个账号
+    func start(_ folder: String, _ store: ChatStore) -> CGFloat { owner === store && ownerMe == store.me && offsetFolder == folder ? offset : 0 }
     func clear() { query = ""; cursor = 0; expanded = [] }
     /// 上下键在搜索结果里走一步
     func move(_ d: Int, count n: Int) { if n > 0 { cursor = min(max(cursor + d, 0), n - 1) } }
@@ -64,8 +72,34 @@ extension AppModel {
         open(id)
     }
     /// 上下键：在当前分组里换会话
-    func stepChat(_ d: Int) {
-        if let id = ChatListLogic.step(listedChats.map(\.id), from: store.selected, by: d) { openFromList(id) }
+    func stepChat(_ d: Int, loops: Bool = false) {
+        if let id = ChatListLogic.step(listedChats.map(\.id), from: store.selected, by: d, loops: loops) { openFromList(id) }
+    }
+    /// 切到第 n 个分组（⌘1–9，按分组栏的先后），列表回到最上面
+    func showFolder(_ n: Int) {
+        let l = ChatListLogic.folderOrder(local.data)
+        guard l.indices.contains(n - 1) else { return }
+        showFolder(l[n - 1])
+    }
+    func showFolder(_ id: String) {
+        // 光标在搜索框里、还没打字时，列表也被「最近打开」那一页盖着：和正在搜一样要先收掉
+        let state = ChatListState.shared, seeking = state.searching || state.focused, same = ui.tab == .chats && listFolder == id && !seeking
+        if seeking { state.clear(); state.blurTick += 1 }
+        state.offset = 0
+        ui.folder = id; ui.tab = .chats
+        // 换了分组，滚动区整个是新的，本来就从头看起；还是这个分组就滚回去
+        if same { ListScroll.shared.top() }
+    }
+    /// 在分组栏上点了一个。人在别的页、点的就是上次那个：只是回来，滚到哪还在哪
+    func pickFolder(_ id: String) { if ui.tab != .chats, listFolder == id { ui.tab = .chats } else { showFolder(id) } }
+    /// 打开当前分组里的第 n 个会话（⌥⌘1–9）
+    func openListed(_ n: Int) { let l = listedChats; if l.indices.contains(n - 1) { openFromList(l[n - 1].id) } }
+    /// 已经在聊天页，又点了一下「聊天」：先关搜索；没在最上面就滚上去；已经在最上面就回「全部」
+    func tapChatsAgain() {
+        let state = ChatListState.shared
+        if state.searching || state.focused { state.clear(); state.blurTick += 1 }
+        else if !ListScroll.shared.atTop { ListScroll.shared.top() }
+        else if listFolder != "all" { ui.folder = "all" }
     }
     func chatSearchResults(_ query: String) -> ChatListLogic.Results {
         // 画一次、按一次上下键都要用到结果：数据没变就用上一次的，不重搜（手里的消息多的时候搜一遍要几十毫秒）
@@ -84,6 +118,7 @@ extension AppModel {
     func chatSearchShown(_ query: String) -> ChatListLogic.Results { chatSearchResults(query).capped(expanded: ChatListState.shared.expanded) }
     /// 点了一条搜索结果
     func activate(_ item: ChatListLogic.Item) {
+        if ChatListState.shared.searching { SearchHistory.add(ChatListState.shared.query, self) }
         switch item {
         case let .chat(id): ChatListState.shared.clear(); ChatListState.shared.blurTick += 1; openFromList(id)
         case let .person(uid): ui.profile = uid
@@ -114,7 +149,10 @@ extension AppModel {
     func start(_ app: AppModel) {
         stop()
         token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak app] e in
-            guard let app, Self.wants(e, app) else { return e }
+            guard let app else { return e }
+            // 没选会话时直接打字：焦点先挪进搜索框，这一下按键原样放过去。不能自己把字拼进去，输入法会丢第一个字母
+            if Self.starts(e, app), let f = ChatListState.shared.field, f.window === e.window { f.refusesFirstResponder = false; f.window?.makeFirstResponder(f); return e }
+            guard Self.wants(e, app) else { return e }
             let d = e.keyCode == 125 ? 1 : -1
             let state = ChatListState.shared
             if state.searching { state.move(d, count: app.chatSearchShown(state.query).items.count) }
@@ -123,6 +161,17 @@ extension AppModel {
         }
     }
     func stop() { if let token { NSEvent.removeMonitor(token) }; token = nil }
+
+    /// 这一下是不是「没选会话，直接打字」：打得出字的键，没带 ⌘、⌃
+    static func starts(_ e: NSEvent, _ app: AppModel) -> Bool {
+        guard app.store.phase == .ready, app.store.selected == nil, quiet(app), let w = e.window, w.canBecomeMain, w.attachedSheet == nil, !(w.firstResponder is NSText) else { return false }
+        return types(e.characters ?? "", e.modifierFlags)
+    }
+    static func types(_ s: String, _ mods: NSEvent.ModifierFlags) -> Bool {
+        guard mods.intersection([.command, .control]).isEmpty, let c = s.unicodeScalars.first else { return false }
+        // 方向键、F1 这类是 U+F700 起的私用字；空格、回车、Tab、Esc 也不算开始打字
+        return c.value > 0x20 && c.value != 0x7f && !(0xF700...0xF8FF).contains(c.value)
+    }
 
     static func wants(_ e: NSEvent, _ app: AppModel) -> Bool {
         guard e.keyCode == 125 || e.keyCode == 126, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }

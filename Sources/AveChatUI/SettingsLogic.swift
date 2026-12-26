@@ -42,9 +42,14 @@ struct CommandSpec: Identifiable, Equatable {
     let title: String
     var key: Key? = nil
     var mods: [Mod] = [.command]
+    /// 同一件事的另一种按法。菜单里一项只能标一组键，这一组由按键监听接（见 AppChords），一览里并排写出来
+    struct Chord: Equatable { let key: Key, mods: [Mod] }
+    var other: Chord? = nil
     /// 键帽上的字，从左到右
-    var keys: [String] {
-        guard let key else { return [] }
+    var keys: [String] { key.map { Self.caps($0, mods) } ?? [] }
+    /// 一览里写的几种按法
+    var combos: [[String]] { key == nil ? [] : [keys] + (other.map { [Self.caps($0.key, $0.mods)] } ?? []) }
+    static func caps(_ key: Key, _ mods: [Mod]) -> [String] {
         let last: String
         switch key {
         case let .char(c): last = String(c).uppercased()
@@ -81,19 +86,23 @@ struct ShortcutGroup: Identifiable, Equatable { var id: String { name }; let nam
 
 enum CommandCatalog {
     static let chat: [CommandSpec] = [
-        CommandSpec(id: "search", title: "搜索", key: .char("k")),
+        CommandSpec(id: "search", title: "搜索", key: .char("k"), other: .init(key: .char("f"), mods: [.shift, .command])),
         CommandSpec(id: "write", title: "写消息", key: .char("l")),
-        CommandSpec(id: "prev", title: "上一个会话", key: .up, mods: [.option, .command]),
-        CommandSpec(id: "next", title: "下一个会话", key: .down, mods: [.option, .command]),
+        CommandSpec(id: "attach", title: "选图片", key: .char("o")),
+        CommandSpec(id: "prev", title: "上一个会话", key: .up, mods: [.option, .command], other: .init(key: .up, mods: [.option])),
+        CommandSpec(id: "next", title: "下一个会话", key: .down, mods: [.option, .command], other: .init(key: .down, mods: [.option])),
         // ⇧⌘R：⌘R 留给消息右键菜单里的「回复」
         CommandSpec(id: "refresh", title: "马上取一次", key: .char("r"), mods: [.shift, .command]),
         CommandSpec(id: "readall", title: "一键已读"),
         CommandSpec(id: "info", title: "群资料", key: .char("i")),
         CommandSpec(id: "find", title: "群内搜索", key: .char("f")),
+        CommandSpec(id: "back", title: "返回上一页", key: .char("[")),
     ]
     static let view: [CommandSpec] = [
-        CommandSpec(id: "chats", title: "聊天", key: .char("1")),
-        CommandSpec(id: "contacts", title: "通讯录", key: .char("2")),
+        // ⌘1–⌘9 给了「切换分组」（和 Telegram 一样），这两个让到 ⌃⌘
+        CommandSpec(id: "chats", title: "聊天", key: .char("1"), mods: [.control, .command]),
+        CommandSpec(id: "contacts", title: "通讯录", key: .char("2"), mods: [.control, .command]),
+        CommandSpec(id: "saved", title: "收藏的消息", key: .char("0")),
         CommandSpec(id: "settings", title: "设置", key: .char(",")),
         CommandSpec(id: "appearance-next", title: "切换外观（跟随系统 / 浅色 / 深色）", key: .char("d"), mods: [.shift, .command]),
         CommandSpec(id: "compact", title: "紧凑列表"),
@@ -107,20 +116,32 @@ enum CommandCatalog {
 
     /// 快捷键一览：菜单命令里有键的 + 不在菜单里的几样。sendWithEnter 决定「发送」那两行怎么写
     static func shortcutGroups(sendWithEnter: Bool) -> [ShortcutGroup] {
-        func lines(_ l: [CommandSpec]) -> [ShortcutLine] { l.filter { $0.key != nil }.map { ShortcutLine(title: $0.title, combos: [$0.keys]) } }
+        func lines(_ l: [CommandSpec]) -> [ShortcutLine] { l.filter { $0.key != nil }.map { ShortcutLine(title: $0.title, combos: $0.combos) } }
         return [
-            ShortcutGroup(name: "会话", lines: lines(chat)),
+            ShortcutGroup(name: "会话", lines: lines(chat) + [
+                ShortcutLine(title: "切换分组", combos: [["⌘", "1–9"]], note: "按分组栏的先后；列表回到最上面"),
+                ShortcutLine(title: "打开第几个会话", combos: [["⌥", "⌘", "1–9"]], note: "当前分组里从上往下数"),
+                ShortcutLine(title: "最近的会话", combos: [["⌃", "Tab"]], note: "按住 ⌃ 接着按 Tab 往后挑，加 ⇧ 往前；松开 ⌃ 打开，Esc 取消"),
+            ]),
             ShortcutGroup(name: "输入", lines: [
                 ShortcutLine(title: "发送", combos: [sendWithEnter ? ["↩"] : ["⌘", "↩"]], note: "在「通用 › 发送键」里改"),
                 ShortcutLine(title: "换行", combos: [sendWithEnter ? ["⇧", "↩"] : ["↩"]]),
                 ShortcutLine(title: "回复一条消息", combos: [["双击"]], note: "双击那条消息"),
+                ShortcutLine(title: "选要回复的消息", combos: [["⌘", "↑"], ["⌘", "↓"]], note: "输入框为空时；从最新一条往上选，越过最新的就不引用了"),
                 ShortcutLine(title: "消息菜单", combos: [["右键"]], note: "菜单开着时：⌘R 回复、⌘C 复制、⌘D 收藏、⌘⌫ 在本机删除"),
                 ShortcutLine(title: "粘贴图片到待发区", combos: [["⌘", "V"]]),
-                ShortcutLine(title: "上一个 / 下一个会话", combos: [["↑"], ["↓"]], note: "输入框为空时"),
+                ShortcutLine(title: "联想表情", combos: [["："]], note: "打冒号再接着打字；← → 选，回车或 Tab 确认，Esc 收起"),
+                ShortcutLine(title: "上一个 / 下一个会话", combos: [["↑"], ["↓"]], note: "输入框为空时；到头就停"),
+                ShortcutLine(title: "消息翻一屏", combos: [["PageUp"], ["PageDown"]]),
+                ShortcutLine(title: "回到输入框", combos: [["Tab"]], note: "焦点不在别的输入框里时"),
             ]),
             ShortcutGroup(name: "显示", lines: lines(view)),
+            ShortcutGroup(name: "触控板", lines: [
+                ShortcutLine(title: "返回", combos: [["右滑"]], note: "资料、聊天分组这类整页盖着时，两指往右滑"),
+                ShortcutLine(title: "回复", combos: [["左滑"]], note: "在一条消息上两指往左滑"),
+            ]),
             ShortcutGroup(name: "窗口和其他", lines: [
-                ShortcutLine(title: "收起 / 退出", combos: [["Esc"]], note: "依次：菜单、盖着的整页、大图 → 多选 → 群内搜索"),
+                ShortcutLine(title: "收起 / 退出", combos: [["Esc"]], note: "依次：菜单、大图、盖着的整页 → 多选 → 群内搜索 → 列表里的搜索 → 回到「全部」分组"),
             ] + lines(help) + [
                 ShortcutLine(title: "关闭窗口", combos: [["⌘", "W"]], note: "只是收起来，应用不退出；点程序坞图标回来"),
                 ShortcutLine(title: "退出", combos: [["⌘", "Q"]]),
@@ -180,7 +201,7 @@ enum LocalCategory: String, CaseIterable, Identifiable {
     func clear(_ d: inout LocalData) {
         switch self {
         case .pins: d.pinnedChats = []
-        case .mutes: d.mutedChats = []
+        case .mutes: d.mutedChats = []; d.muteUntil = [:]
         case .archive: d.archivedChats = []; d.unreadMarks = []
         case .folders: d.folders = []
         case .reactions: d.reactions = [:]; d.recentEmoji = []
@@ -196,7 +217,7 @@ enum LocalCategory: String, CaseIterable, Identifiable {
 }
 
 // ---- 提示条、Esc、菜单栏图标、启动 ----
-enum EscTarget: Equatable { case menu, profile, viewer, selection, chatSearch }
+enum EscTarget: Equatable { case menu, profile, viewer, panel, selection, chatSearch, listSearch, folder }
 /// 按回车该怎么办：点确认框的确认、吞掉、照常往下传
 enum EnterMove: Equatable { case accept, swallow, pass }
 
@@ -229,16 +250,21 @@ enum SettingsLogic {
         return (String(lastText[..<r.lowerBound]), String(lastText[r.upperBound...]))
     }
 
-    /// 按一下 Esc 该收起哪一层：先是盖在最上面的菜单、整页（资料、聊天分组）、大图，再是多选，最后是群内搜索。
+    /// 按一下 Esc 该收起哪一层：先是盖在最上面的菜单、大图（它盖住整个窗口，从群资料里点开的也在群资料上面）、整页（资料、聊天分组），再是多选，最后是群内搜索。
     /// profile：盖满内容区的整页开着（资料、聊天分组、分组的编辑页）。typing：焦点在某个输入框里。这时多选和群内搜索交给那一页自己处理（比如搜索框里按 Esc 是清空）
-    static func escTarget(menu: Bool, profile: Bool, viewer: Bool, selecting: Bool, chatSearch: Bool, typing: Bool) -> EscTarget? {
+    /// 都没有了再轮到左边的列表：清掉搜索词（listSearch），然后从别的分组回到「全部」（folder）。
+    /// panel：输入框边上的面板（附件、表情、话术）开着，而焦点不在任何输入框里。焦点在聊天输入框里时由它自己收。
+    /// blank：焦点虽然在聊天输入框里，但框是空的、没引用也没开面板。焦点平时都在那儿，不放过这种的话列表这两步永远轮不到
+    static func escTarget(menu: Bool, profile: Bool, viewer: Bool, selecting: Bool, chatSearch: Bool, typing: Bool, blank: Bool = false, panel: Bool = false, listSearch: Bool = false, folder: Bool = false) -> EscTarget? {
         if menu { return .menu }
-        if profile { return .profile }
         if viewer { return .viewer }
-        if typing { return nil }
+        if profile { return .profile }
+        if typing, !blank || selecting || chatSearch { return nil }
+        if panel { return .panel }
         if selecting { return .selection }
         if chatSearch { return .chatSearch }
-        return nil
+        if listSearch { return .listSearch }
+        return folder ? .folder : nil
     }
 
     /// 按一下回车该怎么办。confirm：确认框开着；covered：资料页、分组页、大图、消息面板盖在聊天上；

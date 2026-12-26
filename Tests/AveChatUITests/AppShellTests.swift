@@ -19,15 +19,6 @@ import Testing
         #expect(RootView.pace(shown: false, active: false) == .hidden)
     }
 
-    @Test func 窄窗口时群资料盖在聊天区上() {
-        // 窗口最小 920：内容区 = 920 − 72 − 316 − 1 = 531，放不下并排
-        #expect(!AppShell.inspectorBeside(920 - AppShell.railWidth - AppShell.listWidth - 1))
-        // 默认 1180：内容区 791，照旧并排
-        #expect(AppShell.inspectorBeside(1180 - AppShell.railWidth - AppShell.listWidth - 1))
-        // 分界：群资料 330 + 分隔线 1 + 聊天区至少 420
-        #expect(AppShell.inspectorBeside(751)); #expect(!AppShell.inspectorBeside(750.5))
-    }
-
     @Test func 未读会话数把手动标的也算上() {
         let gs = [group("a"), group("b"), group("c")]
         let unread = ["a": 3]

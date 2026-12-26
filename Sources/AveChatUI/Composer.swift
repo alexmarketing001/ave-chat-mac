@@ -3,8 +3,8 @@ import AppKit
 import UniformTypeIdentifiers
 import ChatCore
 
-/// 输入框里要先问一下外面的几个键（@ 选人面板开着时归它用）
-enum ComposerKey { case up, down, confirm, tab, escape }
+/// 输入框里要先问一下外面的几个键（@ 选人面板、表情联想开着时归它们用）
+enum ComposerKey { case up, down, left, right, confirm, tab, escape }
 
 /// 一次按键在输入框里算什么。单独拿出来是为了能测：回车发送 / ⌘回车发送两种设置、Shift 换行
 enum ComposerKeys {
@@ -23,6 +23,8 @@ enum ComposerKeys {
         case noop: return commandReturn ? .send : .pass
         case #selector(NSResponder.moveUp(_:)): return .key(.up)
         case #selector(NSResponder.moveDown(_:)): return .key(.down)
+        case #selector(NSResponder.moveLeft(_:)): return .key(.left)
+        case #selector(NSResponder.moveRight(_:)): return .key(.right)
         case #selector(NSResponder.insertTab(_:)): return .key(.tab)
         case #selector(NSResponder.cancelOperation(_:)): return .key(.escape)
         default: return .pass
@@ -33,6 +35,9 @@ enum ComposerKeys {
 /// 外面要往输入框的光标处插字（表情、@某人、常用话术）时用：直接对着 NSTextView 改，光标和撤销都是对的
 @MainActor final class ComposerProxy {
     weak var view: ComposerTextView?
+    /// 输入框要重建（见 ComposerBar.renew）时先记下来：新的框照着摆好，不然光标会跳到末尾，还会把焦点从别的框抢过来
+    var carry: (range: NSRange, focused: Bool)?
+    func keep() { if let v = view { carry = (v.selectedRange(), v.window?.firstResponder === v) } }
     func focus() { view?.takeFocus() }
     /// 插到光标处（有选中的就替换掉）。回 false：输入框还没建好或正在拼字，调用的人自己看着办
     @discardableResult func insert(_ s: String) -> Bool { guard let v = view else { return false }; return replace(v.selectedRange(), with: s) }
@@ -65,9 +70,8 @@ struct ComposerField: NSViewRepresentable {
     static let minHeight: CGFloat = 24
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeNSView(context: Context) -> ComposerScrollView {
-        let scroll = ComposerScrollView(); let tv = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        tv.delegate = context.coordinator
+    func makeNSView(context: Context) -> ComposerBox {
+        let box = ComposerBox(), scroll = box.scroll; let tv = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         tv.isRichText = false; tv.allowsUndo = true; tv.drawsBackground = false
         tv.font = .systemFont(ofSize: 14); tv.textColor = NSColor(Theme.text); tv.insertionPointColor = NSColor(Theme.accent)
         tv.isAutomaticQuoteSubstitutionEnabled = false; tv.isAutomaticDashSubstitutionEnabled = false
@@ -83,9 +87,19 @@ struct ComposerField: NSViewRepresentable {
         // 滚动条盖在字上、不占地方（和消息列表一样）：接着鼠标时系统默认单独留 15 点，写到好几行时字会突然变窄。插拔鼠标时系统会改回去，听着通知再设一次
         scroll.scrollerStyle = .overlay; context.coordinator.scroll = scroll
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.overlayScroller), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
-        return scroll
+        if let c = proxy?.carry {
+            proxy?.carry = nil; tv.string = text
+            let n = (text as NSString).length, at = min(c.range.location, n)
+            tv.setSelectedRange(NSRange(location: at, length: min(c.range.length, n - at)))
+            // 这一次不是有人要焦点：原来就在框里的才还给它
+            context.coordinator.focusTick = focusTick; if c.focused { tv.takeFocus() }
+        }
+        // 放在最后：上面摆字、摆光标都在界面更新途中，这时报给外面会改到状态
+        tv.delegate = context.coordinator
+        return box
     }
-    func updateNSView(_ scroll: ComposerScrollView, context: Context) {
+    func updateNSView(_ box: ComposerBox, context: Context) {
+        let scroll = box.scroll
         guard let tv = scroll.documentView as? ComposerTextView else { return }
         context.coordinator.parent = self
         proxy?.view = tv
@@ -94,11 +108,14 @@ struct ComposerField: NSViewRepresentable {
         if context.coordinator.focusTick != focusTick { context.coordinator.focusTick = focusTick; tv.takeFocus() }
     }
     /// 排版问「给你这么大的地方，你要多高」：当场量字回答。换群、粘贴、窗口变宽变矮都在同一次排版里到位，不会先画一个错的高度再改
-    func sizeThatFits(_ p: ProposedViewSize, nsView scroll: ComposerScrollView, context: Context) -> CGSize? {
-        guard let tv = scroll.documentView as? ComposerTextView else { return nil }
+    func sizeThatFits(_ p: ProposedViewSize, nsView box: ComposerBox, context: Context) -> CGSize? {
+        guard let tv = box.scroll.documentView as? ComposerTextView else { return nil }
         // 横排分宽度时会先拿 0 和无穷大来试探：不真的按那个宽度折行（几千字折两遍白费），字高用上次的
         guard let w = p.width, w.isFinite, w > 1 else { return CGSize(width: p.width ?? 200, height: ComposerGrow.field(content: context.coordinator.content, given: p.height)) }
-        return CGSize(width: w, height: ComposerGrow.field(content: context.coordinator.measure(tv, width: w), given: p.height))
+        let size = CGSize(width: w, height: ComposerGrow.field(content: context.coordinator.measure(tv, width: w), given: p.height))
+        // 外框慢慢长，里面的字先按这个最终大小摆好（见 ComposerBox）
+        box.final = size
+        return size
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -169,6 +186,38 @@ final class ComposerTextView: NSTextView {
     /// NSTextView 不持有外面建的 storage，这里留一份
     private var keep: NSTextStorage?
 
+    /// 露着的就是滚动区那一整块。系统还会减掉外框没长到的部分：外框长高的那 0.2 秒里每一帧都算「又露出来一条」，每一帧都补画一遍字
+    override var visibleRect: NSRect {
+        guard let clip = enclosingScrollView?.contentView else { return super.visibleRect }
+        return convert(clip.bounds, from: clip).intersection(bounds)
+    }
+    /// 文字框永远贴着滚动区的原点。外框在动、停在半个点上时，系统会替它对齐像素，把它挪开一个点，之后就一直偏着
+    override func setFrameOrigin(_ p: NSPoint) { super.setFrameOrigin(.zero) }
+    /// 让光标看得见时只跟滚动区自己的框比。系统是跟「画面上真的露着的那一块」比：外框还在慢慢长高时露着的比滚动区小，
+    /// 它就会在一个明明写得下的框里往下滚，第一行被顶出去
+    override func scrollRangeToVisible(_ range: NSRange) {
+        guard let lm = layoutManager, let tc = textContainer, enclosingScrollView != nil else { super.scrollRangeToVisible(range); return }
+        let end = (string as NSString).length, r: NSRect
+        if range.length == 0, range.location >= end, lm.extraLineFragmentRect.height > 0 { r = lm.extraLineFragmentRect }
+        else if end == 0 { r = .zero }
+        else if range.length == 0 { r = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: min(range.location, end - 1)), effectiveRange: nil) }
+        else { r = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: tc) }
+        _ = scrollToVisible(r.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y))
+    }
+    @discardableResult override func scrollToVisible(_ r: NSRect) -> Bool {
+        guard let scroll = enclosingScrollView else { return super.scrollToVisible(r) }
+        let clip = scroll.contentView, now = clip.bounds
+        var y = now.minY
+        if r.maxY > y + now.height { y = r.maxY - now.height }
+        if r.minY < y { y = r.minY }
+        // 上下各留的 3 点也一起露出来：停在头一行、最后一行时不切掉字的边
+        if r.minY <= textContainerInset.height { y = 0 } else if r.maxY >= frame.height - textContainerInset.height - 0.5 { y = max(y, frame.height - now.height) }
+        y = clip.constrainBoundsRect(NSRect(x: now.minX, y: y, width: now.width, height: now.height)).minY
+        guard abs(y - now.minY) > 0.01 else { return false }
+        clip.scroll(to: NSPoint(x: now.minX, y: y)); scroll.reflectScrolledClipView(clip)
+        return true
+    }
+
     /// 粘贴、拖进输入框的图片交给外面（放进待发的那一排），不当成文字
     var onImages: (([PendingImage]) -> Void)?
 
@@ -212,7 +261,9 @@ enum ComposerPanel: Equatable { case attach, emoji, quick }
 /// 文字草稿和引用在 ChatStore 里（drafts / quotes）；这几样数据层没有位置，先放在界面这边
 @MainActor @Observable final class ComposerDraft {
     var images: [PendingImage] = []
-    var mentions = MentionBook()
+    var mentions = MentionBook() { didSet { if mentions != oldValue { onMentions?(mentions) } } }
+    /// @ 的名单变了：跟着草稿一起记到本机（见 DraftBox）
+    @ObservationIgnored fileprivate var onMentions: ((MentionBook) -> Void)?
     var panel: ComposerPanel?
 
     /// tried：本来想加几张（有的不是图片、有的太大，没变成 PendingImage）
@@ -229,17 +280,26 @@ enum ComposerPanel: Equatable { case attach, emoji, quick }
 
 /// 换到别的群再回来，待发的图和 @ 的人还在（ConversationPane 每换一个群都是新建的，放在它里面会丢）
 @MainActor enum ComposerMemory {
-    private final class Box { var items: [String: ComposerDraft] = [:] }
+    private final class Box { let me: String; var items: [String: ComposerDraft] = [:]; init(_ me: String) { self.me = me } }
     /// 每个数据层各一份：演示 / 正式切换后数据层是新的，以前的草稿不能带过去；数据层没了，它的草稿也跟着没
     private static let boxes = NSMapTable<ChatStore, Box>.weakToStrongObjects()
     static func draft(_ chat: String, store: ChatStore) -> ComposerDraft {
-        let b = boxes.object(forKey: store) ?? { let b = Box(); boxes.setObject(b, forKey: store); return b }()
+        // 换了账号也从头来：上一个人待发的图、@ 的人不能留给下一个人
+        let b = boxes.object(forKey: store).flatMap { $0.me == store.me ? $0 : nil } ?? { let b = Box(store.me); boxes.setObject(b, forKey: store); return b }()
         if let d = b.items[chat] { return d }
-        let d = ComposerDraft(); b.items[chat] = d; return d
+        let d = ComposerDraft()
+        if let old = store.draftMentions[chat] { d.mentions = MentionBook(old) }
+        d.onMentions = { [weak store] in store?.draftMentions[chat] = $0.saved }
+        b.items[chat] = d; return d
+    }
+    /// 正看着的这个会话里，输入框边上开着面板的话，是它的草稿
+    static func opened(_ app: AppModel) -> ComposerDraft? {
+        guard app.ui.tab == .chats, let id = app.store.selected else { return nil }
+        let d = draft(id, store: app.store); return d.panel == nil ? nil : d
     }
 }
 
-/// 聊天区最下面的输入区：左边附件、中间输入框（上面可以带引用条，里面右侧是表情）、右边发送 / 语音
+/// 聊天区最下面的输入区：左边附件、中间输入框（上面可以带引用条、待发的图，里面右侧是表情，有字时还有发送）、右边语音
 struct ComposerBar: View {
     @Environment(AppModel.self) private var app
     let group: ChatGroup
@@ -248,6 +308,16 @@ struct ComposerBar: View {
     @State private var proxy = ComposerProxy()
     @State private var caret = 0
     @State private var composing = false
+    @Environment(\.colorScheme) private var scheme
+    /// 输入框是高高的一块时切换深浅色，系统的玻璃不会跟着换（见 glassFollowsLook）：重建一次；面板收起。一行高的时候没有这个毛病，不动它
+    @State private var renewed = 0
+    /// 该重建时正在拼字：先不打断输入法，拼完再补
+    @State private var stale = false
+    @State private var hotkeys = ComposerHotkeys()
+    @State private var hovering = EmojiHover()
+    /// 表情联想里选着第几个；按 Esc 收掉的那一次从第几个字开始
+    @State private var emojiPick = 0
+    @State private var emojiClosedAt: Int?
     // @ 选人
     @State private var pick = 0
     @State private var dismissedAt: Int?
@@ -258,6 +328,9 @@ struct ComposerBar: View {
     private var gid: String { group.id }
     private var text: String { store.drafts[gid] ?? "" }
     static let side: CGFloat = 40
+    /// 框和两边的键之间
+    static let gap: CGFloat = 8
+    @Namespace private var space
 
     /// 截图检查时用 setting:probe.readonly=1 摆出只读的样子（演示数据本身永远能写）
     // 真实账号出截图时把正常的输入区摆出来（不显示只读条）；数据层仍然锁着，按了发送也发不出去
@@ -266,7 +339,13 @@ struct ComposerBar: View {
     var body: some View {
         Group { if canWrite { writable } else { readOnly } }
             .padding(.horizontal, 12).padding(.top, ComposerGrow.top).padding(.bottom, ComposerGrow.bottom)
-            .onDisappear { draft.panel = nil }
+            .onAppear { hotkeys.attach(app, chat: gid) }
+            .onDisappear { draft.panel = nil; hotkeys.detach() }
+            // 菜单里的「发送图片…」（⌘O）
+            .onReceive(NotificationCenter.default.publisher(for: .chatAttach)) { _ in
+                guard store.selected == gid else { return }
+                if store.canWrite { pickImages() } else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发图片") }
+            }
     }
 
     // ---- 只读 ----
@@ -279,7 +358,7 @@ struct ComposerBar: View {
             Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.muted)
             Text(Self.readOnlyNote(markRead: marksRead)).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
             Spacer(minLength: 8)
-            Button { app.ui.tab = .settings; app.ui.settingsPage = "privacy" } label: { Text("去设置里打开").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).lineLimit(1).fixedSize().padding(.horizontal, 13).frame(height: 28).background(Theme.accent, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
+            Button { app.ui.tab = .settings; app.ui.settingsPage = "privacy" } label: { Text("去设置里打开").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).lineLimit(1).fixedSize().padding(.horizontal, 13).frame(height: 28).background(Theme.accentSolid, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
         }.padding(.leading, 16).padding(.trailing, 6).frame(height: Self.side).glass(Capsule())
     }
 
@@ -287,88 +366,93 @@ struct ComposerBar: View {
     private var writable: some View {
         let left = ChatStore.maxText - text.unicodeScalars.count
         let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let ready = (!blank || !draft.images.isEmpty) && left >= 0
+        let nothing = blank && draft.images.isEmpty, ready = !nothing && left >= 0
         // 整块最高到聊天区的一半，面板浮在上面、不占地方（都在 ComposerStage 里算）
         return ComposerStage {
-          VStack(alignment: .leading, spacing: 8) {
-            if !draft.images.isEmpty { PendingStrip(draft: draft, limit: store.imageMax) }
-            HStack(alignment: .bottom, spacing: 8) {
-                round("paperclip", "附件：图片、文件、常用话术…", on: draft.panel == .attach) { toggle(.attach) }
-                inputBox(left)
-                sendButton(ready: ready, blank: blank && draft.images.isEmpty)
+          // 玻璃整组垫在内容后面：放进同一个 GlassGroup 的话，系统把几块玻璃画在最上面，没包在玻璃里的字和按钮会被盖成一团影子（离屏画的图看不出来）
+          HStack(alignment: .bottom, spacing: Self.gap) {
+              keyHole
+              inputBox(left, on: !nothing, ready: ready)
+              if nothing { keyHole }
+          }
+          .background {
+            GlassGroup(spacing: 6) {
+              HStack(alignment: .bottom, spacing: Self.gap) {
+                AttachKey(on: draft.panel == .attach) { toggle(.attach) }.equatable()
+                // 不把内容包进去：系统的玻璃变大变小时，会按半路上的大小一帧帧重排包在里面的东西，几千字的草稿就要跟着折二十几遍
+                Color.clear.glass(RoundedRectangle(cornerRadius: Self.side / 2, style: .continuous)).glassID("box", in: space)
+                if nothing { MicKey { app.demoOnly("语音输入") }.equatable().glassID("mic", in: space).transition(.scale(scale: Motion.scale(0.5)).combined(with: .opacity).animation(ComposerMotion.merge)) }
+              }
             }
           }
-          // 点话术是收起面板、插字在同一下里：面板淡出的那段动画别带到框上，不然列表一下就让开了，框还在慢慢长，字也跟着滚
-          .transaction(value: text) { $0.animation = nil }
+          // 值没变的那些次（绝大多数敲键）不带动画。拼字期间草稿不变，框不会半路变宽
+          .animation(ComposerMotion.width, value: nothing)
+          .animation(ComposerMotion.height, value: BoxShape(lines: grown, quoted: store.quotes[gid] != nil, pictures: !draft.images.isEmpty))
+          .id(renewed)
           panels
         }
+        .onChange(of: scheme) {
+            guard GlassLook.native else { return }
+            draft.panel = nil
+            if app.ui.composerHeight > Self.side + ComposerGrow.top + ComposerGrow.bottom + 8 { if composing { stale = true } else { renew() } }
+        }
+        .onChange(of: composing) { _, on in if !on, stale { renew() } }
         .task(id: query?.keyword) { await lookUp(query?.keyword) }
         .onChange(of: query?.keyword) { pick = 0 }
         .onChange(of: MentionQuery.find(in: text, caret: caret)?.range.location) { _, at in if at != dismissedAt { dismissedAt = nil } }
+        .onChange(of: emojiQuery?.keyword) { emojiPick = 0 }
+        .onChange(of: EmojiQuery.find(in: text, caret: caret)?.range.location) { _, at in if at != emojiClosedAt { emojiClosedAt = nil } }
+        .onChange(of: draft.panel) { _, p in if p != .emoji { hovering.closed() } }
         .onChange(of: app.settings.extra["probe.images"]) { _, n in probeImages(n) }
     }
 
-    private func inputBox(_ left: Int) -> some View {
+    /// 让框变高变矮的几样。换了一条引用、多放一张图都不会变高，不在里面
+    private struct BoxShape: Equatable { var lines: Int, quoted: Bool, pictures: Bool }
+
+    private func inputBox(_ left: Int, on: Bool, ready: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let q = store.quotes[gid] { quoteBar(q) }
-            HStack(alignment: .bottom, spacing: 2) {
+            if !draft.images.isEmpty { PendingStrip(draft: draft, images: draft.images, limit: store.imageMax).transition(ComposerMotion.fade) }
+            if let q = store.quotes[gid] { QuoteBar(quote: q, chat: gid) { store.quotes[gid] = nil }.equatable().transition(ComposerMotion.fade) }
+            HStack(alignment: .bottom, spacing: 0) {
                 ZStack(alignment: .topLeading) {
-                    if text.isEmpty, !composing { Text("发消息…").font(.system(size: 14)).foregroundStyle(Theme.faint).lineLimit(1).padding(.top, 3).allowsHitTesting(false) }
+                    if text.isEmpty, !composing { Text("发消息…").font(.system(size: 14)).foregroundStyle(scheme == .dark ? Theme.muted : Theme.faint).lineLimit(1).padding(.top, 3).allowsHitTesting(false) }
                     ComposerField(text: Binding(get: { store.drafts[gid] ?? "" }, set: { store.drafts[gid] = $0 }), grown: $grown, focusTick: app.ui.focusTick,
                                   onSend: send, onEscape: { store.quotes[gid] = nil }, sendWithEnter: app.settings.sendWithEnter, proxy: proxy,
                                   onCaret: { if caret != $0 { caret = $0 } }, onKey: key, onImages: { draft.add($0, app: app) }, onComposing: { composing = $0 })
                 }.padding(.vertical, (Self.side - ComposerField.minHeight) / 2)
-                if left < 100 { Text(left < 0 ? "超了 \(-left) 个字" : "还能写 \(left) 个字").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(left < 0 ? Theme.crit : Theme.muted).fixedSize().padding(.bottom, 13).padding(.horizontal, 4) }
-                if text.isEmpty { IconButton(icon: "text.bubble", help: "常用话术（仅本机）", size: 30, active: draft.panel == .quick) { toggle(.quick) }.padding(.bottom, 5) }
-                IconButton(icon: "face.smiling", help: "表情", size: 30, active: draft.panel == .emoji) { toggle(.emoji) }.padding(.bottom, 5)
-            }.padding(.leading, 16).padding(.trailing, 6)
+                if left < 100 { LeftNote(left: left).equatable().transition(.opacity.animation(Motion.row)) }
+                TuckKey(icon: "text.bubble", help: "常用话术（仅本机）", shown: text.isEmpty, active: draft.panel == .quick) { toggle(.quick) }.equatable().padding(.bottom, 5)
+                TuckKey(icon: "face.smiling", help: "表情", shown: true, active: draft.panel == .emoji) { if !hovering.pin() || draft.panel != .emoji { toggle(.emoji) } }.equatable().onHover { hovering.key($0, draft) }.padding(.bottom, 5)
+            }
+            // 有字时框变宽了，右边让给发送键：表情按钮留在原处，正要点它时不会跑开
+            .padding(.leading, 16).padding(.trailing, on ? 6 + SendKey.gain : 6)
         }
         .frame(minHeight: Self.side)
-        // 一行字时正好是胶囊；带引用条或写了好几行时是同样圆角的圆角框
-        .inputGlass(RoundedRectangle(cornerRadius: Self.side / 2, style: .continuous))
-    }
-
-    private func quoteBar(_ q: Quote) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 13)).foregroundStyle(Theme.accent)
-            RoundedRectangle(cornerRadius: 1).fill(Theme.accent).frame(width: 2, height: 30)
-            Button { app.jump(to: q.seq, in: gid) } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("回复 \(q.name)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accentInk).lineLimit(1)
-                    Text(q.recalled ? "[消息已撤回]" : q.summary.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 12.5)).foregroundStyle(Theme.text2).lineLimit(1)
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-            }.buttonStyle(.plain).help("跳到这条消息")
-            IconButton(icon: "xmark", help: "不引用了（Esc）", size: 26) { store.quotes[gid] = nil }
-        }.padding(.leading, 14).padding(.trailing, 8).padding(.top, 8).padding(.bottom, 1)
-    }
-
-    private func round(_ icon: String, _ help: String, on: Bool, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(on ? Theme.accent : Theme.text2).frame(width: Self.side, height: Self.side).contentShape(.circle) }
-            .buttonStyle(.plain).glass(Circle()).help(help).accessibilityLabel(help)
-    }
-    @ViewBuilder private func sendButton(ready: Bool, blank: Bool) -> some View {
-        if blank {
-            round("mic.fill", "语音输入（演示）", on: false) { app.demoOnly("语音输入") }
-        } else {
-            let tip = app.settings.sendWithEnter ? "发送（回车；Shift + 回车换行）" : "发送（⌘ 回车；回车换行）"
-            Button(action: send) {
-                Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(ready ? .white : Theme.faint).frame(width: Self.side, height: Self.side)
-                    .background(ready ? Theme.accentSolid : Theme.chip, in: .circle).contentShape(.circle).shadow(color: Theme.accent.opacity(ready ? 0.28 : 0), radius: 7, y: 3)
-            }.buttonStyle(.plain).disabled(!ready).help(tip).accessibilityLabel("发送")
+        .overlay(alignment: .bottomTrailing) {
+            SendKey(on: on, ready: ready, tip: app.settings.sendWithEnter ? "发送（回车；Shift + 回车换行）" : "发送（⌘ 回车；回车换行）", act: send).equatable().padding(SendKey.inset)
         }
+        // 一行字时正好是胶囊；带引用条或写了好几行时是同样圆角的圆角框。外框还没长到的地方先不露出来：新的一行、引用条都是跟着外框一点点露出来的
+        .clipShape(RoundedRectangle(cornerRadius: Self.side / 2, style: .continuous))
     }
+    /// 两边圆键的位置：键本身是玻璃，画在后面那一组里，点击也落到那里
+    private var keyHole: some View { Color.clear.frame(width: Self.side, height: Self.side).allowsHitTesting(false).accessibilityHidden(true) }
+
+    private func renew() { stale = false; proxy.keep(); renewed += 1 }
 
     // ---- 浮在输入区上面的面板 ----
     @ViewBuilder private var panels: some View {
         let q = query
         if q != nil || confirmingAll {
             MentionPicker(options: q == nil ? [] : options, selected: min(pick, max(0, options.count - 1)), loading: mentionLoading, memberCount: group.memberCount, confirmingAll: confirmingAll, onPick: choose, onConfirmAll: confirmAll)
-                .padding(.leading, Self.side + 8).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, Self.side + 8).frame(maxWidth: .infinity, alignment: .leading).transition(.opacity)
+        } else if let e = emojiQuery, case let list = EmojiQuery.options(e.keyword), !list.isEmpty {
+            EmojiSuggestBar(items: list.map { EmojiTone.dressed($0, app.settings) }, selected: min(emojiPick, list.count - 1)) { chooseEmoji($0) }
+                .padding(.leading, Self.side + 8).frame(maxWidth: .infinity, alignment: .leading).transition(EmojiSuggestBar.transition).zIndex(-1)
         } else if let p = draft.panel {
             switch p {
-            case .attach: AttachMenu(onImages: pickImages, onQuick: { draft.panel = .quick }, onDemo: { draft.panel = nil; app.demoOnly($0) }).frame(maxWidth: .infinity, alignment: .leading)
-            case .emoji: EmojiPicker { insert($0) }.padding(.trailing, Self.side + 8).frame(maxWidth: .infinity, alignment: .trailing)
-            case .quick: QuickReplyPanel(current: text) { fill($0) }.padding(.trailing, Self.side + 8).frame(maxWidth: .infinity, alignment: .trailing)
+            case .attach: AttachMenu(onImages: pickImages, onQuick: { draft.panel = .quick }, onDemo: { draft.panel = nil; app.demoOnly($0) }).frame(maxWidth: .infinity, alignment: .leading).transition(PanelGrow.transition)
+            case .emoji: EmojiPicker(onPick: insert, onClose: { draft.panel = nil; proxy.focus() }, onUse: { hovering.pin() }, onHover: { hovering.panel($0, draft) }).padding(.trailing, Self.side + 8).frame(maxWidth: .infinity, alignment: .trailing).transition(PanelGrow.transition).layoutValue(key: PanelTall.self, value: true)
+            case .quick: QuickReplyPanel(current: text) { fill($0) }.padding(.trailing, Self.side + 8).frame(maxWidth: .infinity, alignment: .trailing).transition(PanelGrow.transition)
             }
         }
     }
@@ -376,6 +460,16 @@ struct ComposerBar: View {
     /// 插到光标处；输入框一时用不了就接在草稿后面
     private func insert(_ s: String) { if !proxy.insert(s) { store.drafts[gid] = text + s; app.ui.focusTick += 1 } }
     private func fill(_ s: String) { draft.panel = nil; insert(s) }
+
+    // ---- 打冒号联想表情 ----
+    private var emojiQuery: EmojiQuery? {
+        guard !composing, let q = EmojiQuery.find(in: text, caret: caret), q.range.location != emojiClosedAt else { return nil }
+        return q
+    }
+    private func chooseEmoji(_ e: String) {
+        guard let q = emojiQuery, proxy.replace(q.range, with: e) else { return }
+        EmojiPicker.used(e, app)
+    }
 
     // ---- @ 选人 ----
     private var query: MentionQuery? {
@@ -426,6 +520,17 @@ struct ComposerBar: View {
             case .up: guard !opts.isEmpty else { return false }; pick = max(0, at - 1); return true
             case .down: guard !opts.isEmpty else { return false }; pick = min(opts.count - 1, at + 1); return true
             case .confirm, .tab: guard opts.indices.contains(at) else { return false }; choose(opts[at]); return true
+            case .left, .right: return false
+            }
+        }
+        if let q = emojiQuery, case let list = EmojiQuery.options(q.keyword), !list.isEmpty {
+            let at = min(emojiPick, list.count - 1)
+            switch k {
+            case .escape: emojiClosedAt = q.range.location; return true
+            case .left: emojiPick = EmojiQuery.step(at, -1, count: list.count); return true
+            case .right: emojiPick = EmojiQuery.step(at, 1, count: list.count); return true
+            case .confirm, .tab: chooseEmoji(EmojiTone.dressed(list[at], app.settings)); return true
+            case .up, .down: break
             }
         }
         if k == .escape, draft.panel != nil { draft.panel = nil; return true }
@@ -435,6 +540,8 @@ struct ComposerBar: View {
     // ---- 图片 ----
     private func pickImages() {
         draft.panel = nil
+        // 截图检查全程在后台，不开文件面板
+        if app.probing { app.toast("选图片（截图检查中，不真的打开）"); return }
         let p = NSOpenPanel()
         p.allowedContentTypes = [.image]; p.allowsMultipleSelection = true; p.canChooseDirectories = false
         p.message = "选要发的图片（一次最多 \(PendingImage.maxCount) 张）"; p.prompt = "选好了"
@@ -460,40 +567,24 @@ struct ComposerBar: View {
         guard over <= 0 else { app.toast("一条最多 \(ChatStore.maxText) 个字，现在超了 \(over) 个"); return }
         // 只算还留在正文里的 @
         let at = draft.mentions.resolve(body)
+        let named = draft.mentions.saved
         draft.mentions = MentionBook(); draft.panel = nil; dismissedAt = nil
-        if images.isEmpty { Task { await store.send(at: at.ids, atAll: at.atAll) }; return }
+        if images.isEmpty { Task { await store.send(at: at.ids, atAll: at.atAll, mentions: named) }; return }
         // 有图：正文和引用先收下来（不等压图，免得这期间换了群发错地方），图片一张张压好发出去，正文跟在最后
         let quote = store.quotes[gid]
-        store.drafts[gid] = ""; store.quotes[gid] = nil; draft.images = []
-        let limit = store.imageMax, chat = gid, data = store, model = app
-        Task {
-            var failed = 0
-            for img in images {
-                let raw = img.data
-                guard let small = await Task.detached(priority: .userInitiated, operation: { ImageSqueeze.fit(raw, limit: limit) }).value else { failed += 1; continue }
-                // sendImage 发完以后还要等几秒补取消息，所以不整个等它；只等到这一张有了结果再发下一张，群里的先后才跟选的顺序一样
-                Task { await data.sendImage(small, to: chat) }
-                await Self.settled(small, in: chat, data)
-            }
-            if failed > 0 { model.toast("有 \(failed) 张图片压不到 \(limit / 1024) KB 以内，没有发出去") }
-            if !body.isEmpty { await data.post(body, to: chat, quote: quote, at: at.ids, atAll: at.atAll) }
-        }
-    }
-    /// 等刚发的这张图有结果：发出去了、失败了、不确定，或者已经对上群里的消息被收起。最多等 15 秒
-    private static func settled(_ image: Data, in chat: String, _ store: ChatStore) async {
-        for _ in 0..<150 {
-            try? await Task.sleep(for: .milliseconds(100))
-            guard let o = store.conversations[chat]?.outgoing.last(where: { $0.image == image }), o.state == .sending else { return }
-        }
+        store.drafts[gid] = ""; store.quotes[gid] = nil; draft.images = []; store.draftBox?.flush()
+        let chat = gid, model = app, tail = body.isEmpty ? nil : ImageSend.Tail(text: body, quote: quote, at: at.ids, atAll: at.atAll, mentions: named)
+        Task { await ImageSend.run(images, to: chat, model, tail: tail) }
     }
 }
 
-extension View {
-    /// 和公共的 .glass() 一个样子，只是描边不接点击。
-    /// 输入框不能直接用 .glass()：它的描边盖在内容上面，圆角等于半高时描边的形状在正中间多出一条看不见的横线，
-    /// 正好点在那一行的点击全被吃掉（实测：表情按钮点正中间没反应，上下偏一点就好）
-    func inputGlass<S: InsettableShape>(_ shape: S) -> some View {
-        background(.regularMaterial, in: shape).overlay(shape.strokeBorder(Theme.line2.opacity(0.7), lineWidth: 0.5).allowsHitTesting(false)).shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+/// 「还能写几个字」：快写满时才出现，超了变红
+private struct LeftNote: View, Equatable {
+    let left: Int
+    var body: some View {
+        Text(left < 0 ? "超了 \(-left) 个字" : "还能写 \(left) 个字").font(.system(size: 11.5).monospacedDigit()).fixedSize()
+            .foregroundStyle(left < 0 ? Theme.crit : Theme.muted).animation(Motion.row, value: left < 0)
+            .padding(.bottom, 13).padding(.horizontal, 4)
     }
 }
 

@@ -112,18 +112,18 @@ struct TokenPreview: View {
         }
     }
     private var priceLine: some View {
-        // 一行放不下时：先把「24 小时」写短，再省掉它，最后才把价格缩小
-        ViewThatFits(in: .horizontal) { priceParts("24 小时"); priceParts("24h"); priceParts("") }.frame(height: 24)
+        // 一行放不下时：先把「24 小时」写短，再收紧间距，再把取价时间写短，最后才把价格缩小。「24h」不省：没有它看不出是多久的涨跌
+        ViewThatFits(in: .horizontal) { priceParts("24 小时"); priceParts("24h"); priceParts("24h", gap: 4); priceParts("24h", gap: 4, brief: true) }.frame(height: 24)
     }
-    private func priceParts(_ day: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+    private func priceParts(_ day: String, gap: CGFloat = 7, brief: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: gap) {
             if info.price != nil { Text(Self.price(info.price)).font(.system(size: 20, weight: .medium).monospacedDigit()).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1) }
             if let raw = info.change24h {
                 let ch = PieceFormat.change(String(raw)) ?? 0, c = ch > 0 ? Theme.good : ch < 0 ? Theme.crit : Theme.muted
                 Text(Self.change(ch)).font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundStyle(c).padding(.horizontal, 5).frame(height: 19).background(c.opacity(0.13), in: .rect(cornerRadius: 5)).fixedSize().help("24 小时涨跌")
-                if !day.isEmpty { Text(day).font(.system(size: 11.5)).foregroundStyle(Theme.muted).fixedSize() }
+                Text(day).font(.system(size: 11.5)).foregroundStyle(Theme.muted).fixedSize()
             }
-            Group { if info.price != nil, let at { PriceTime(at: at) } else { Color.clear.frame(width: 0, height: 0) } }.frame(maxWidth: .infinity, alignment: .trailing)
+            Group { if info.price != nil, let at { PriceTime(at: at, brief: brief) } else { Color.clear.frame(width: 0, height: 0) } }.frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
     private func grid(_ cells: [Cell]) -> some View {
@@ -235,11 +235,13 @@ struct TokenPreview: View {
 /// 价格是几点的。隔太久没刷新成功就变成提醒色的「旧价」：到点自己变，不等下一次刷新
 private struct PriceTime: View {
     let at: Date
+    /// 地方不够：只写时间，「的价格」三个字在悬停提示里
+    var brief = false
     @Environment(AppModel.self) private var app
     var body: some View {
         TimelineView(.explicit([at, at + PreviewStore.oldAfter])) { t in
             let l = TokenPreview.stamp(at, now: max(t.date, app.previews.now()))
-            Text(l.text).font(.system(size: 11, weight: l.old ? .medium : .regular).monospacedDigit()).foregroundStyle(l.old ? Theme.warn : Theme.muted).lineLimit(1)
+            Text(brief ? String(l.text.prefix { $0 != " " }) : l.text).font(.system(size: 11, weight: l.old ? .medium : .regular).monospacedDigit()).foregroundStyle(l.old ? Theme.warn : Theme.muted).lineLimit(1)
                 .help("\(l.old ? "超过 5 分钟没有刷新到新的价格了" : "价格会自动刷新")。取数时刻：\(RowTime.full(at.timeIntervalSince1970)) \(RowTime.zone)")
         }.fixedSize()
     }

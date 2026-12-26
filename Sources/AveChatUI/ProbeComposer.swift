@@ -6,7 +6,7 @@ import ChatCore
 ///   lines:n              往草稿里放 n 行字（lines:0 清空）
 ///   mark:拼音 / mark:     输入法拼字拼到一半的样子 / 不拼了
 ///   select:从第几个字,几个   在草稿里选中一段（接着 mark: 就是「选中一段直接拼字替换它」）
-///   grow:动作             做一个动作，把每一次真正交给屏幕的画面里「输入框多高、滚到哪、消息列表在哪」打印出来，看有没有抖、有没有先矮后高。
+///   grow:动作             做一个动作，把每一次真正交给屏幕的画面里「输入框多高、外框长到多高、滚到哪、消息列表在哪」打印出来，看有没有抖、有没有先矮后高。
 ///                         动作：lines=n、paste=n（像粘贴一样插 n 行）、type=字、mark=拼音、enter、click=x,y、open=群名、size=宽x高
 ///   typebench:次数,草稿字数  草稿里先有这么多字，再一个一个敲，量每敲一下主线程要算多久
 extension Probe {
@@ -37,10 +37,10 @@ extension Probe {
         return true
     }
 
-    /// 此刻的样子：输入框高、框里滚到哪、字有多高；列表里最上面看得见的那条在哪、列表离底多远
+    /// 此刻的样子：输入框高（字排好的）、外框画到多高（慢慢跟过去的）、框里滚到哪、字有多高；列表里最上面看得见的那条在哪、列表离底多远
     private static func state() -> String {
         guard let tv = composerField(), let box = tv.enclosingScrollView else { return "没有输入框" }
-        var s = String(format: "框高 %5.1f  框里滚到 %6.1f / 字高 %6.1f", box.frame.height, box.contentView.bounds.minY - tv.frame.minY, tv.frame.height)
+        var s = String(format: "框高 %5.1f  外框 %5.1f  框里滚到 %6.1f / 字高 %6.1f", box.frame.height, box.superview?.frame.height ?? 0, box.contentView.bounds.minY - tv.frame.minY, tv.frame.height)
         if let sv = messageScroll(), let t = sv.documentView as? NSTableView, t.numberOfRows > 3 {
             let b = sv.contentView.bounds, i = max(1, t.row(at: NSPoint(x: 1, y: b.minY + 120)))
             s += String(format: "  列表离底 %6.1f  第 %d 行在 %6.1f", t.rect(ofRow: t.numberOfRows - 1).maxY - b.maxY, i, t.rect(ofRow: i).minY - b.minY)

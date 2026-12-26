@@ -204,6 +204,18 @@ private let family = "👨‍👩‍👧‍👦"
         t.setSelectedRange(NSRange(location: 1, length: 0)); #expect(b.picked == "消息", "挪光标不算")
         t.selectAll(nil); #expect(b.picked == nil && t.selectedRange().length == 4)
     }
+    @Test func 面板盖着时_在面板里点和选字_不清掉消息里选中的() {
+        let b = Bench([message(1, "消息里的字")]), t = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 24)), was = SheetStage.covering
+        defer { SheetStage.covering = was }
+        b.w.contentView!.addSubview(t); t.string = "面板里的框"; #expect(b.w.makeFirstResponder(t))
+        b.click(b.at(0, "消息").mid, 2); #expect(b.picked == "消息")
+        SheetStage.covering = b.w
+        b.d.picker.outside(press(b, NSPoint(x: 5, y: 5))); #expect(b.picked == "消息", "点的是面板")
+        t.selectAll(nil); #expect(b.picked == "消息" && t.selectedRange().length == 5, "在面板的框里 ⌘A")
+        // 面板关上以后照旧：点别处就清掉
+        SheetStage.covering = nil
+        b.d.picker.outside(press(b, NSPoint(x: 5, y: 5))); #expect(b.picked == nil)
+    }
     /// 鼠标移到这个视图的某一点上时是什么光标。窗口不在前台，系统不会自己来问，这里照它的步骤替它走一遍
     @available(macOS 15, *)
     private func cursor(_ h: NSView, _ at: NSPoint, tries: Int = 6) async -> NSCursor {

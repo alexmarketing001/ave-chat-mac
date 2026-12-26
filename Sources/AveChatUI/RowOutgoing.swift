@@ -11,6 +11,7 @@ struct OutgoingRow: View {
     private var store: ChatStore { app.store }
 
     var body: some View {
+        let shift = app.ui.selecting
         RowAlign(trailing: true) {
             VStack(alignment: .trailing, spacing: 5) {
                 bubble(end)
@@ -26,11 +27,13 @@ struct OutgoingRow: View {
             }
         }
         .padding(.top, joined ? 2 : 9)
+        // 多选时和自己的别的消息一起往左让；还没进群的不能选
+        .offset(x: shift ? -SelectCover.room : 0).animation(Motion.row, value: shift)
         .accessibilityElement(children: .contain).accessibilityLabel("我，\(time)，\(item.image == nil ? item.text : "[图片]")，\(stateName)")
     }
 
     /// 截图检查时用 setting:probe.readonly=1 摆出只读的样子（和输入区同一个开关；演示数据本身永远能写）
-    private var canWrite: Bool { store.canWrite && !(app.probing && app.settings.flag("probe.readonly")) }
+    private var canWrite: Bool { MenuActions.canWrite(app) }
     /// 只读时「重发」发不出去（数据层会拦下）：换成一句说明加去设置的入口，不让人白点
     @ViewBuilder private var resend: some View {
         if canWrite { act("重发", strong: true) { Task { await store.retry(item.id) } } }
@@ -56,7 +59,7 @@ struct OutgoingRow: View {
                 .frame(width: size.width, height: size.height).clipShape(.rect(cornerRadius: 14))
                 .overlay { if item.state == .sending { ZStack { Color.black.opacity(0.25); ProgressView().controlSize(.small).colorScheme(.dark) }.clipShape(.rect(cornerRadius: 14)) } }
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(edge ?? Color.black.opacity(0.06), lineWidth: edge == nil ? 0.5 : 1.5))
-                .overlay(alignment: .bottomTrailing) { Stamp(time: time, mine: true, onMedia: true, icon: stamp.icon).padding(6) }
+                .overlay(alignment: .bottomTrailing) { Stamp(time: time, mine: true, onMedia: true, icon: stamp.icon).padding(6).id(stateName).transition(.opacity) }.animation(Motion.row, value: stateName)
                 .accessibilityLabel("待发的图片")
         } else {
             // 预览卡片和 MessageRow 里排得一样：回来以后换成那一行，高度不变
@@ -69,14 +72,16 @@ struct OutgoingRow: View {
             }
             .frame(maxWidth: card == nil ? nil : PreviewCard.width, alignment: .leading)
             .padding(.horizontal, 11).padding(.vertical, 8)
-            .overlay(alignment: .bottomTrailing) { stamp.padding(.trailing, 10).padding(.bottom, 7) }
+            // 小钟、感叹号互相换时淡过去
+            .overlay(alignment: .bottomTrailing) { stamp.padding(.trailing, 10).padding(.bottom, 7).id(stateName).transition(.opacity) }
             .background { shape.fill(RowStyle.mineFill).overlay(shape.strokeBorder(edge ?? Theme.accent.opacity(0.4), lineWidth: edge == nil ? 0.5 : 1)); if !targets.isEmpty, targets.contains(where: app.previews.on) { PreviewAsk(targets: targets) } }
             .opacity(item.state == .sending ? 0.72 : 1)
+            .animation(Motion.row, value: stateName)
         }
     }
     private func note(_ s: String, _ color: Color) -> some View {
         Text(s).font(.system(size: 12)).foregroundStyle(color).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 9).padding(.vertical, 4).glass(RoundedRectangle(cornerRadius: 9), shadow: false)
+            .padding(.horizontal, 9).padding(.vertical, 4).rowPlate(RoundedRectangle(cornerRadius: 9))
     }
     private func act(_ title: String, strong: Bool = false, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {

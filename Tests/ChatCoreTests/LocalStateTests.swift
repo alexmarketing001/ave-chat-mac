@@ -4,7 +4,7 @@ import Testing
 
 private func full() -> LocalData {
     var d = LocalData()
-    d.pinnedChats = ["g2", "g1"]; d.mutedChats = ["g1"]; d.archivedChats = ["g3"]; d.unreadMarks = ["g2"]
+    d.pinnedChats = ["g2", "g1"]; d.mutedChats = ["g1"]; d.muteUntil = ["g1": 4_000_000_000]; d.archivedChats = ["g3"]; d.unreadMarks = ["g2"]
     d.folders = [.init(id: "f1", name: "重点", icon: "star", chats: ["g1"])]
     d.reactions = ["g1": ["7": ["\u{1F44D}"]]]; d.pinnedMessages = ["g1": [3, 9]]; d.hiddenMessages = ["g1": [4]]
     d.saved = [.init(chat: "g1", seq: 7, name: "示例甲", text: "记一下", at: 1_797_000_000)]
@@ -22,7 +22,7 @@ private func temp() -> URL { FileManager.default.temporaryDirectory.appendingPat
         #expect(try decode(object(LocalData())) == LocalData())
         // 每一项都要在 init(from:) 里有一行。加了新的一项：那里补上、上面的 full() 里也填一个值，再改这个数
         let keys = try object(d).count
-        #expect(Mirror(reflecting: d).children.count == 14 && keys == 14)
+        #expect(Mirror(reflecting: d).children.count == 15 && keys == 15)
     }
     @Test func 少了键的旧文件照样读其余的都在() throws {
         let d = full()

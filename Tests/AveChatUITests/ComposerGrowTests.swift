@@ -24,6 +24,8 @@ import ChatCore
         // 地方再小也看得到三行；本来就只有一行的不撑高
         #expect(ComposerGrow.field(content: 2000, given: 10) == ComposerGrow.leastField && ComposerGrow.leastField >= ComposerGrow.line * 3)
         #expect(ComposerGrow.field(content: 24, given: 10) == 24)
+        // 玻璃分组拿算好的高度再问一遍，差一点点小数不能少一行
+        for n in 2...30 { let h = CGFloat(n) * ComposerGrow.line + 6; #expect(ComposerGrow.field(content: h, given: h - 0.001) == h && ComposerGrow.field(content: 2000, given: h - 3 - 0.001) == max(ComposerGrow.leastField, h - 3), "\(n)") }
         #expect(ComposerGrow.field(content: 500, given: nil) == 500 && ComposerGrow.field(content: 500, given: .infinity) == 500)
     }
     @Test func 面板放得进窗口() {
@@ -41,7 +43,7 @@ import ChatCore
         var body: some View {
             let draft = ComposerMemory.draft(group.id, store: app.store)
             // 和聊天区一样：面板开关带一小段动画
-            ComposerBar(group: group, draft: draft).id(group.id)
+            PaneBottom { ComposerBar(group: group, draft: draft) }.id(group.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).animation(.easeOut(duration: 0.14), value: draft.panel).environment(app).environment(\.imageLoader, app.loader)
         }
     }
@@ -63,10 +65,12 @@ import ChatCore
             return find(view)!
         }
         var box: CGFloat { text.enclosingScrollView!.frame.height }
+        /// 框里往下滚了多少。不看 visibleRect：外框还在慢慢变高变矮时，它连外框没长到的那一截也算进去
+        var scrolled: CGFloat { text.enclosingScrollView!.contentView.bounds.minY }
         /// 光标那一行在不在框里
         var caretShown: Bool {
             let t = text, r = t.layoutManager!.boundingRect(forGlyphRange: t.layoutManager!.glyphRange(forCharacterRange: NSRange(location: max(0, t.selectedRange().location - 1), length: 1), actualCharacterRange: nil), in: t.textContainer!).offsetBy(dx: 0, dy: t.textContainerOrigin.y)
-            let seen = t.visibleRect
+            let seen = t.enclosingScrollView!.contentView.bounds   // 不看 visibleRect，原因同 scrolled
             return r.minY >= seen.minY - 1 && r.maxY <= seen.maxY + 1
         }
         func write(_ s: String) { app.store.drafts[app.store.selected!] = s }
@@ -90,7 +94,7 @@ import ChatCore
         #expect(top <= ComposerGrow.limit(pane: 780) && top > ComposerGrow.limit(pane: 780) - 40)
         // 超出的在框里滚：文字比框高，光标在最后，看得见最后一行
         #expect(s.text.frame.height > top * 3); #expect(s.caretShown)
-        s.write(lines(3)); await s.settle(); #expect(s.box == 3 * ComposerGrow.line + 6); #expect(s.text.visibleRect.minY == 0)
+        s.write(lines(3)); await s.settle(); #expect(s.box == 3 * ComposerGrow.line + 6); #expect(s.scrolled == 0)
         s.write(""); await s.settle(); #expect(s.box == one)
     }
     @Test func 上限跟着窗口走() async {
@@ -121,7 +125,7 @@ import ChatCore
         #expect(s.box > 300 && s.caretShown)
         // 写得下的时候停在最上面，第一行不会被顶出去
         s.write(""); await s.settle(); s.type(lines(6)); await s.settle()
-        #expect(s.box == 6 * ComposerGrow.line + 6 && s.text.visibleRect.minY == 0)
+        #expect(s.box == 6 * ComposerGrow.line + 6 && s.scrolled == 0)
     }
     @Test func 换到草稿很长的群第一次排版就对() async {
         let app = await ready(); let long = app.store.selected!, other = app.store.groups.first { $0.id != long }!
@@ -162,11 +166,43 @@ import ChatCore
         #expect(!s.text.hasMarkedText() && s.text.string == "hao第二段" && app.store.drafts[id] == "hao第二段")
         #expect(s.text.selectedRange().location == 3)
     }
+    @Test func 很高的时候切换深浅色_草稿高度光标都不变() async {
+        let app = await ready(), s = Stage(app), id = app.store.selected!; s.window.appearance = NSAppearance(named: .aqua); s.write(lines(8)); await s.settle()
+        let tall = s.box
+        app.ui.composerHeight = tall + 34   // 平时由聊天区量好写进来：框自己上下各 8，外面上 6 下 12
+        let old = s.text; old.setSelectedRange(NSRange(location: 3, length: 0)); s.window.makeFirstResponder(nil); await s.settle()
+        s.window.appearance = NSAppearance(named: .darkAqua); await s.settle()
+        if GlassLook.native { #expect(s.text !== old, "确实重建了") }
+        #expect(s.box == tall && s.text.string == lines(8) && app.store.drafts[id] == lines(8))
+        #expect(s.text.selectedRange() == NSRange(location: 3, length: 0), "光标留在原处")
+        #expect(s.window.firstResponder !== s.text, "原来没焦点就不去抢")
+        // 重建以后照样能写，写在光标那里
+        s.type("好"); await s.settle()
+        var want = lines(8); want.insert("好", at: want.index(want.startIndex, offsetBy: 3)); #expect(app.store.drafts[id] == want)
+        // 选着一段、焦点在框里时切换：选中的那段和焦点都还在
+        s.window.makeFirstResponder(s.text); s.text.setSelectedRange(NSRange(location: 2, length: 4)); let mid = s.text
+        s.window.appearance = NSAppearance(named: .aqua); await s.settle()
+        if GlassLook.native { #expect(s.text !== mid) }
+        #expect(s.text.selectedRange() == NSRange(location: 2, length: 4)); #expect(s.window.firstResponder === s.text, "原来有焦点，重建后还给它")
+    }
+    @Test func 拼字拼到一半切换深浅色_拼完再换玻璃() async {
+        let app = await ready(), s = Stage(app), id = app.store.selected!; s.window.appearance = NSAppearance(named: .aqua); s.write(lines(8)); await s.settle()
+        app.ui.composerHeight = s.box + 34
+        let old = s.text; s.window.makeFirstResponder(old); old.setSelectedRange(NSRange(location: 3, length: 0))
+        old.setMarkedText("hao", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)); await s.settle()
+        s.window.appearance = NSAppearance(named: .darkAqua); await s.settle()
+        #expect(s.text === old && old.hasMarkedText(), "拼到一半不打断")
+        s.type("好"); await s.settle()
+        var want = lines(8); want.insert("好", at: want.index(want.startIndex, offsetBy: 3))
+        #expect(s.text.string == want && app.store.drafts[id] == want)
+        if GlassLook.native { #expect(s.text !== old, "拼完补上那次重建") }
+        #expect(s.text.selectedRange() == NSRange(location: 4, length: 0) && s.window.firstResponder === s.text)
+    }
     @Test func 点一条长话术_框一下到位_不跟着面板慢慢长() async {
         let app = await ready(), s = Stage(app), draft = ComposerMemory.draft(app.store.selected!, store: app.store); await s.settle()
         draft.panel = .quick; await s.settle(); #expect(s.box == ComposerField.minHeight)
         // 和点话术一样：收起面板、插字在同一下里
         draft.panel = nil; s.type(lines(8)); s.view.layoutSubtreeIfNeeded()
-        #expect(s.box == 8 * ComposerGrow.line + 6 && s.text.visibleRect.minY == 0)
+        #expect(s.box == 8 * ComposerGrow.line + 6 && s.scrolled == 0)
     }
 }

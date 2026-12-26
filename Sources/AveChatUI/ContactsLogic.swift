@@ -171,6 +171,35 @@ enum Contacts {
             }
         }
     }
+    struct Voice: Identifiable, Equatable { var id: String; var seq: Int; var url: String; var seconds: Int; var sender: String; var at: Int }
+    /// 语音，新的在前
+    static func voices(_ ms: [ChatMessage], hidden: Set<Int> = []) -> [Voice] {
+        usable(ms, hidden).flatMap { m in
+            m.pieces.enumerated().compactMap { i, p -> Voice? in
+                if case let .voice(url, seconds) = p { return Voice(id: "\(m.seq)-\(i)", seq: m.seq, url: url, seconds: seconds, sender: m.senderID, at: m.sentAt) }
+                return nil
+            }
+        }
+    }
+    static func hasVoice(_ ms: [ChatMessage], hidden: Set<Int> = []) -> Bool {
+        ms.contains { m in !m.recalled && !m.hidden && !hidden.contains(m.seq) && m.pieces.contains { if case .voice = $0 { true } else { false } } }
+    }
+    /// 图片按月分开，新的月份在前。title：「11月」，不是今年的带上年份；最新的一个月不写（一眼就知道是最近的）
+    struct Month: Identifiable, Equatable { var id: Int; var title: String; var items: [Media] }
+    static func months(_ l: [Media], _ t: Timeline = Timeline()) -> [Month] {
+        var out: [Month] = []
+        for m in l {
+            let p = t.calendar.dateComponents([.year, .month], from: Date(timeIntervalSince1970: TimeInterval(m.at))), y = p.year ?? 0, n = p.month ?? 0, key = y * 100 + n
+            if out.last?.id == key { out[out.count - 1].items.append(m); continue }
+            out.append(Month(id: key, title: out.isEmpty ? "" : (y == t.calendar.component(.year, from: t.now) ? "" : "\(y)年") + "\(n)月", items: [m]))
+        }
+        return out
+    }
+    /// 「11月3日」，不是今年的带上年份
+    static func day(_ at: Int, _ t: Timeline = Timeline()) -> String {
+        let p = t.calendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(at)))
+        return (p.year == t.calendar.component(.year, from: t.now) ? "" : "\(p.year ?? 0)年") + "\(p.month ?? 0)月\(p.day ?? 0)日"
+    }
     /// 文字里的网址，新的在前；同一个网址只留最新的那次
     static func links(_ ms: [ChatMessage], hidden: Set<Int> = []) -> [Link] {
         var seen = Set<String>(), out: [Link] = []

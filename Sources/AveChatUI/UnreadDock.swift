@@ -20,9 +20,17 @@ import ChatCore
     @ObservationIgnored var attended: () -> Bool = { true }
     /// 让列表再报告一次（回到前台、盖着的页收起后用）
     @ObservationIgnored var recheck: () -> Void = {}
+    /// 明确没发出去的那几条（列表里那一行的名字，从早到晚），和最早那条现在在不在屏幕上
+    @ObservationIgnored private(set) var failed: [String] = []
+    private(set) var failedAway = false
+    /// 让列表滚到某一行（没有正式序号的行也行）
+    @ObservationIgnored var go: (String) -> Void = { _ in }
+    /// 让列表翻一屏：-1 往上，1 往下
+    @ObservationIgnored var page: (Int) -> Void = { _ in }
 
     /// 画聊天区时把手里的消息交过来。只从最新的往回看到看过的地方为止，几千条的群也只看几条
-    func sync(_ store: ChatStore, _ chat: String, messages: [ChatMessage], line: Int?, hidden: Set<Int>) {
+    func sync(_ store: ChatStore, _ chat: String, messages: [ChatMessage], line: Int?, hidden: Set<Int>, failed: [String] = []) {
+        self.failed = failed
         self.store = store; self.chat = chat
         let last = messages.last?.seq ?? 0
         base = min(base ?? last, line ?? .max)
@@ -33,7 +41,7 @@ import ChatCore
     /// 还没看到的新消息从哪条开始。离开会话时交给 ChatStore 记着
     var unseenFrom: Int? { ahead.first }
     /// 滚动时要不要算「看得见哪一段」：没有东西等着看就不算
-    var wants: Bool { !ready || !ahead.isEmpty || below != 0 || store?.hasMentions(chat) == true }
+    var wants: Bool { !ready || !ahead.isEmpty || below != 0 || !failed.isEmpty || failedAway || store?.hasMentions(chat) == true }
     /// 列表报告：现在看得见的是这一段（序号）；atEnd = 已经在最底下
     func look(_ r: ClosedRange<Int>?, atEnd: Bool) {
         if attended() {
@@ -47,6 +55,8 @@ import ChatCore
         if below != ahead.count { below = ahead.count }
         if !ready { ready = true }
     }
+    /// 列表报告：最早那条没发出去的看不看得见
+    func lookFailed(_ seen: (String) -> Bool) { let away = failed.first.map { !seen($0) } ?? false; if away != failedAway { failedAway = away } }
     /// 标为已读了：到这一条为止的都不再提示
     func forget(upTo seq: Int) { seen = max(seen, seq); ahead.removeAll { $0 <= seq }; if below > ahead.count { below = ahead.count } }
 }
@@ -61,28 +71,44 @@ extension AppModel {
     }
 }
 
-/// 右下角：「回到最新」和它上面的「@」。照 Telegram：同样大的圆，数字骑在上沿
+/// 右下角：「回到最新」和它上面的「@」，再上面是「有没发出去的」。照 Telegram：同样大的圆，数字骑在上沿
 struct UnreadButtons: View {
     @Environment(AppModel.self) private var app
     let chat: String, dock: UnreadDock, atBottom: Bool
     let toEnd: () -> Void
+    @Namespace private var space
     var body: some View {
-        let at = dock.ready ? app.unseenMentions(chat).count : 0, below = atBottom ? 0 : dock.below
+        let at = dock.ready ? app.unseenMentions(chat).count : 0, below = atBottom ? 0 : dock.below, bad = dock.failedAway
         // 两个圆之间留出下面那个的数字骑上来的地方
-        VStack(spacing: 18) {
-            if at > 0 { round("at", 16, at, "下一条 @我 的消息", "有 \(at) 条 @你 的消息没看，去下一条") { app.jumpToMention(in: chat) } }
-            if !atBottom { round("chevron.down", 15, below, "回到最新", below > 0 ? "回到最新，有 \(below) 条新消息" : "回到最新", toEnd) }
+        GlassGroup(spacing: 16) {
+            VStack(spacing: 18) {
+                if bad { round("exclamationmark", 16, "没有发出去的消息", "有 \(dock.failed.count) 条消息没有发出去，去最早的一条", tint: Theme.crit) { if let id = dock.failed.first { dock.go(id) } } }
+                if at > 0 { round("at", 16, "下一条 @我 的消息", "有 \(at) 条 @你 的消息没看，去下一条") { app.jumpToMention(in: chat) } }
+                if !atBottom { round("chevron.down", 15, "回到最新", below > 0 ? "回到最新，有 \(below) 条新消息" : "回到最新", toEnd) }
+            }
+        }.glassFollowsLook()
+        // 数字叠在整组玻璃外面：放在组里面会被玻璃盖住下半截，放在圆钮里面会被圆钮的边切掉上半截
+        .overlay {
+            VStack(spacing: 18) {
+                if bad { number(0) }
+                if at > 0 { number(at) }
+                if !atBottom { number(below) }
+            }.allowsHitTesting(false).accessibilityHidden(true)
         }
         .onChange(of: app.store.forgotten[chat]) { _, n in if let n { dock.forget(upTo: n) } }
-        .animation(Motion.reduced ? nil : .easeOut(duration: 0.14), value: at > 0)
-        .animation(Motion.reduced ? nil : .easeOut(duration: 0.14), value: atBottom)
+        .animation(Motion.flow, value: at > 0)
+        .animation(Motion.flow, value: bad)
+        .animation(Motion.flow, value: atBottom)
     }
-    private func round(_ icon: String, _ size: CGFloat, _ count: Int, _ help: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+    private func number(_ count: Int) -> some View {
+        Color.clear.frame(width: 40, height: 40).overlay(alignment: .top) { if count > 0 { Badge(count: count).fixedSize().offset(y: -11) } }.transition(.opacity.animation(.easeOut(duration: 0.1)))
+    }
+    private func round(_ icon: String, _ size: CGFloat, _ help: String, _ label: String, tint: Color = Theme.text2, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: size, weight: .medium)).foregroundStyle(Theme.text2).frame(width: 40, height: 40).contentShape(.circle)
+            Image(systemName: icon).font(.system(size: size, weight: tint == Theme.crit ? .bold : .medium)).foregroundStyle(tint).frame(width: 40, height: 40).contentShape(.circle)
         }
-        .buttonStyle(.plain).glass(Circle())
-        .overlay(alignment: .top) { if count > 0 { Badge(count: count).fixedSize().offset(y: -11).allowsHitTesting(false) } }
+        .buttonStyle(.plain)
+        .glass(Circle(), press: true).glassID(icon, in: space)
         .help(help).accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityAddTraits(.isButton).accessibilityAction { action() }
         .transition(.opacity)
     }

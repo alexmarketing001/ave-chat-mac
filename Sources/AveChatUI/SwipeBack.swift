@@ -123,7 +123,7 @@ struct SwipeBack {
         }
     }
     private func can(_ e: NSEvent) -> Bool {
-        guard wanted, let v = view, let w = v.window, e.window == nil || e.window === w, w.attachedSheet == nil, let ui, !ui.pages.isEmpty, ui.menu == nil, ui.viewer == nil, ConfirmCenter.shared.current == nil else { return false }
+        guard wanted, let v = view, let w = v.window, e.window == nil || e.window === w, w.attachedSheet == nil, let ui, ui.sheet == nil, !ui.pages.isEmpty, ui.menu == nil, ui.viewer == nil, ConfirmCenter.shared.current == nil else { return false }
         // 事件不带窗口时，它的位置是屏幕上的
         return v.convert(v.bounds, to: nil).contains(e.window == nil ? w.convertPoint(fromScreen: e.locationInWindow) : e.locationInWindow)
     }

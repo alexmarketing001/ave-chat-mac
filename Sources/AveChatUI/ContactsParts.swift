@@ -26,6 +26,18 @@ import ChatCore
         store.drafts[gid] = Contacts.mentionDraft(store.drafts[gid] ?? "", nick: nick)
         ComposerMemory.draft(gid, store: store).mentions.add(name: nick, id: uid)
     }
+    /// 在这个群的成员里 @TA：就填进这个群，不去别的群。正看着这个群就只收资料页；从通讯录看的别的群才换过去
+    static func mention(_ m: Member, in gid: String, _ app: AppModel) {
+        let store = app.store, here = store.selected == gid && app.ui.tab == .chats
+        guard store.canWrite else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能 @"); return }
+        fillMention(m.id, nick: m.name, in: gid, store: store)
+        if here { app.ui.closePages(); app.ui.focusTick += 1; return }
+        app.open(gid)
+        Task { try? await Task.sleep(for: .milliseconds(250)); app.ui.focusTick += 1 }
+    }
+    static func copyName(_ name: String, _ app: AppModel) { app.copy(name); app.toast("昵称已复制") }
+    /// 改备注：打开 TA 的资料，停稳以后光标直接落在备注那一格里
+    static func editRemark(_ uid: String, _ app: AppModel) { app.ui.remarkFor = uid; app.ui.profile = uid }
     static func copyID(_ uid: String, _ app: AppModel) { app.copy(uid); app.toast("账号已复制") }
     static func toggleStar(_ uid: String, _ app: AppModel) {
         app.local.data.starredPeople.formSymmetricDifference([uid])
@@ -44,20 +56,75 @@ import ChatCore
     }
 }
 
-/// 圆形图标 + 下面一行字：资料页、群资料里的那一排操作
+/// 群成员右键菜单里的一项。移出、禁言要接口，不放
+enum MemberAction: CaseIterable, Equatable {
+    case profile, mention, copyName, copyID, remark, star, block
+    /// 自己：只有查看和复制
+    static func items(me: Bool) -> [MemberAction] { me ? [.profile, .copyName, .copyID] : allCases }
+    /// 分隔线按组画
+    var group: Int { switch self { case .profile, .mention: 0; case .copyName, .copyID: 1; default: 2 } }
+    /// remark、star、block 现在有没有
+    func title(remark: Bool, starred: Bool, blocked: Bool) -> String {
+        switch self {
+        case .profile: "查看资料"
+        case .mention: "@TA"
+        case .copyName: "复制昵称"
+        case .copyID: "复制账号"
+        case .remark: (remark ? "改备注" : "写备注") + "（仅本机）"
+        case .star: starred ? "取消星标" : "星标（仅本机）"
+        case .block: blocked ? "取消屏蔽" : "屏蔽（仅本机）"
+        }
+    }
+    func icon(starred: Bool, blocked: Bool) -> String {
+        switch self {
+        case .profile: "person.crop.circle"
+        case .mention: "at"
+        case .copyName: "textformat"
+        case .copyID: "doc.on.doc"
+        case .remark: "pencil"
+        case .star: starred ? "star.slash" : "star"
+        case .block: blocked ? "hand.raised.slash" : "minus.circle"
+        }
+    }
+    @MainActor func run(_ m: Member, in gid: String, _ app: AppModel) {
+        switch self {
+        case .profile: app.ui.profile = m.id
+        case .mention: PersonActions.mention(m, in: gid, app)
+        case .copyName: PersonActions.copyName(m.name, app)
+        case .copyID: PersonActions.copyID(m.id, app)
+        case .remark: PersonActions.editRemark(m.id, app)
+        case .star: PersonActions.toggleStar(m.id, app)
+        case .block: PersonActions.toggleBlock(m.id, app)
+        }
+    }
+    /// 系统菜单里拿不到环境里的 app，所以是函数不是 View
+    @MainActor @ViewBuilder static func menu(_ m: Member, in gid: String, _ app: AppModel) -> some View {
+        let d = app.local.data, l = items(me: m.id == app.store.me), starred = d.starredPeople.contains(m.id), blocked = d.blockedPeople.contains(m.id)
+        ForEach(Array(l.enumerated()), id: \.offset) { i, a in
+            if i > 0, l[i - 1].group != a.group { Divider() }
+            Button { a.run(m, in: gid, app) } label: { Label(a.title(remark: !(d.remarks[m.id] ?? "").isEmpty, starred: starred, blocked: blocked), systemImage: a.icon(starred: starred, blocked: blocked)) }
+        }
+    }
+}
+
+/// 浮着的玻璃圆钮 + 下面一行字：资料页、群资料里的那一排操作。几个外面套一个 GlassGroup
 struct ActionCircle: View {
     let icon: String, title: String
+    /// 开着的（已免打扰、已置顶）：图标和字用主色
     var active = false
+    /// 鼠标停上去的提示；不给就是下面那行字
+    var tip = ""
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(active ? .white : Theme.accent)
-                    .frame(width: 46, height: 46).background(active ? Theme.accentSolid : Theme.accent.opacity(hover ? 0.2 : 0.12), in: .circle)
-                Text(title).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
-            }.frame(minWidth: 62).contentShape(.rect)
-        }.buttonStyle(.plain).onHover { hover = $0 }.help(title).accessibilityLabel(title)
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(active ? Theme.accentInk : Theme.text).frame(width: 50, height: 50)
+                    // 老系统的毛玻璃不会自己跟着鼠标变，垫一块淡色
+                    .background(hover ? Theme.text.opacity(0.07) : .clear, in: .circle).glass(Circle(), press: true)
+                Text(title).font(.system(size: 13)).foregroundStyle(active ? Theme.accentInk : Theme.text).lineLimit(1)
+            }.frame(minWidth: 56).contentShape(.rect)
+        }.buttonStyle(.plain).help(tip.isEmpty ? title : tip).accessibilityLabel(title).onHover { hover = $0 && !GlassLook.native }
     }
 }
 
@@ -101,20 +168,6 @@ struct IDLine: View {
     }
 }
 
-/// 几个小圆角按钮排成一行，选中的那个是主色（群资料的分栏、群聊页的分段）
-struct PillTabs: View {
-    let items: [(id: String, title: String)]
-    @Binding var selection: String
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(items, id: \.id) { it in
-                let on = selection == it.id
-                Button { selection = it.id } label: { Text(it.title).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? .white : Theme.text2).padding(.horizontal, 11).frame(height: 28).background(on ? Theme.accentSolid : Theme.chip, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
-            }
-        }
-    }
-}
-
 /// 「更多」里弹出来的一行
 struct MoreRow: View {
     let icon: String, title: String
@@ -129,7 +182,7 @@ struct MoreRow: View {
                 Text(title).font(.system(size: 13.5))
                 Spacer(minLength: 12)
                 if let tag { tag }
-            }.foregroundStyle(danger ? Theme.crit : Theme.text).opacity(disabled ? 0.5 : 1).padding(.horizontal, 10).frame(height: 32).background(hover && !disabled ? Theme.hover : .clear, in: .rect(cornerRadius: 8)).contentShape(.rect)
+            }.foregroundStyle(danger ? Theme.crit : Theme.text).opacity(disabled ? 0.5 : 1).padding(.horizontal, 10).frame(height: 32).background(hover && !disabled ? Theme.onGlassHover : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
         }.buttonStyle(.plain).onHover { hover = $0 }
     }
 }
@@ -159,8 +212,8 @@ struct EscCatcher: ViewModifier {
         }
         .onDisappear { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
     }
-    /// 上面还开着面板（新建、快捷键一览……）：这一下是关面板，不是关它后面的这一层
-    static func elsewhere(_ w: NSWindow?) -> Bool { w?.attachedSheet != nil || w?.sheetParent != nil }
+    /// 上面还开着面板（新建、快捷键一览……）、正在看大图：这一下是关面板、关大图，不是关它后面的这一层
+    static func elsewhere(_ w: NSWindow?) -> Bool { w is ViewerWindow || w?.attachedSheet != nil || w?.sheetParent != nil || (w != nil && w === SheetStage.covering) }
 }
 
 /// 「更多」按钮在哪：小菜单要画在整块区域的最上层（不另开系统窗口），得先知道按钮的位置
@@ -171,18 +224,23 @@ struct MoreAnchorKey: PreferenceKey {
 extension View {
     /// 标在「更多」按钮上
     func moreAnchor() -> some View { anchorPreference(key: MoreAnchorKey.self, value: .bounds) { $0 } }
-    /// 加在整块区域（一页、一个侧栏）上：小菜单贴着「更多」按钮下面画，不出这块区域；点别处或按 Esc 收起
+    /// 加在整页上：小菜单贴着「更多」按钮下面画，不出这块区域；点别处或按 Esc 收起
     func moreMenu<M: View>(isPresented: Binding<Bool>, width: CGFloat = 240, @ViewBuilder content: @escaping () -> M) -> some View {
         overlayPreferenceValue(MoreAnchorKey.self) { anchor in
             GeometryReader { g in
-                if isPresented.wrappedValue, let anchor {
-                    let r = g[anchor]
-                    Button { isPresented.wrappedValue = false } label: { Color.black.opacity(0.001).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("收起菜单")
-                    // 材质底下再垫一层卡片色：字压在列表上面时也看得清
-                    VStack(alignment: .leading, spacing: 2, content: content).padding(6).frame(width: width).background(Theme.card.opacity(0.82), in: .rect(cornerRadius: 14)).glass(RoundedRectangle(cornerRadius: 14))
-                        .offset(x: min(max(r.midX - width / 2, 8), g.size.width - width - 8), y: r.maxY + 6)
-                        .modifier(EscCatcher { isPresented.wrappedValue = false })
-                }
+                ZStack(alignment: .topLeading) {
+                    if isPresented.wrappedValue, let anchor {
+                        let r = g[anchor], x = min(max(r.midX - width / 2, 8), g.size.width - width - 8)
+                        Button { isPresented.wrappedValue = false } label: { Color.black.opacity(0.001).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("收起菜单")
+                        // 玻璃上再垫一层卡片色：字压在列表上面时也看得清
+                        VStack(alignment: .leading, spacing: 2, content: content).padding(6).frame(width: width).background(Theme.card.opacity(GlassLook.native ? 0.6 : 0.82), in: .rect(cornerRadius: 16)).glassPanel(16).glassFollowsLook()
+                            .offset(x: x, y: r.maxY + 6)
+                            .modifier(EscCatcher { isPresented.wrappedValue = false })
+                            // 先撑成整块区域那么大再放大：放大的起点才能正好定在按钮下沿
+                            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+                            .transition(Motion.reduced ? .opacity : .scale(scale: 0.6, anchor: UnitPoint(x: r.midX / max(1, g.size.width), y: r.maxY / max(1, g.size.height))).combined(with: .opacity))
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).animation(Motion.pop, value: isPresented.wrappedValue)
             }
         }
     }

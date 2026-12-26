@@ -73,7 +73,7 @@ import ChatCore
         let before = app.store.selected
         app.ui.sheet = .newChat
         for c in ["contacts", "settings", "info", "find", "next", "prev", "search", "write", "about", "shortcuts"] { AppCommands.run(c, app) }
-        #expect(app.ui.tab == .chats); #expect(!app.ui.inspector); #expect(app.ui.chatSearch == nil); #expect(app.ui.sheet == .newChat)
+        #expect(app.ui.tab == .chats); #expect(app.ui.info == nil && app.ui.pages.isEmpty); #expect(app.ui.chatSearch == nil); #expect(app.ui.sheet == .newChat)
         #expect(app.ui.searchTick == 0); #expect(app.ui.focusTick == 0)
         try? await Task.sleep(for: .milliseconds(100))
         #expect(app.store.selected == before)
@@ -134,11 +134,11 @@ import ChatCore
         // 「正式」那一边指到本机一个不会去连的地址：只建不启动，不联网、不碰钥匙串
         setenv("AVE_CHAT_BASE", "http://127.0.0.1:9", 1)
         app.settings.allowSend = true; app.settings.allowRead = true
-        app.ui.tab = .contacts; app.ui.contact = "demo-2001"; app.ui.chatSearch = "收到"; app.ui.toggle(3); app.ui.sheet = .newChat; app.ui.inspector = true
+        app.ui.tab = .contacts; app.ui.contact = "demo-2001"; app.ui.chatSearch = "收到"; app.ui.toggle(3); app.ui.sheet = .newChat; app.ui.openInfo("g", "files"); app.ui.infoQuery = "老周"
         list.query = "示例"; menu.noteHidden("g", [1]); menu.pinIndex = ["g": 2]; menu.pinList = "g"; panel.open(.repeats([], chat: "g"))
         app.switchMode(demo: false)
         #expect(!app.demo)
-        #expect(app.ui.tab == .chats); #expect(app.ui.contact == nil); #expect(app.ui.chatSearch == nil); #expect(!app.ui.selecting); #expect(app.ui.sheet == nil); #expect(!app.ui.inspector)
+        #expect(app.ui.tab == .chats); #expect(app.ui.contact == nil); #expect(app.ui.chatSearch == nil); #expect(!app.ui.selecting); #expect(app.ui.sheet == nil); #expect(app.ui.pages.isEmpty && app.ui.infoTab == "members" && app.ui.infoQuery.isEmpty)
         #expect(list.query.isEmpty); #expect(menu.undo == nil); #expect(menu.pinIndex.isEmpty); #expect(menu.pinList == nil); #expect(panel.stack.isEmpty)
         // 连正式站一律从只读开始
         #expect(!app.settings.allowSend); #expect(!app.settings.allowRead)

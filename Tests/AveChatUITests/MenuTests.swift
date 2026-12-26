@@ -23,6 +23,16 @@ private func ctx(canWrite: Bool = true, pinned: Bool = false, saved: Bool = fals
 }
 private func actions(_ m: ChatMessage, mine: Bool, _ c: MenuContext = ctx()) -> [MenuAction] { MenuBuilder.items(m, mine: mine, c).map(\.action) }
 
+/// 只看字的那几条测试用
+private extension ForwardLogic {
+    static func payloads(_ ms: [ChatMessage], note: String = "", limit: Int = limit, timeline: Timeline = Timeline()) -> [String] {
+        plan(ms, note: note, limit: limit, timeline: timeline).map { if case let .text(s) = $0 { return s }; return "（图）" }
+    }
+}
+@MainActor private extension MenuActions {
+    static func forward(_ texts: [String], to chats: [String], store: ChatStore) async -> Forwarded { await forward(texts.map { .text($0) }, to: chats, store: store) }
+}
+
 @Suite struct 菜单项 {
     @Test func 别人发的文字() {
         let items = MenuBuilder.items(message(1, [text("你好")]), mine: false, ctx())
@@ -208,8 +218,7 @@ private func actions(_ m: ChatMessage, mine: Bool, _ c: MenuContext = ctx()) -> 
     @Test func 正文里图片写成说明() {
         #expect(MenuText.body(message(1, [text("看图"), picture])) == "看图\n[图片]")
         #expect(MenuText.body(message(2, nil)) == "（已撤回）")
-        #expect(ForwardLogic.hasNonText([message(1, [text("字")]), message(2, [picture])]))
-        #expect(!ForwardLogic.hasNonText([message(1, [text("字")])]))
+        #expect(!ForwardLogic.asWords([message(1, [text("字")]), message(2, [picture])]), "图片是真的转图片")
     }
     @Test func 转发一条() {
         let m = message(1, [text("活动 14:00 开始")], name: "甲", at: base)

@@ -147,7 +147,10 @@ enum VoiceShape {
         guard let player, duration > 0 else { return }
         player.currentTime = max(0, min(1, fraction)) * duration; elapsed = player.currentTime
     }
-    func nextRate() { rate = rate >= 2 ? 1 : rate + 0.5; player?.rate = rate }
+    func nextRate() { rate = rate >= 2 ? 1 : rate + 0.5; player?.rate = rate; if let prefs { PlayMemory.save(rate, PlayMemory.voiceKey, prefs) } }
+    /// 倍速记在哪份设置里。换上就照它记着的来
+    @ObservationIgnored private weak var prefs: AppSettings?
+    func remember(in s: AppSettings) { prefs = s; rate = PlayMemory.voiceRate(s); player?.rate = rate }
     func stop() {
         turn += 1; job?.cancel(); job = nil; ticker?.cancel(); ticker = nil
         player?.stop(); player = nil
@@ -229,6 +232,7 @@ struct VoiceBar: View {
             }
         }
     }
-    // 截图检查时不出声
-    private func toggle() { VoicePlayer.shared.volume = app.probing ? 0 : 1; VoicePlayer.shared.toggle(key: url, path: app.store.mediaPath(url, kind: .audio), api: app.store.api, store: app.store) }
+    private func toggle() { Self.toggle(url, app) }
+    /// 资料页的语音那一栏也走这里。截图检查时不出声
+    static func toggle(_ url: String, _ app: AppModel) { VoicePlayer.shared.volume = app.probing ? 0 : 1; VoicePlayer.shared.toggle(key: url, path: app.store.mediaPath(url, kind: .audio), api: app.store.api, store: app.store) }
 }

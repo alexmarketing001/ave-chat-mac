@@ -306,7 +306,7 @@ private func message(_ seq: Int, _ text: String, recalled: Bool = false) -> Chat
         let r = EmojiCatalog.recent(["🚀", "👍"])
         #expect(r.prefix(2) == ["🚀", "👍"]); #expect(r.filter { $0 == "👍" }.count == 1)
         #expect(EmojiCatalog.remember("🔥", in: ["👍", "🔥", "🚀"]) == ["🔥", "👍", "🚀"])
-        #expect(EmojiCatalog.remember("😀", in: (0..<16).map { "e\($0)" }).count == 16)
+        #expect(EmojiCatalog.remember("😀", in: (0..<40).map { "e\($0)" }).count == 35)
         // 每一类里不该有重复的（重复的会让格子的 id 撞车）
         for g in EmojiCatalog.groups { #expect(Set(g.items).count == g.items.count, "\(g.name)") }
     }

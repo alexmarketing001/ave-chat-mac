@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 import ChatCore
 
-/// 登录页：居中一张卡片。窗口没有标题栏，卡片在正中间，左上角的红黄绿不会被挡
+/// 登录页：壁纸上浮着一张玻璃卡片。窗口没有标题栏，卡片在正中间，左上角的红黄绿不会被挡
 struct LoginView: View {
     @Environment(AppModel.self) private var app
     private var store: ChatStore { app.store }
@@ -12,7 +12,7 @@ struct LoginView: View {
     @MainActor static var openWebNext = false
     var body: some View {
         ZStack {
-            WallpaperSample(kind: "pattern").overlay(Theme.canvas.opacity(0.45)).ignoresSafeArea()
+            LoginWall()
             VStack(spacing: 0) {
                 LogoTile(size: 76)
                 Text("Ave 群聊").font(.system(size: 24, weight: .medium)).foregroundStyle(Theme.text).padding(.top, 16)
@@ -21,19 +21,15 @@ struct LoginView: View {
                     HStack(spacing: 7) { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 13)); Text(reason).font(.system(size: 12.5)) }
                         .foregroundStyle(Theme.warn).padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity).background(Theme.warnSoft, in: .rect(cornerRadius: 10)).padding(.top, 18)
                 }
-                Button(action: login) { Text("用 Lark 登录").font(.system(size: 14.5, weight: .medium)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 42).background(Theme.accentSolid, in: .rect(cornerRadius: 12)).contentShape(.rect) }
-                    .buttonStyle(.plain).keyboardShortcut(.defaultAction).padding(.top, reason == nil ? 26 : 16)
-                Button(action: tryDemo) { Text("不登录，先用演示数据体验").font(.system(size: 13.5, weight: .regular)).foregroundStyle(Theme.accentInk).frame(maxWidth: .infinity).frame(height: 40).background(Theme.accentSoft, in: .rect(cornerRadius: 12)).contentShape(.rect) }
-                    .buttonStyle(.plain).padding(.top, 10)
-                Rectangle().fill(Theme.line).frame(height: 1).padding(.top, 22)
+                PushButton(title: "用 Lark 登录", kind: .main, height: 42, wide: true, action: login).keyboardShortcut(.defaultAction).padding(.top, reason == nil ? 26 : 16)
+                PushButton(title: "不登录，先用演示数据体验", kind: .soft, height: 42, wide: true, action: tryDemo).padding(.top, 10)
+                Rectangle().fill(Theme.line2.opacity(0.7)).frame(height: 1).padding(.top, 22)
                 HStack(alignment: .top, spacing: 7) {
                     Circle().fill(app.demo ? Theme.warn : Theme.good).frame(width: 6, height: 6).padding(.top, 5)
                     Text(where_).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(2.5).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(.top, 14)
             }
-            .padding(.horizontal, 34).padding(.top, 36).padding(.bottom, 24).frame(width: 404)
-            .background(Theme.card, in: .rect(cornerRadius: 22)).overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Theme.line, lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.10), radius: 30, y: 12)
+            .padding(.horizontal, 34).padding(.top, 36).padding(.bottom, 24).frame(maxWidth: 404).loginCard()
             VStack { Spacer(); Text("内部试用版 · 版本 \(SettingsLogic.version(Bundle.main.infoDictionary))").font(.system(size: 11.5)).foregroundStyle(Theme.muted).padding(.bottom, 18) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -62,12 +58,40 @@ struct LoginView: View {
     }
 }
 
+/// 登录页、没连上页背后的壁纸：图案压淡一点，不和卡片抢
+private struct LoginWall: View { var body: some View { WallpaperSample(kind: "pattern").overlay(Theme.canvas.opacity(0.45)).ignoresSafeArea() } }
+private extension View {
+    /// 壁纸上浮着的那张卡。玻璃里只垫薄薄一层，壁纸透得过来；老系统的毛玻璃发灰，垫成实的
+    func loginCard() -> some View { background(Theme.card.opacity(GlassLook.native ? 0.25 : 1), in: .rect(cornerRadius: 32)).glassPanel(32).glassFollowsLook().padding(.horizontal, 20) }
+}
+
+/// 登录了但进不去（连不上服务器、接口没配好、账号没对应）：和登录页一个样子，说清原因，能重试、能退出
+struct NoticeView: View {
+    @Environment(AppModel.self) private var app
+    let title: String, detail: String
+    var body: some View {
+        ZStack {
+            LoginWall()
+            VStack(spacing: 0) {
+                Image(systemName: "exclamationmark.icloud").font(.system(size: 38, weight: .light)).foregroundStyle(Theme.warn)
+                Text(title).font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.text).multilineTextAlignment(.center).padding(.top, 14)
+                if !detail.isEmpty { Text(detail).font(.system(size: 13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.top, 7) }
+                HStack(spacing: 10) {
+                    PushButton(title: "退出登录", height: 36, wide: true) { SettingsActions.signOut(app) }
+                    PushButton(title: "再试一次", kind: .main, height: 36, wide: true) { Task { await app.store.retryEnter() } }
+                }.padding(.top, 22)
+            }
+            .padding(.horizontal, 30).padding(.top, 32).padding(.bottom, 26).frame(maxWidth: 372).loginCard()
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 private struct LoginSheet: View {
     let base: ServerBase, start: URL, close: () -> Void, done: (String) -> Void
     @State private var host = ""
     var body: some View {
         VStack(spacing: 0) {
-            HStack { Text(host).font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled); Spacer(); Button("取消", action: close).keyboardShortcut(.cancelAction) }.padding(10)
+            HStack { Text(host).font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled); Spacer(); PushButton(title: "取消", height: 26, action: close).keyboardShortcut(.cancelAction) }.padding(10)
             Divider()
             LoginWeb(base: base, start: start, host: $host, done: done)
         }.frame(width: 520, height: 640)

@@ -6,8 +6,10 @@ D=$(xcode-select -p)/Library/Developer
 [ -n "$JOBS" ] && set -- -j "$JOBS" "$@"
 [ -d "$D/Frameworks/Testing.framework" ] && set -- -Xswiftc "-F$D/Frameworks" -Xlinker "-F$D/Frameworks" -Xlinker -rpath -Xlinker "$D/Frameworks" -Xlinker -rpath -Xlinker "$D/usr/lib" "$@"
 [ "$ALL" -gt 0 ] && exec swift test --scratch-path .build/dev "$@"
-# 跑全部时分两趟：查鼠标光标的那条单独跑。光标全系统只有一个，和几百条界面测试挤在一起时会被别的测试换掉
+# 跑全部时分三趟：查鼠标光标的那条单独跑。光标全系统只有一个，和几百条界面测试挤在一起时会被别的测试换掉
 ALONE=能选的字上才是I形光标
 swift test --scratch-path .build/dev "$@" --skip "$ALONE"; A=$?
 swift test --scratch-path .build/dev "$@" --skip-build --filter "$ALONE"; B=$?
-[ $A -eq 0 ] && [ $B -eq 0 ]
+# 会话列表滚动位置在老系统（毛玻璃）上再走一遍。玻璃开关是全局的，在同一个进程里临时改会牵连别的界面测试，所以另起一趟
+AVE_CHAT_GLASS=0 swift test --scratch-path .build/dev "$@" --skip-build --filter 会话列表回到原处; C=$?
+[ $A -eq 0 ] && [ $B -eq 0 ] && [ $C -eq 0 ]

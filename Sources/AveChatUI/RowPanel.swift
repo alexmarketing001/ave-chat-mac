@@ -18,6 +18,19 @@ import ChatCore
     func close() { stack = [] }
 }
 
+/// 面板的底板：新系统是玻璃，老系统照旧实底
+private struct PanelPlate: ViewModifier {
+    func body(content: Content) -> some View {
+        if GlassLook.native { content.background(Theme.chip.opacity(0.62)).clipShape(.rect(cornerRadius: 24, style: .continuous)).glassPlate(24) }
+        else {
+            // 阴影只给底板：加在整块内容上的话，里面的字和图也各带一圈
+            content.clipShape(.rect(cornerRadius: 16))
+                .background { RoundedRectangle(cornerRadius: 16).fill(Theme.card).shadow(color: .black.opacity(0.22), radius: 24, y: 10) }
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line2, lineWidth: 0.5))
+        }
+    }
+}
+
 struct RowPanelLayer: View {
     @Environment(AppModel.self) private var app
     /// 面板里的内容有多高：内容不多时面板跟着它的高矮走，多了才滚动
@@ -31,7 +44,7 @@ struct RowPanelLayer: View {
                 Button { state.close() } label: { Color.black.opacity(0.3).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("关闭面板").transition(.opacity)
                 VStack(spacing: 0) {
                     header(page, depth: state.stack.count)
-                    Rectangle().fill(Theme.line).frame(height: 1)
+                    if !GlassLook.native { Rectangle().fill(Theme.line).frame(height: 1) }
                     ScrollView {
                         content(page).padding(16).frame(maxWidth: .infinity, alignment: .leading)
                             .background(GeometryReader { c in Color.clear.preference(key: Tall.self, value: c.size.height) })
@@ -39,20 +52,18 @@ struct RowPanelLayer: View {
                     .scrollIndicators(.never)
                     .frame(height: min(max(tall, 60), max(160, min(548, g.size.height - 170)))).id(state.stack.count)
                     .onPreferenceChange(Tall.self) { tall = $0 }
+                    .sheetWell(16).padding([.horizontal, .bottom], GlassLook.native ? 8 : 0)
                 }
                 .frame(width: 480)
-                // 阴影只给底板：加在整块内容上的话，里面的字和图也各带一圈
-                .clipShape(.rect(cornerRadius: 16))
-                .background { RoundedRectangle(cornerRadius: 16).fill(Theme.card).shadow(color: .black.opacity(0.22), radius: 24, y: 10) }
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line2, lineWidth: 0.5))
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                .modifier(PanelPlate())
+                .transition(Motion.reduced ? .opacity : .opacity.combined(with: .scale(scale: GlassLook.native ? 0.9 : 0.98)))
                 // Esc：往回一层，到头了就关。上面还盖着别的层（大图、资料页、右键菜单、确认框）时让给它们：监听谁先被叫到不固定
-                .background(KeyCatcher { e in guard e.keyCode == 53, app.ui.viewer == nil, app.ui.pages.isEmpty, app.ui.menu == nil, ConfirmCenter.shared.current == nil else { return false }; state.back(); return true })
+                .background(KeyCatcher { e in guard e.keyCode == 53, app.ui.sheet == nil, app.ui.viewer == nil, app.ui.pages.isEmpty, app.ui.menu == nil, ConfirmCenter.shared.current == nil else { return false }; state.back(); return true })
                 // 换了群，面板里的东西就对不上了
                 .onChange(of: app.store.selected) { _, now in if now != page.chat { state.close() } }
             }
         }.frame(width: g.size.width, height: g.size.height) }
-        .animation(.easeOut(duration: 0.14), value: state.stack.count)
+        .animation(state.stack.isEmpty ? .easeOut(duration: 0.14) : Motion.pop, value: state.stack.count)
     }
 
     private func header(_ page: RowPanelState.Page, depth: Int) -> some View {
@@ -70,8 +81,7 @@ struct RowPanelLayer: View {
                 }
             }
             Spacer()
-            Button { state.close() } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text2).frame(width: 28, height: 28).background(Theme.chip, in: .circle).contentShape(.circle) }
-                .buttonStyle(.plain).help("关闭（Esc）").accessibilityLabel("关闭")
+            IconButton(icon: "xmark", help: "关闭（Esc）", size: 28) { state.close() }
         }.padding(.leading, 16).padding(.trailing, 12).frame(height: 52)
     }
 
@@ -88,7 +98,7 @@ struct RowPanelLayer: View {
                     item(name: it.name, key: it.sender.isEmpty ? it.name : it.sender, time: RowTime.full(Double(it.time))) {
                         if it.pieces.isEmpty { note("[空消息]") }
                         ForEach(Array(it.pieces.enumerated()), id: \.offset) { _, p in
-                            let ctx = PieceContext(chat: chat, title: it.name, inPanel: true)
+                            let ctx = PieceContext(chat: chat, title: it.name, inPanel: true, sender: it.sender, at: Int(it.time))
                             if p.isMedia { MediaPiece(piece: p, ctx: ctx, corner: 10) } else { PieceView(piece: p, ctx: ctx) }
                         }
                     }

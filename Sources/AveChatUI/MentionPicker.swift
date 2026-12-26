@@ -38,6 +38,11 @@ struct MentionBook: Equatable {
     private(set) var picks: [Pick] = []
     private(set) var all = false
     var isEmpty: Bool { picks.isEmpty && !all }
+    init() {}
+    /// 跟着草稿存到本机、再读回来（见 DraftBox）
+    init(_ old: DraftBox.Mentions) { add(old) }
+    mutating func add(_ old: DraftBox.Mentions) { for p in old.picks { add(name: p.name, id: p.id) }; all = all || old.all }
+    var saved: DraftBox.Mentions { .init(picks: picks.map { .init(name: $0.name, id: $0.id) }, all: all) }
 
     mutating func add(name: String, id: String) {
         guard !name.isEmpty, !id.isEmpty else { return }
@@ -105,7 +110,9 @@ struct MentionPicker: View {
         VStack(alignment: .leading, spacing: 0) {
             if confirmingAll { confirm } else { list }
         }
-        .frame(width: 300).glass(RoundedRectangle(cornerRadius: 14))
+        .frame(width: 300).popPanel()
+        // 从输入框里正在打的那个 @ 的方向长出来
+        .grows(from: UnitPoint(x: 0.1, y: 1.05))
     }
 
     private var confirm: some View {
@@ -114,8 +121,8 @@ struct MentionPicker: View {
             Text("发出去以后，群里\(memberCount > 0 ? "全部 \(memberCount) 位" : "所有")成员都会收到提醒。").font(.system(size: 12.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer()
-                Button { onConfirmAll(false) } label: { Text("不 @ 了").font(.system(size: 13)).foregroundStyle(Theme.text2).padding(.horizontal, 12).frame(height: 28).background(Theme.chip, in: .capsule) }.buttonStyle(.plain)
-                Button { onConfirmAll(true) } label: { Text("确定（回车）").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 28).background(Theme.accentSolid, in: .capsule) }.buttonStyle(.plain)
+                PushButton(title: "不 @ 了", height: 28) { onConfirmAll(false) }
+                PushButton(title: "确定（回车）", kind: .main, height: 28) { onConfirmAll(true) }
             }
         }.padding(14)
     }
@@ -157,7 +164,7 @@ struct MentionPicker: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 7).frame(height: 40).background(on ? Theme.accentSolid : .clear, in: .rect(cornerRadius: 9)).contentShape(.rect)
+            .padding(.horizontal, 7).frame(height: 40).background(on ? Theme.accentSolid : .clear, in: .rect(cornerRadius: 11)).contentShape(.rect)
         }.buttonStyle(.plain)
     }
 }
