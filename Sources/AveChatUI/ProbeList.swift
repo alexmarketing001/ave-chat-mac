@@ -55,7 +55,7 @@ extension Probe {
         // 左边列表来回滚，量每一帧主线程用了多久
         case "listperf":
             func list(_ v: NSView) -> NSScrollView? {
-                if let s = v as? NSScrollView, let d = s.documentView, abs(s.frame.width - AppShell.listWidth) < 1, d.frame.height > 300 { return s }
+                if let s = v as? NSScrollView, let d = s.documentView, abs(s.frame.width - app.ui.frame.inner) < 1, d.frame.height > 300 { return s }
                 return v.subviews.lazy.compactMap(list).first
             }
             guard let v = NSApp.windows.lazy.compactMap({ $0.contentView.flatMap(list) }).first else { return true }
@@ -72,7 +72,7 @@ extension Probe {
         case "listframes":
             guard app.demo, let id = find(arg), let root = ListScroll.shared.view?.documentView?.layer else { return true }
             func chosen(_ l: CALayer) -> [CGFloat] {
-                let here = abs(l.bounds.height - 76) < 1 && l.bounds.width > 280 && l.bounds.width < 320 ? [(l.presentation() ?? l).convert(CGPoint.zero, to: root.presentation() ?? root).y] : []
+                let here = abs(l.bounds.height - 76) < 1 && abs(l.bounds.width - (app.ui.frame.inner - 16)) < 20 ? [(l.presentation() ?? l).convert(CGPoint.zero, to: root.presentation() ?? root).y] : []
                 return here + (l.sublayers ?? []).flatMap(chosen)
             }
             print("PROBE 之前 \(chosen(root).map { Int($0) })")
@@ -92,7 +92,7 @@ extension Probe {
         case "liststate":
             let s = ChatListState.shared, sc = ListScroll.shared
             print("PROBE 分组=\(app.listFolder) 会话=\(app.store.group(app.store.selected)?.name ?? "-") 滚了=\(Int(s.offset)) 在顶上=\(sc.atTop) 过半屏=\(sc.far) 有滚动区=\(sc.view != nil) 搜索=\(s.query) 焦点=\(s.focused) 切换器=\(QuickSwitcher.shared.open) 撤销=\(UndoCenter.shared.item?.text ?? "-") 置顶=\(app.local.data.pinnedChats.compactMap { app.store.group($0)?.name.prefix(4) }.joined(separator: "、")) 分组=\(app.local.data.folders.map(\.name).joined(separator: "、"))"); fflush(stdout)
-        default: return false
+        default: return await side(cmd, arg, app)   // 见 ProbeSide.swift
         }
         return true
     }

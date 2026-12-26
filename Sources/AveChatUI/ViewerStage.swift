@@ -45,6 +45,11 @@ import ChatCore
     fileprivate(set) var item: Viewing
     fileprivate(set) var index = 0
     fileprivate(set) var total = 0
+    /// 能左右翻的那一整串：底下的缩略图条画它
+    fileprivate(set) var around: [Viewing] = []
+    /// 跟这张图一起发的字，和它露不露着
+    fileprivate(set) var caption = ""
+    let clock = CaptionClock()
     fileprivate(set) var phase = Phase.loading
     /// 取了一会儿还没到才出转圈：很快就到的不闪一下
     fileprivate(set) var slow = false
@@ -173,9 +178,10 @@ import ChatCore
         if fresh { m.video.close() }
         m.item = item; m.menu = nil; m.slow = false; loading?.cancel()
         if let p = MediaGallery.place(app) {
-            m.index = p.index; m.total = p.all.count
+            m.index = p.index; m.total = p.all.count; m.around = p.all
             near = [:]; for d in [-1, 1] where p.all.indices.contains(p.index + d) { near[d] = p.all[p.index + d] }
-        } else { m.index = 0; m.total = 0; near = [:] }
+        } else { m.index = 0; m.total = 0; m.around = []; near = [:] }
+        m.caption = ViewerCaption.text(item, app); if m.caption.isEmpty { m.clock.stop() } else { m.clock.fresh() }
         c.stretch = m.isVideo
         let said = CGSize(width: item.from.width, height: item.from.height), loader = app.loader
         func size(_ i: NSImage?) -> CGSize { i?.size ?? .zero }
@@ -213,8 +219,8 @@ import ChatCore
     func recount() {
         guard open, let app, let m = model else { return }
         // 正看着的这张被撤回了：不知道前后是谁了，不再给翻
-        guard let p = MediaGallery.place(app) else { m.index = 0; m.total = 0; near = [:]; return }
-        m.index = p.index; m.total = p.all.count
+        guard let p = MediaGallery.place(app) else { m.index = 0; m.total = 0; m.around = []; near = [:]; return }
+        m.index = p.index; m.total = p.all.count; m.around = p.all
         near = [:]; for d in [-1, 1] where p.all.indices.contains(p.index + d) { near[d] = p.all[p.index + d] }
     }
     /// 消息里没写视频多大的：能播了再按它自己的宽高摆
@@ -251,7 +257,7 @@ import ChatCore
         w.ignoresMouseEvents = true; endSheet(w)
         m.menu = nil
         if m.isVideo, let i = m.video.still() { c.sharpen(i, size: c.natural) }
-        m.landed = false; m.video.close()
+        m.landed = false; m.video.close(); m.clock.stop()
         withAnimation(.easeInOut(duration: ViewerMath.fade)) { m.shown = false }
         // 键盘先还回去：飞的这一下里接着打字也不会丢
         if let host { giveBack(host) }
@@ -274,7 +280,7 @@ import ChatCore
         tear()
     }
     private func tear() {
-        loading?.cancel(); unlisten(); model?.video.close(); canvas?.stop(); veil(nil)
+        loading?.cancel(); unlisten(); model?.video.close(); model?.clock.stop(); canvas?.stop(); veil(nil)
         if let w = window { endSheet(w); w.orderOut(nil); w.contentView = nil; w.close() }
         window = nil; model = nil; canvas = nil; asked = nil; near = [:]; closing = false
         if let host { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: host) }

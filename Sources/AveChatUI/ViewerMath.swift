@@ -89,22 +89,22 @@ enum ViewerKey: Equatable {
 
 /// 「更多」和右键里的一项。只放点了真的有用的
 enum ViewerAction: String, Equatable, CaseIterable {
-    case locate, copy, save, saveAs, hide
+    case locate, forward, copy, save, saveAs, hide
     var icon: String {
-        switch self { case .locate: "text.bubble"; case .copy: "doc.on.doc"; case .save: "arrow.down.to.line"; case .saveAs: "folder"; case .hide: "trash" }
+        switch self { case .locate: "text.bubble"; case .forward: "arrowshape.turn.up.right"; case .copy: "doc.on.doc"; case .save: "arrow.down.to.line"; case .saveAs: "folder"; case .hide: "trash" }
     }
     func title(video: Bool) -> String {
-        switch self { case .locate: "回到这条消息"; case .copy: "复制图片"; case .save: "存到「下载」"; case .saveAs: "另存为…"; case .hide: "在本机删除" }
+        switch self { case .locate: "回到这条消息"; case .forward: "转发…"; case .copy: "复制图片"; case .save: "存到「下载」"; case .saveAs: "另存为…"; case .hide: "在本机删除" }
     }
     var shortcut: String { self == .copy ? "⌘C" : self == .saveAs ? "⌘S" : "" }
     /// 分隔线按组画
-    var group: Int { self == .locate ? 0 : self == .hide ? 2 : 1 }
+    var group: Int { self == .locate || self == .forward ? 0 : self == .hide ? 2 : 1 }
     /// 消息会从眼前消失：再点一次才做（和消息的右键菜单一样）
     var asks: Bool { self == .hide }
-    /// 没有「转发」：转发现在只能把图片变成一句文字说明，发不出图
+    /// 「转发」转的是这张图所在的那条消息，和右键菜单里的一样。视频还发不出去，不给；头像、合并转发里的图不在哪条消息里，也没有
     static func items(_ v: Viewing) -> [ViewerAction] {
         let message = v.from.seq > 0 && !v.from.face
-        return (message ? [.locate] : []) + (MediaGallery.isVideo(v) ? [] : [.copy]) + [.save, .saveAs] + (message ? [.hide] : [])
+        return (message ? [.locate] : []) + (message && !MediaGallery.isVideo(v) ? [.forward] : []) + (MediaGallery.isVideo(v) ? [] : [.copy]) + [.save, .saveAs] + (message ? [.hide] : [])
     }
 }
 

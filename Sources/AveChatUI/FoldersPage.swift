@@ -42,7 +42,7 @@ struct FoldersPage: View {
                 }
                 .frame(maxWidth: 640).padding(.horizontal, 28).padding(.top, 2).padding(.bottom, 36).frame(maxWidth: .infinity)
             }.scrollIndicators(.never)
-        }
+        }.environment(\.settingsPage, "folders")
     }
 }
 

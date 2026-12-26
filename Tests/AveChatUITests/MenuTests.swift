@@ -42,7 +42,7 @@ private extension ForwardLogic {
     }
     @Test func 自己发的能撤回不能举报() {
         let a = actions(message(1, [text("你好")], sender: "me"), mine: true)
-        #expect(a == [.reply, .copyText, .pin, .forward, .select, .save, .recall, .hideLocal])
+        #expect(a == [.reply, .copyText, .pin, .forward, .select, .save, .recall, .reedit, .hideLocal])
     }
     @Test func 撤回超过七天或只读时不可用并说明原因() {
         let m = message(1, [text("你好")], sender: "me", at: now - 100)

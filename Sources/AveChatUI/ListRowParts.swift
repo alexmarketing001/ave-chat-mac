@@ -116,9 +116,11 @@ struct RowPreviewText: View {
 /// 会话行的底：选中是实色，鼠标移上去、按下去各深一点。按下不缩：一整行缩一下，分隔线和左右两边会跟着跳
 struct ChatRowStyle: ButtonStyle {
     let on: Bool, hover: Bool
+    /// 只剩一列头像时是头像后面的一个方块
+    var slim = false
     func makeBody(configuration c: Configuration) -> some View {
         c.label.background {
-            let shape = RoundedRectangle(cornerRadius: 12)
+            let shape = SlimPlate(slim: slim)
             if on { shape.fill(ChatListStyle.solid) } else {
                 shape.fill(Theme.hover).opacity(hover || c.isPressed ? 1 : 0).overlay { if c.isPressed { shape.fill(Theme.text.opacity(0.05)) } }.animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : 0.15), value: hover)
             }

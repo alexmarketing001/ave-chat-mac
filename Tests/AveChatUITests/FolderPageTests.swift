@@ -439,6 +439,6 @@ private func chat(_ id: String, at: Int, direct: Bool = false) -> ChatGroup {
         s.follow(stack: []); try await until { d.scroll.contentView.bounds.width == 420 }
         for i in 390..<400 { #expect(d.table.rect(ofRow: i).height == right.table.rect(ofRow: i).height) }
         try await until { !d.catchingUp }; for i in stride(from: 0, to: 400, by: 13) { #expect(d.table.rect(ofRow: i).height == right.table.rect(ofRow: i).height) }
-        #expect(d.atBottom && s.easing == 0); _ = w
+        #expect(d.atBottom && s.easing == 0, "停在 \(d.scroll.contentView.bounds.minY)，底是 \(d.lowest)，表高 \(d.table.frame.height)"); _ = w
     }
 }

@@ -34,16 +34,17 @@ struct FolderTabs: View {
     }
 
     private func tab(_ id: String, _ name: String, _ now: String, _ badge: (count: Int, muted: Bool)) -> some View {
-        let on = now == id, native = GlassLook.native
+        let on = now == id, native = GlassLook.native, over = ChatCarry.shared.over == id
         return Button { app.pickFolder(id) } label: {
             HStack(spacing: 5) {
-                Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? (native ? Theme.text : Theme.accentInk) : Theme.muted).lineLimit(1).fixedSize()
+                Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(over ? .white : on ? (native ? Theme.text : Theme.accentInk) : Theme.muted).lineLimit(1).fixedSize()
                 if badge.count > 0 { FolderBadge(count: badge.count, muted: badge.muted) }
             }
-            .padding(.horizontal, native ? 11 : 8).frame(height: native ? 28 : 36).contentShape(.rect)
+            .padding(.horizontal, native ? 11 : 8).frame(height: native ? 28 : 36).contentShape(.rect).modifier(CarryBump(id: id))
+            .background { Capsule().fill(Theme.accent.opacity(0.7)).opacity(over ? 1 : 0).padding(.vertical, native ? 0 : 4) }.animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : 0.12), value: over)
             .overlay(alignment: .bottom) { if on, !native { UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2).fill(Theme.accent).frame(height: 2.5).padding(.horizontal, 6).matchedGeometryEffect(id: "line", in: line) } }
         }
-        .buttonStyle(.press).flowItem(id).id(id).contextMenu { FolderMenuItems(id: id, app: app) }
+        .buttonStyle(.press).flowItem(id).id(id).background { CarryZone(id: id) }.contextMenu { FolderMenuItems(id: id, app: app) }
         .accessibilityLabel(badge.count > 0 ? "\(name)，\(badge.count) 个会话有未读" : name).accessibilityAddTraits(on ? .isSelected : [])
     }
 }

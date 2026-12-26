@@ -103,8 +103,8 @@ struct PickBlock {
             let x = k.padded ? "\u{202F}\(k.string)\u{202F}" : k.string
             switch k {
             case .address: add(x, .monospacedSystemFont(ofSize: max(11, font - 1.5), weight: .regular))
-            case .mention: add(x, .systemFont(ofSize: font, weight: .medium))
-            default: add(x, .systemFont(ofSize: font))
+            case .mention: add(x, TextFace.nsFont(font, weight: .medium))
+            default: add(x, TextFace.nsFont(font))
             }
         }
         if let room { add(room, .monospacedDigitSystemFont(ofSize: 11, weight: .regular)) }

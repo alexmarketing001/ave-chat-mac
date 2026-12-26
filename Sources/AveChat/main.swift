@@ -8,7 +8,7 @@ struct AveChatApp: App {
     @State private var app = AppModel()
     var body: some Scene {
         Window("Ave 群聊", id: "main") { RootView(app: app).modifier(AppHooks(app: app, window: "main")) }
-            // 没有标题栏，内容顶到最上面；最小 920×560（RootView 里定的），默认 1180×780
+            // 没有标题栏，内容顶到最上面；最小 460×560（RootView 里定的，窄于 720 变成单栏），默认 1180×780
             .windowStyle(.hiddenTitleBar)
             .windowResizability(.contentMinSize)
             .defaultSize(width: 1180, height: 780)

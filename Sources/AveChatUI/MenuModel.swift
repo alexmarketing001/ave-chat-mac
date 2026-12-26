@@ -21,10 +21,10 @@ public struct MenuTarget: Equatable {
 }
 
 enum MenuAction: String, Equatable, CaseIterable, Sendable {
-    case reply, copyPicked, copyText, copyImage, copyLink, pin, forward, select, save, reactions, profile, recall, hideLocal, report
+    case reply, copyPicked, copyText, copyImage, copyLink, pin, forward, select, save, reactions, profile, recall, reedit, hideLocal, report
     case saveMedia
     // 头像上的
-    case person, mention, copyName, copyID
+    case person, mention, onlyThem, copyName, copyID
     // 没发出去的
     case resend, resendAll, discard
 }
@@ -100,6 +100,7 @@ enum MenuBuilder {
         var at = MenuItem(action: .mention, title: "@TA", icon: "at", group: 0)
         if !c.canWrite { at.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能 @"; at.note = "只读" }
         return [MenuItem(action: .person, title: "查看资料", icon: "person.crop.circle", group: 0), at,
+                MenuItem(action: .onlyThem, title: "只看 TA 说的", icon: "text.magnifyingglass", group: 0),
                 MenuItem(action: .copyName, title: "复制昵称", icon: "doc.on.doc", group: 1), MenuItem(action: .copyID, title: "复制账号", icon: "number", group: 1)]
     }
     /// 还没从群里回来的一条。正在发的不能删：请求已经出去了，删了这一行群里照样会有
@@ -155,6 +156,8 @@ enum MenuBuilder {
             if c.now - m.sentAt > recallWindow { it.blocked = "发出去超过 7 天的消息不能撤回"; it.note = "超过 7 天" }
             else if !c.canWrite { it.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能撤回"; it.note = "只读" }
             out.append(it)
+            // 整条都是字的才有：图片、卡片撤回以后拿不回来
+            if Reedit.fits(m) { it.action = .reedit; it.title = "撤回并重新编辑"; it.icon = "square.and.pencil"; it.danger = false; out.append(it) }
         }
         out.append(MenuItem(action: .hideLocal, title: "在本机删除", icon: "trash", group: 4, key: "delete", danger: true))
         return out

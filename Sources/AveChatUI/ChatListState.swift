@@ -30,6 +30,10 @@ import ChatCore
     @ObservationIgnored private var ownerMe = ""
     /// 上一次的搜索结果（见 AppModel.chatSearchResults）
     @ObservationIgnored var cache: (key: Int, value: ChatListLogic.Results)?
+    /// 搜索时停在哪一类（见 SearchKinds.swift）
+    var kind = SearchKind.chats
+    /// 列表被搜索那一页盖着：正在搜、光标在搜索框里、或者停在图片链接这些类别上
+    var seeking: Bool { searching || focused || kind != .chats }
     var searching: Bool { !ChatListLogic.normalized(query).isEmpty }
 
     /// 换了数据源（演示 ↔ 正式）或换了账号登录：搜索词、滚动位置、搜索结果都从头来，不把上一边的带过去
@@ -40,7 +44,7 @@ import ChatCore
     }
     /// 列表刚建出来时从哪开始滚。那时 adopt 还没跑（它在页面的 onAppear 里），先认一遍是不是同一个数据源、同一个账号
     func start(_ folder: String, _ store: ChatStore) -> CGFloat { owner === store && ownerMe == store.me && offsetFolder == folder ? offset : 0 }
-    func clear() { query = ""; cursor = 0; expanded = [] }
+    func clear() { query = ""; cursor = 0; expanded = []; if kind != .chats { kind = .chats } }
     /// 上下键在搜索结果里走一步
     func move(_ d: Int, count n: Int) { if n > 0 { cursor = min(max(cursor + d, 0), n - 1) } }
 }
@@ -52,7 +56,7 @@ extension AppModel {
         for g in store.groups {
             let n = store.unread(g)
             x.unread[g.id] = n
-            if ChatListLogic.mentioned(g, messages: store.conversations[g.id]?.messages ?? [], me: store.me, myName: store.myName, readSeq: store.readSeq[g.id] ?? 0, unread: n) { x.mentions.insert(g.id) }
+            if ChatListLogic.mentioned(g, messages: store.conversations[g.id]?.newest ?? [], me: store.me, myName: store.myName, readSeq: store.readSeq[g.id] ?? 0, unread: n) { x.mentions.insert(g.id) }
         }
         // 打开过、但里面的 @ 还没看到的：未读数已经清了，标记接着亮，看到了才灭
         for id in store.mentions.keys where !unseenMentions(id).isEmpty { x.mentions.insert(id) }
@@ -83,7 +87,7 @@ extension AppModel {
     }
     func showFolder(_ id: String) {
         // 光标在搜索框里、还没打字时，列表也被「最近打开」那一页盖着：和正在搜一样要先收掉
-        let state = ChatListState.shared, seeking = state.searching || state.focused, same = ui.tab == .chats && listFolder == id && !seeking
+        let state = ChatListState.shared, seeking = state.seeking, same = ui.tab == .chats && listFolder == id && !seeking
         if seeking { state.clear(); state.blurTick += 1 }
         state.offset = 0
         ui.folder = id; ui.tab = .chats
@@ -97,7 +101,7 @@ extension AppModel {
     /// 已经在聊天页，又点了一下「聊天」：先关搜索；没在最上面就滚上去；已经在最上面就回「全部」
     func tapChatsAgain() {
         let state = ChatListState.shared
-        if state.searching || state.focused { state.clear(); state.blurTick += 1 }
+        if state.seeking { state.clear(); state.blurTick += 1 }
         else if !ListScroll.shared.atTop { ListScroll.shared.top() }
         else if listFolder != "all" { ui.folder = "all" }
     }
@@ -110,7 +114,7 @@ extension AppModel {
         let key = h.finalize(), state = ChatListState.shared
         if let c = state.cache, c.key == key { return c.value }
         let r = ChatListLogic.search(query, groups: ChatListLogic.sort(store.groups, pinned: local.data.pinnedChats), people: Array(store.people.values),
-                                     conversations: store.conversations.mapValues(\.messages), me: store.me, name: { [local] uid, nick in local.name(uid, nick) }, hidden: local.data.hiddenMessages)
+                                     conversations: store.conversations.mapValues(\.held), me: store.me, name: { [local] uid, nick in local.name(uid, nick) }, hidden: local.data.hiddenMessages)
         state.cache = (key, r)
         return r
     }
@@ -155,7 +159,7 @@ extension AppModel {
             guard Self.wants(e, app) else { return e }
             let d = e.keyCode == 125 ? 1 : -1
             let state = ChatListState.shared
-            if state.searching { state.move(d, count: app.chatSearchShown(state.query).items.count) }
+            if state.kind != .chats {} else if state.searching { state.move(d, count: app.chatSearchShown(state.query).items.count) }
             else { app.stepChat(d) }
             return nil
         }

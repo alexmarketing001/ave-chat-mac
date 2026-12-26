@@ -9,6 +9,8 @@ struct PendingImage: Identifiable, Equatable {
     let data: Data
     let name: String
     let thumb: NSImage
+    /// 改过的图带着最初那一张（最多一个），见 PhotoEdit
+    var first: [PendingImage] = []
     static func == (a: PendingImage, b: PendingImage) -> Bool { a.id == b.id }
 
     static let maxCount = 9

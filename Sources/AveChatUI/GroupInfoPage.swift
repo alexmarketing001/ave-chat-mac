@@ -14,6 +14,7 @@ struct GroupInfoPage: View {
     @State private var settled = false
     @State private var more = false
     @State private var head = PageHead()
+    @State private var face = FaceDrop()
     @State private var shelf = InfoShelf()
     @State private var feed = InfoFeed()
     @State private var sweep = InfoSweep()
@@ -53,7 +54,7 @@ struct GroupInfoPage: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    VStack(spacing: 0) { if group.isDirect { directHeader(group) } else { groupHeader(group) }; actions(group) }.padding(.top, 26).padding(.bottom, 10 - Self.lid).frame(maxWidth: .infinity).headTop().id("top")
+                    VStack(spacing: 0) { if group.isDirect { directHeader(group) } else { groupHeader(group) }; actions(group) }.padding(.top, FaceDropMath.top).padding(.bottom, 10 - Self.lid).frame(maxWidth: .infinity).headTop().id("top")
                     Color.clear.frame(height: 0).id("list")
                     Section {
                         switch tab {
@@ -78,13 +79,13 @@ struct GroupInfoPage: View {
                     }
                 }
                 .padding(.horizontal, Self.side).padding(.bottom, ui.mediaPicking ? 36 + InfoPickBar.height + InfoPickBar.bottom : 36)
-                .headContent(head)
+                .headContent(head).faceDrop(face)
                 .onGeometryChange(for: Bool.self) { InfoFeed.near(bottom: $0.frame(in: .scrollView).maxY, height: $0.bounds(of: .scrollView)?.height ?? 0) } action: { feed.set(near: $0) }
             }
             // 系统设成「始终显示滚动条」时滚动条会占掉一条宽度，居中的头像就偏了
             .scrollIndicators(.never)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).faceRoom(face)
         .overlay(alignment: .top) { PageHeadBar(head: head, title: group.isDirect ? app.name(of: group.peerID, fallback: group.name) : group.name, line: Self.line(group, app), counted: shelf.counted(tab, members: group.isDirect ? 0 : group.memberCount)) }
         .overlay(alignment: .bottom) { if ui.mediaPicking, tab == "media" { InfoPickBar(chat: chat, shelf: shelf) } }
         .animation(Motion.row, value: ui.mediaPicking)
@@ -119,7 +120,9 @@ struct GroupInfoPage: View {
 
     private func groupHeader(_ group: ChatGroup) -> some View {
         VStack(spacing: 0) {
-            Avatar(name: group.name, key: group.id, path: app.store.mediaPath(group.avatarURL), size: 108).peeks(group: group, size: 108).tucksAway()
+            FaceStage(drop: face, path: app.store.mediaPath(group.avatarURL), from: ViewSource(group: group.id, name: group.name)) {
+                Avatar(name: group.name, key: group.id, path: app.store.mediaPath(group.avatarURL), size: FaceDropMath.size).peeks(group: group, size: FaceDropMath.size)
+            }.tucksAway()
             Text(group.name).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.text).multilineTextAlignment(.center).lineLimit(2).headName(head).padding(.top, 14)
             Text(Self.line(group, app)).font(.system(size: 13)).foregroundStyle(Theme.muted).headSub(head).padding(.top, 5)
             HStack(spacing: 5) { Text("群号").font(.system(size: 12)).foregroundStyle(Theme.muted); IDLine(id: group.id) }.padding(.top, 4).tucksAway()
@@ -129,7 +132,9 @@ struct GroupInfoPage: View {
     private func directHeader(_ group: ChatGroup) -> some View {
         let uid = group.peerID
         return VStack(spacing: 0) {
-            PersonAvatar(uid: uid, name: group.name, url: group.avatarURL, size: 108).peeks(person: uid, name: group.name, url: group.avatarURL, size: 108).tucksAway()
+            FaceStage(drop: face, path: app.store.mediaPath(group.avatarURL.isEmpty ? (app.store.people[uid]?.avatarURL ?? "") : group.avatarURL), from: ViewSource(uid: uid, name: app.name(of: uid, fallback: group.name))) {
+                PersonAvatar(uid: uid, name: group.name, url: group.avatarURL, size: FaceDropMath.size).peeks(person: uid, name: group.name, url: group.avatarURL, size: FaceDropMath.size)
+            }.tucksAway()
             HStack(spacing: 6) { Text(app.name(of: uid, fallback: group.name)).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1); Tag(text: "私聊 · 演示", tone: Theme.warn, fill: Theme.warnSoft) }.headName(head).padding(.top, 14)
             Text(Self.line(group, app)).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).headSub(head).padding(.top, 5)
             if !uid.isEmpty {
@@ -177,7 +182,7 @@ private struct InfoShelfFill: View {
     let chat: String, tab: String, shelf: InfoShelf
     @Environment(AppModel.self) private var app
     var body: some View {
-        let messages = app.store.conversations[chat]?.messages ?? [], hidden = app.local.data.hiddenMessages[chat] ?? []
+        let messages = app.store.conversations[chat]?.held ?? [], hidden = app.local.data.hiddenMessages[chat] ?? []
         Color.clear.allowsHitTesting(false).accessibilityHidden(true)
             .onChange(of: messages, initial: true) { shelf.fill(tab, messages, hidden: hidden) }
             .onChange(of: hidden) { shelf.fill(tab, messages, hidden: hidden) }

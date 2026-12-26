@@ -72,26 +72,28 @@ struct SwipeBack {
 }
 
 /// 有整页盖着的时候听触控板。页面关了一定拆掉监听；只有刚滑完、惯性还没过去时多留一会儿，免得那点惯性漏给下面的聊天区
-@MainActor final class SwipeListener {
+@MainActor final class SwipeListener: ScrollTaker {
     /// 还挂着几个监听（测试看有没有漏拆）
     static private(set) var alive = 0
-    private var monitor: Any?, swipe = SwipeBack(), held: [NSEvent] = [], wanted = false
+    private var on = false, swipe = SwipeBack(), held: [NSEvent] = [], wanted = false
     private weak var view: SlideView?, ui: UIState?
+    /// 单栏：最外面那层盖着的是列表，不算在 ui.pages 里
+    private var single = false
     /// 手指抓着的是哪一层：最上面的那一层
     private weak var grabbed: SlideView?
 
-    func start(_ v: SlideView, _ ui: UIState) {
-        view = v; self.ui = ui; wanted = true
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in MainActor.assumeIsolated { self.take(e) } ? nil : e }
-        Self.alive += 1
+    func start(_ v: SlideView, _ ui: UIState, single: Bool = false) {
+        view = v; self.ui = ui; self.single = single; wanted = true
+        guard !on else { return }
+        on = true; ScrollTurns.shared.join(self); Self.alive += 1
     }
     func stop() {
         guard wanted else { return }
         wanted = false; held = []
         if swipe.dragging || swipe.coasting { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { self.remove() } } } else { remove() }
     }
-    private func remove() { guard !wanted, let m = monitor else { return }; NSEvent.removeMonitor(m); monitor = nil; Self.alive -= 1 }
+    private func remove() { guard !wanted, on else { return }; on = false; ScrollTurns.shared.leave(self); Self.alive -= 1 }
+    var home: NSWindow? { view?.window }
 
     static func kind(_ e: NSEvent) -> SwipeBack.Kind {
         // 普通鼠标滚轮没有「开始 / 结束」，也不是一点一点的位移：不参与
@@ -104,26 +106,26 @@ struct SwipeBack {
         if e.phase.contains(.cancelled) { return .cancelled }
         return .other
     }
-    /// 回 true = 这一下归我，别往下传
-    func take(_ e: NSEvent) -> Bool {
+    func hear(_ e: NSEvent) -> ScrollSay {
         // scrollingDeltaX 已经按系统的「自然滚动」换过方向：内容该往右走就是正的，和系统里别处「两指返回」是同一个方向，不再自己翻
         let v = swipe.feed(.init(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, kind: Self.kind(e), at: e.timestamp), can: can(e))
         switch v {
-        case .pass: return false
-        case .hold: held.append(e); return true
-        case .giveBack: for h in held { (h.window ?? view?.window)?.sendEvent(h) }; held = []; return false
-        case let .grab(x): held = []; if wanted { grabbed = view?.top; grabbed?.grab(); grabbed?.drag(x) }; return true
-        case let .drag(x): if wanted { grabbed?.drag(x) }; return true
+        case .pass: return .pass
+        case .hold: held.append(e); return .mine
+        case .giveBack: let l = held; held = []; return .back(l)
+        case let .grab(x): held = []; if wanted { grabbed = view?.top; grabbed?.grab(); grabbed?.drag(x) }; return .mine
+        case let .drag(x): if wanted { grabbed?.drag(x) }; return .mine
         case let .release(x, speed, cancelled):
             // 拖到一半别处已经把这一页关了：不再管
-            guard wanted, let view = grabbed, view.letGo(x, speed: speed, cancelled: cancelled) else { return true }
-            view.follow(nil, speed: speed); ui?.keepPages(view.depth)
-            return true
-        case .swallow: return true
+            guard wanted, let view = grabbed, view.letGo(x, speed: speed, cancelled: cancelled) else { return .mine }
+            view.follow(nil, speed: speed)
+            if let ui { if single, ui.frame.detail { if view.depth == 0 { ui.toList() } else { ui.keepPages(view.depth - 1) } } else { ui.keepPages(view.depth) } }
+            return .mine
+        case .swallow: return .mine
         }
     }
     private func can(_ e: NSEvent) -> Bool {
-        guard wanted, let v = view, let w = v.window, e.window == nil || e.window === w, w.attachedSheet == nil, let ui, ui.sheet == nil, !ui.pages.isEmpty, ui.menu == nil, ui.viewer == nil, ConfirmCenter.shared.current == nil else { return false }
+        guard wanted, let v = view, let w = v.window, e.window == nil || e.window === w, w.attachedSheet == nil, let ui, ui.sheet == nil, ui.covers > 0, !ui.pages.isEmpty || SettingsDepth.shared.page == nil, ui.menu == nil, ui.viewer == nil, ChatPeek.shared.chat == nil, ConfirmCenter.shared.current == nil else { return false }
         // 事件不带窗口时，它的位置是屏幕上的
         return v.convert(v.bounds, to: nil).contains(e.window == nil ? w.convertPoint(fromScreen: e.locationInWindow) : e.locationInWindow)
     }

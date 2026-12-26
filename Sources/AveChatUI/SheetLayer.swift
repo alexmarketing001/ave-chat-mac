@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// 新建、转发、快捷键一览、表情回应、关于这几个面板怎么弹。
-/// 新系统：画在窗口里的一层（压暗后面，中间一块玻璃从小到大弹出来，点外面或按 Esc 关）；老系统照旧用系统弹窗。
+/// 新系统：画在窗口里的一层（压暗后面，中间一块玻璃从点的那个按钮长出来，见 SheetGrow；点外面或按 Esc 关）；老系统照旧用系统弹窗。
 /// 面板里要关自己一律用 closeSheet：画在窗口里时，系统的 dismiss 关掉的会是整个窗口
 struct SheetHost: ViewModifier {
     let app: AppModel
@@ -36,6 +36,8 @@ private struct SheetContent: View {
         case .shortcuts: ShortcutsPanel()
         case let .reactions(chat, seq): ReactionsSheet(chat: chat, seq: seq)
         case .about: AboutPanel()
+        case let .photos(chat): PhotoSheet(chat: chat)
+        case let .passcode(step): PassPanel(step: step)
         }
     }
 }
@@ -46,6 +48,8 @@ extension View {
     @ViewBuilder func sheetBase() -> some View { if GlassLook.native { self } else { background(Theme.canvas) } }
     /// 平时就这么高；窗口矮时画在窗口里的那种跟着矮，里面的列表照样能滚
     @ViewBuilder func sheetHeight(_ h: CGFloat) -> some View { if GlassLook.native { frame(idealHeight: h, maxHeight: h) } else { frame(height: h) } }
+    /// 平时就这么宽；窗口窄时跟着窄（窗口最窄 460，有几个面板本来比它还宽）
+    @ViewBuilder func sheetWidth(_ w: CGFloat) -> some View { if GlassLook.native { frame(idealWidth: w, maxWidth: w) } else { frame(width: w) } }
     /// 长列表、大段字底下垫的一张卡：玻璃透过来的东西不搅乱字。和面板里别的白卡同一个底
     @ViewBuilder func sheetWell(_ radius: CGFloat = 14) -> some View {
         if GlassLook.native { clipShape(.rect(cornerRadius: radius)).card(radius) } else { self }
@@ -75,26 +79,28 @@ private struct SheetBody<Content: View>: View {
 private struct ShortcutsPanel: View {
     @Environment(AppModel.self) private var app
     var body: some View {
-        let groups = CommandCatalog.shortcutGroups(sendWithEnter: app.settings.sendWithEnter)
+        let groups = CommandCatalog.shortcutGroups(sendWithEnter: app.settings.sendWithEnter), one = app.ui.frame.single
         VStack(spacing: 0) {
             SheetHead(title: "快捷键")
             SheetBody {
-                HStack(alignment: .top, spacing: 18) {
+                // 窗口窄：两列并成一列
+                (one ? AnyLayout(VStackLayout(spacing: 18)) : AnyLayout(HStackLayout(alignment: .top, spacing: 18))) {
                     VStack(spacing: 18) { ForEach(groups.prefix(2)) { ShortcutCard(group: $0, compact: true) } }
                     VStack(spacing: 18) { ForEach(groups.dropFirst(2)) { ShortcutCard(group: $0, compact: true) } }
                 }.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 22)
             }
-        }.frame(width: 720).sheetBase()
+        }.sheetWidth(one ? 440 : 720).sheetBase()
     }
 }
 
 /// 关于：标志、版本、一段说明、三类功能的图例
 private struct AboutPanel: View {
+    @Environment(AppModel.self) private var app
     var body: some View {
         VStack(spacing: 0) {
             SheetHead(title: "关于")
             SheetBody { VStack(alignment: .leading, spacing: 18) { AboutBody(compact: true) }.padding(.horizontal, 22).padding(.bottom, 24) }
-        }.frame(width: 520).sheetBase()
+        }.sheetWidth(app.ui.frame.single ? 430 : 520).sheetBase()
     }
 }
 
@@ -111,7 +117,12 @@ private struct SheetFit: Layout {
     }
 }
 
-@MainActor @Observable private final class SheetLook { var kind: SheetKind?; var shown = false }
+@MainActor @Observable private final class SheetLook {
+    var kind: SheetKind?; var shown = false
+    /// 长出来走到第几秒、收回去走到第几秒；closing：从长到第几秒的样子开始收（见 SheetMorph）
+    var t = 0.0; var out = 0.0; var closing: Double?
+    @ObservationIgnored var source: CGRect?; @ObservationIgnored var window = CGSize.zero; @ObservationIgnored var began = 0.0
+}
 
 private struct SheetLayer: View {
     let look: SheetLook
@@ -125,11 +136,10 @@ private struct SheetLayer: View {
             if let kind = look.kind {
                 SheetFit {
                     SheetContent(kind: kind)
-                        // 玻璃上再垫一层灰底：面板大、字多，后面的头像和气泡只透出一点点颜色，里面的卡片也分得出来
-                        .background(Theme.chip.opacity(0.62)).clipShape(.rect(cornerRadius: 24, style: .continuous)).contentShape(.rect(cornerRadius: 24, style: .continuous)).glassPlate(24)
+                        .contentShape(.rect(cornerRadius: 24, style: .continuous))
                         // 点在面板的空白处不算点外面
                         .onTapGesture {}
-                        .scaleEffect(on || Motion.reduced ? 1 : 0.86).opacity(on ? 1 : 0)
+                        .modifier(SheetMorph(t: look.t, out: look.out, closing: look.closing, source: look.source, window: look.window, radius: 24))
                         .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
                 }.id(kind.id)
             }
@@ -155,6 +165,8 @@ private struct SheetStageView: NSViewRepresentable {
     private(set) var open = false
     /// 现在有面板盖着的那个窗口
     static weak var covering: NSWindow?
+    /// 面板里面还有一层（预览窗里正在裁剪、涂画）：Esc 先给它。回真 = 用掉了
+    static var onEscape: (() -> Bool)?
 
     init(app: AppModel) { self.app = app; super.init(frame: .zero) }
     required init?(coder: NSCoder) { nil }
@@ -163,6 +175,8 @@ private struct SheetStageView: NSViewRepresentable {
         guard kind != (open ? look.kind : nil) else { return }
         guard let kind else { hide(); return }
         let fresh = !open
+        // 从点的那个按钮长出来：要在这里就记下，晚一拍这次点击就过去了
+        if fresh { look.source = SheetSource.now(in: window); look.window = bounds.size; look.t = 0; look.out = 0; look.closing = nil }
         open = true; look.kind = kind
         if host == nil {
             let app = app
@@ -177,6 +191,7 @@ private struct SheetStageView: NSViewRepresentable {
             if fresh, !self.inside { self.window?.makeFirstResponder(nil) }
             self.host?.layoutSubtreeIfNeeded()
             withAnimation(Motion.pop) { self.look.shown = true }
+            if fresh { self.look.began = CACurrentMediaTime(); withAnimation(.linear(duration: SheetGrow.open)) { self.look.t = SheetGrow.open } }
             self.settle()
         }
     }
@@ -184,6 +199,8 @@ private struct SheetStageView: NSViewRepresentable {
         open = false
         giveBack(); unlisten()
         withAnimation(.easeOut(duration: Motion.reduced ? 0.1 : 0.15)) { look.shown = false }
+        look.closing = min(SheetGrow.open, CACurrentMediaTime() - look.began)
+        withAnimation(.linear(duration: SheetGrow.close)) { look.out = SheetGrow.close }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, !self.open else { return }
             self.host?.removeFromSuperview(); self.host = nil; self.look.kind = nil
@@ -241,7 +258,7 @@ private struct SheetStageView: NSViewRepresentable {
             if e.timestamp == MenuCenter.shared.handledKey { return true }
             // 「新建」的搜索框里有字：先清空，再按一次才关
             if let f = PageFocus.view(w) as? ChatListSearchField.Field, inside, !f.stringValue.isEmpty { return false }
-            MenuCenter.shared.handledKey = e.timestamp; app.ui.sheet = nil; return true
+            MenuCenter.shared.handledKey = e.timestamp; if Self.onEscape?() != true { app.ui.sheet = nil }; return true
         // Tab 只在面板里转。系统开了「用键盘在控件之间移动」时交给系统（按钮也能走到），走出去了会被拿回来。
         // 焦点还不在面板里时这一下只把它领进来：直接交给系统，它会从后面的页面找起，走不到面板里
         case 48 where flags.isEmpty || flags == .shift:

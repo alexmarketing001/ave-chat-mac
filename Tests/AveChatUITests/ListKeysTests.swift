@@ -33,7 +33,7 @@ private func key(_ code: UInt16, _ s: String = "", _ m: NSEvent.ModifierFlags = 
         #expect(combos("搜索") == [["⌘", "K"], ["⇧", "⌘", "F"]])
         #expect(combos("上一个会话").contains(["⌥", "↑"]))
         #expect(combos("切换分组") == [["⌘", "1–9"]])
-        #expect(CommandCatalog.shortcutGroups(sendWithEnter: true).last { $0.name == "触控板" }?.lines.map(\.title) == ["返回", "回复"])
+        #expect(CommandCatalog.shortcutGroups(sendWithEnter: true).last { $0.name == "触控板" }?.lines.map(\.title) == ["返回", "回复", "置顶、归档一个会话", "已读、标为未读"])
         #expect(Set(all.map(\.title)).count == all.count, "名字重了的话一览里会少一行")
     }
     @Test func 切分组打开第几个() async {

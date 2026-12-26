@@ -68,6 +68,7 @@ struct PanelDivider: View { var body: some View { Rectangle().fill(Theme.line2.o
 /// 点附件按钮弹出来的菜单
 struct AttachMenu: View {
     let onImages: () -> Void, onQuick: () -> Void
+    var onVoice: () -> Void = {}
     let onDemo: (String) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -77,6 +78,7 @@ struct AttachMenu: View {
             PanelRow(icon: "chart.line.uptrend.xyaxis", title: "代币卡片", mark: .demo) { onDemo("发代币卡片") }
             PanelDivider()
             PanelRow(icon: "text.bubble", title: "常用话术", mark: .local, action: onQuick)
+            PanelRow(icon: "mic", title: "语音输入", action: onVoice)
             Text("图片也可以直接粘贴，或者拖进聊天区").font(.system(size: 11)).foregroundStyle(Theme.faint).padding(.horizontal, 9).padding(.top, 5).padding(.bottom, 3)
         }.padding(6).frame(width: 244).popPanel()
             // 附件按钮在左下角外面一点
@@ -184,6 +186,8 @@ struct PendingStrip: View {
     /// 画哪几张：由外面给，不在这里读 draft。全拿掉以后它还要淡出一会儿，读 draft 的话那时已经空了
     let images: [PendingImage]
     let limit: Int
+    /// 打开预览窗（裁剪、涂画）
+    var open: () -> Void = {}
     @State private var held: PendingMove?
     @GestureState private var pressing = false
     var body: some View {
@@ -192,6 +196,7 @@ struct PendingStrip: View {
                 Text("待发 \(images.count) 张图片").font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.text2)
                 Text("发送时每张压到 \(limit / 1024) KB 以内").font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
                 Spacer(minLength: 6)
+                Button(action: open) { Text("编辑").font(.system(size: 11.5)).foregroundStyle(Theme.accentInk).padding(.horizontal, 8).frame(height: 22).background(Theme.accentSoft, in: .capsule) }.buttonStyle(.plain).help("放大看、裁剪、涂画")
                 Button { draft.images = [] } label: { Text("全部拿掉").font(.system(size: 11.5)).foregroundStyle(Theme.muted).padding(.horizontal, 8).frame(height: 22).background(Theme.onGlassChosen, in: .capsule) }.buttonStyle(.plain)
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -204,7 +209,7 @@ struct PendingStrip: View {
                                 Button { draft.images.removeAll { $0.id == img.id } } label: { Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white).frame(width: 18, height: 18).background(.black.opacity(0.62), in: .circle).contentShape(.circle) }
                                     .buttonStyle(.plain).padding(3).help("不发这张").accessibilityLabel("不发这张")
                             }
-                            .help(images.count > 1 ? "\(img.name)（拖动可以换先后）" : img.name)
+                            .onTapGesture(perform: open).help(images.count > 1 ? "\(img.name)（点开能裁剪、涂画，拖动可以换先后）" : "\(img.name)（点开能裁剪、涂画）")
                             .scaleEffect(mine ? Motion.scale(1.06) : 1).shadow(color: .black.opacity(mine ? 0.22 : 0), radius: 6, y: 2).animation(Motion.row, value: mine)
                             // 拖着的那张紧跟鼠标，不带动画；让位的那几张 0.2 秒挪过去
                             .offset(x: shift).animation(mine ? nil : Motion.row, value: shift).zIndex(mine ? 1 : 0)

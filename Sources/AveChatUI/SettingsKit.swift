@@ -32,7 +32,7 @@ struct SettingsSection<Content: View>: View {
             if !title.isEmpty || tag != nil {
                 HStack(spacing: 6) { Text(title).font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.muted); if let tag { tag } }.padding(.leading, 14)
             }
-            VStack(spacing: 0) { _VariadicView.Tree(DividedRows()) { content() } }.clipShape(.rect(cornerRadius: 14)).card().environment(\.flatButtons, true)
+            VStack(spacing: 0) { _VariadicView.Tree(DividedRows()) { content() } }.clipShape(.rect(cornerRadius: 14)).card().environment(\.flatButtons, true).settingsSpot(.section, title, radius: 14)
             if !footer.isEmpty { Text(footer).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(2).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14) }
         }
     }
@@ -62,7 +62,7 @@ struct SettingsRow<Trailing: View>: View {
                 if !detail.isEmpty { Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(2).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             trailing()
-        }.padding(.horizontal, 14).padding(.vertical, detail.isEmpty ? 0 : 10).frame(minHeight: 44)
+        }.padding(.horizontal, 14).padding(.vertical, detail.isEmpty ? 0 : 10).frame(minHeight: 44).settingsSpot(.row, title)
     }
 }
 extension SettingsRow where Trailing == EmptyView {
@@ -127,7 +127,7 @@ struct SettingsAction: View {
             .foregroundStyle(disabled ? Theme.faint : danger ? Theme.crit : Theme.accentInk)
             .padding(.horizontal, 14).padding(.vertical, detail.isEmpty ? 0 : 10).frame(minHeight: 44)
             .background(hover && !disabled ? Theme.hover : .clear).contentShape(.rect)
-        }.buttonStyle(.plain).disabled(disabled).onHover { hover = $0 }
+        }.buttonStyle(.plain).disabled(disabled).onHover { hover = $0 }.settingsSpot(.row, title)
     }
 }
 

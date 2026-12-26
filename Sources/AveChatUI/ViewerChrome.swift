@@ -25,6 +25,7 @@ struct MediaViewer: View {
                 PageArrow(icon: "chevron.right", title: "下一张", on: m.hasNext && m.landed) { stage.press(.forward, app) }
             }.padding(.bottom, ViewerMath.strip).opacity(m.shown ? 1 : 0)
             VStack { Spacer(minLength: 0); strip }.opacity(m.shown ? 1 : 0).allowsHitTesting(m.shown)
+            GeometryReader { g in film(g.size) }.opacity(m.shown ? 1 : 0).allowsHitTesting(m.shown)
             if let at = m.menu { menu(at) }
             ConfirmLayer()
         }
@@ -32,6 +33,8 @@ struct MediaViewer: View {
         .overlay(alignment: .bottom) { if let t = app.ui.toast { ToastView(text: t).padding(.bottom, ViewerMath.strip - 12) } }
         .animation(.easeOut(duration: 0.16), value: app.ui.toast)
         .ignoresSafeArea()
+        // 图上有字时才跟着鼠标算：什么时候收起来、什么时候再露出来
+        .onContinuousHover { if case let .active(p) = $0, !m.caption.isEmpty { m.clock.moved(CaptionClock.spot(p, picture: canvas.rest.rect, height: canvas.bounds.height)) } }
         // 开着的时候来了新图、有图被撤回：张数和左右能不能翻跟着变
         .onChange(of: app.store.conversations[m.item.from.chat]?.messages.count) { stage.recount() }
         .onChange(of: m.video.phase) { stage.videoReady() }
@@ -51,11 +54,26 @@ struct MediaViewer: View {
         }
     }
 
+    // ---- 正中的缩略图条、图上的字 ----
+    @ViewBuilder private func film(_ s: CGSize) -> some View {
+        let m = model, w = m.total > 1 ? FilmMath.width(s.width) : nil, up = Self.bottom + Self.cell + 14
+        ZStack(alignment: .bottom) {
+            Color.clear.allowsHitTesting(false)
+            if let w { ViewerFilm(model: m, width: w).padding(.bottom, Self.bottom + (Self.cell - FilmMath.height) / 2) }
+            if !m.caption.isEmpty, m.clock.shown {
+                CaptionBox(text: m.caption, clock: m.clock).frame(maxWidth: min(ViewerCaption.wide, s.width - Self.margin * 2)).padding(.bottom, up)
+                    .id(m.item.spot).transition(.opacity)
+            }
+        }.animation(.easeOut(duration: ViewerMath.fade), value: m.clock.shown)
+    }
+
     // ---- 底下那一排 ----
     private var strip: some View {
         let m = model
         return HStack(alignment: .center, spacing: 0) {
             SourceLabel(v: m.item, line: line, open: { ViewerActions.openSource(m.item, app) }, locate: ViewerAction.items(m.item).contains(.locate) ? { stage.choose(.locate) } : nil)
+                // 正中有缩略图条时，长名字让着它
+                .frame(maxWidth: m.total > 1 && FilmMath.width(canvas.bounds.width) != nil ? FilmMath.side - Self.margin - 12 : nil, alignment: .leading)
             Spacer(minLength: 24)
             HStack(spacing: 0) {
                 if !m.isVideo {

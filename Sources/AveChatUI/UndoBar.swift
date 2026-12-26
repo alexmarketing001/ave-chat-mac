@@ -85,12 +85,14 @@ struct UndoBar: View {
 }
 
 /// 还剩几秒：外面一圈匀速走完，中间的数换的时候从上面落下来
-private struct Countdown: View {
+struct Countdown: View {
     let until: Date
+    /// 一共数几秒：圆环从哪里开始走
+    var total = UndoCenter.stay
     @State private var left = 0
     var body: some View {
         ZStack {
-            CountRing(until: until)
+            CountRing(until: until, total: total)
             Text("\(max(1, left))").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(Theme.text2).id(left)
                 .transition(.asymmetric(insertion: Motion.appear(.offset(y: Motion.shift(-10))), removal: Motion.appear(.offset(y: Motion.shift(10)))))
         }
@@ -103,10 +105,10 @@ private struct Countdown: View {
 }
 /// 圆环走的是图层动画，不用一帧帧重画
 private struct CountRing: NSViewRepresentable {
-    let until: Date
+    let until: Date, total: Double
     final class V: NSView {
         private let ring = CAShapeLayer(), base = CAShapeLayer()
-        var until = Date()
+        var until = Date(), total = UndoCenter.stay
         override init(frame: NSRect) {
             super.init(frame: frame); wantsLayer = true
             for l in [base, ring] { l.fillColor = nil; l.lineWidth = 2; l.lineCap = .round; layer?.addSublayer(l) }
@@ -130,11 +132,11 @@ private struct CountRing: NSViewRepresentable {
             let left = max(0, until.timeIntervalSinceNow)
             CATransaction.begin(); CATransaction.setDisableActions(true); ring.strokeStart = 1; CATransaction.commit()
             let a = CABasicAnimation(keyPath: "strokeStart")
-            a.fromValue = 1 - left / UndoCenter.stay; a.toValue = 1; a.duration = left; a.timingFunction = CAMediaTimingFunction(name: .linear)
+            a.fromValue = 1 - left / total; a.toValue = 1; a.duration = left; a.timingFunction = CAMediaTimingFunction(name: .linear)
             ring.add(a, forKey: "count")
         }
         override func hitTest(_ p: NSPoint) -> NSView? { nil }
     }
-    func makeNSView(context: Context) -> V { let v = V(); v.until = until; return v }
+    func makeNSView(context: Context) -> V { let v = V(); v.until = until; v.total = total; return v }
     func updateNSView(_ v: V, context: Context) {}
 }

@@ -87,7 +87,7 @@ extension MessageTableDriver {
     // ---- 让位 ----
     struct Spot: Equatable { var y: CGFloat, height: CGFloat, alpha = 1.0 }
     /// 改之前：看得见的（上下各多一屏）每一行画在屏幕上哪、多高，和要删掉的那几行的样子
-    struct Shift { var spots: [String: Spot], known: Set<String>, gone: [(image: CGImage, frame: NSRect, alpha: Double)] }
+    struct Shift { var spots: [String: Spot], known: Set<String>, gone: [(id: String, image: CGImage, frame: NSRect, alpha: Double)] }
 
     /// 这次改动该不该动、现在各在哪。回 nil 时把正在走的也停掉，直接到位
     func shiftBefore(_ new: [Row], _ renamed: [String: String], leaving: Bool) -> Shift? {
@@ -114,14 +114,14 @@ extension MessageTableDriver {
             let y = r.minY - top + whole + (f?.shift(t) ?? 0), alpha = f?.opacity(t) ?? 1
             if now.contains(id) { out.spots[id] = Spot(y: y, height: rowGrows[id]?.height(t) ?? r.height, alpha: alpha); if ConversationLayout.gapHeight(rows[i]) == nil { left = true }; continue }
             // 要删掉的、看得见的：留个样子
-            if y < screen, y + r.height > 0, out.gone.count < 12, ConversationLayout.gapHeight(rows[i]) == nil, let img = picture(i) { out.gone.append((img, NSRect(x: 0, y: y, width: r.width, height: r.height), alpha)) }
+            if y < screen, y + r.height > 0, out.gone.count < 12, ConversationLayout.gapHeight(rows[i]) == nil, let img = picture(i) { out.gone.append((id, img, NSRect(x: 0, y: y, width: r.width, height: r.height), alpha)) }
         }
         // 前后没有一条是一样的：换了一整页，不动
         return left ? out : still()
     }
     private func seq(_ r: Row) -> Int? { switch r { case let .message(m, _, _, _, _): return m.seq; case let .tip(s, _, _), let .folded(s, _, _): return s; default: return nil } }
 
-    private func picture(_ i: Int) -> CGImage? {
+    func picture(_ i: Int) -> CGImage? {
         guard let v = table.view(atColumn: 0, row: i, makeIfNecessary: false), v.bounds.width > 0, v.bounds.height > 0, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
         v.cacheDisplay(in: v.bounds, to: r); return r.cgImage
     }
@@ -154,10 +154,13 @@ extension MessageTableDriver {
             // 已经排到屏幕外面、画面上还看得见的
             if y + r.height <= 0, y + dy + r.height > 0 { up = max(up, dy) } else if y >= screen, y + dy < screen { down = max(down, -dy) }
         }
+        next = sends.keep(next, d, RowMotion.settling)
         rowFlights = next; rowGrows = grows
         guard !next.isEmpty || !grows.isEmpty || !s.gone.isEmpty else { attachRows(); return }
         reveal(up, below: down, until: start + d)
-        for g in s.gone {
+        // 自己删的、撤回的碎成小点飘走；别的照旧淡掉
+        let dust = scatter(s.gone, top)
+        for g in s.gone where !dust.contains(g.id) {
             let v = GhostRow(g.image, frame: g.frame.offsetBy(dx: 0, dy: top))
             table.addSubview(v, positioned: .below, relativeTo: nil); ghosts.append(v)
             v.layer?.opacity = 0
@@ -165,6 +168,14 @@ extension MessageTableDriver {
             v.layer?.add(a, forKey: RowMotion.fadeKey)
         }
         attachRows()
+    }
+
+    /// 回哪几行已经碎掉了
+    private func scatter(_ gone: [(id: String, image: CGImage, frame: NSRect, alpha: Double)], _ top: CGFloat) -> Set<String> {
+        let ids = Dust.shared.take(faces.hooks.chat, gone.map { ($0.id, $0.frame.height) })
+        guard !ids.isEmpty, canGlide(), let kit = Dust.shared.kit,
+              let v = DustView(gone.filter { ids.contains($0.id) }.map { ($0.image, $0.frame.offsetBy(dx: 0, dy: top)) }, scale: table.window?.backingScaleFactor ?? 2, kit) else { return [] }
+        table.addSubview(v, positioned: .above, relativeTo: nil); v.start(); return ids
     }
 
     // ---- 滚过去 ----

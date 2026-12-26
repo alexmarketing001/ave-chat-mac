@@ -6,8 +6,13 @@ struct ChatListPane: View {
     @Environment(AppModel.self) private var app
     @State private var keys = ChatListKeys()
     @State private var motion = ListMotion()
+    @State private var grip = CarryGrip()
+    /// 列表刚从头像列展开，搜索框一出来就要把焦点给它
+    @State private var wants = false
     /// 点放大镜、点空白处也能让搜索框拿到焦点
     @State private var poke = 0
+    /// 只剩一列头像
+    @Environment(\.listSlim) private var slim
     private var state: ChatListState { .shared }
     /// 列表栏底部浮着的标签栏占的高度（AppShell 里：离底 12 + 自身 50）
     static let tabBarRoom: CGFloat = 66
@@ -19,11 +24,11 @@ struct ChatListPane: View {
         let chats = ChatListLogic.arrange(store.groups, folder: app.listFolder, x)
         let found = state.searching ? app.chatSearchResults(state.query) : nil
         // 点了搜索框就算进了搜索那一页，还没打字时里面是最近打开的、最近搜过的
-        let seeking = state.searching || state.focused
+        let seeking = state.seeking, kind = state.kind
         ZStack {
             if seeking {
                 // 进出的动画挂在外面这一层：打字时里面怎么换都不重播
-                ZStack { if let found { ChatListSearchResults(all: found, query: ChatListLogic.normalized(state.query)) } else { ChatListSearchHome() } }
+                ZStack { if kind != .chats { SearchKindResults(kind: kind, query: ChatListLogic.normalized(state.query)) } else if let found { ChatListSearchResults(all: found, query: ChatListLogic.normalized(state.query)) } else { ChatListSearchHome() } }
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.card).transition(.searchPage).zIndex(1)
             } else {
                 ZStack { if chats.isEmpty { empty } else { list(chats, x) } }.transition(.searchUnder)
@@ -33,21 +38,36 @@ struct ChatListPane: View {
         .animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : SearchPop.move), value: seeking)
         .floatingTop(Theme.card, scrolls: found.map { !$0.isEmpty } ?? (seeking || !chats.isEmpty), reach: 14, over: 0) {
             VStack(spacing: 0) {
-                ChatListHeader()
-                searchBar
-                if app.settings.foldersOnTop, !seeking { FolderTabs() }
-                if app.listFolder == "mentions", !seeking { mentionsNote }
+                if slim { SlimHead(search: reveal) } else {
+                    ChatListHeader()
+                    searchBar.onAppear { if wants { wants = false; DispatchQueue.main.async { poke += 1 } } }
+                    if seeking { SearchKindTabs() }
+                    if app.settings.foldersOnTop, !seeking { FolderTabs() }
+                    if app.listFolder == "mentions", !seeking { mentionsNote }
+                }
             }
         }
         .onAppear {
             state.adopt(store); keys.start(app); ChatListSeed.run(app)
             // 人在通讯录 / 设置页时按了 ⌘K：这一页是刚建出来的，没赶上那一下，这里补上
-            if app.ui.searchTick != state.seenSearchTick { state.seenSearchTick = app.ui.searchTick; poke += 1 }
+            if app.ui.searchTick != state.seenSearchTick { state.seenSearchTick = app.ui.searchTick; if slim { reveal() } else { poke += 1 } }
+            // 整页重建（锁上又打开、换主色）时没在搜：展开的样子不留着
+            else if !seeking { app.ui.frame.fold() }
         }
         .onDisappear { keys.stop(); state.focused = false }
-        .onChange(of: app.ui.searchTick) { _, t in state.seenSearchTick = t }
+        .onChange(of: app.ui.searchTick) { _, t in state.seenSearchTick = t; if slim { reveal() } }
+        // 搜完了：展开的列表收回成一列头像
+        .onChange(of: seeking) { _, on in if !on { app.ui.frame.fold() } }
+        // 反过来，列表先收了（点了外面）：搜索也算完了
+        .onChange(of: app.ui.frame.slim) { _, on in if on { wants = false; state.clear(); state.focused = false; state.blurTick += 1 } }
         // 从别处打开会话（搜索结果、通讯录、转发后跳转）也要把手动标的「未读」去掉
         .onChange(of: store.selected) { _, id in if let id, app.local.data.unreadMarks.contains(id) { app.local.data.unreadMarks.remove(id) } }
+    }
+
+    /// 只剩一列头像时要搜索：列表先展开，搜索框出来以后再把焦点给它
+    private func reveal() {
+        withAnimation(ListFrame.snap) { app.ui.frame.peek = true }
+        wants = true
     }
 
     /// 「@我」只认得出一部分：常驻写明，不只在空的时候说
@@ -62,12 +82,12 @@ struct ChatListPane: View {
         return HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(typing ? Theme.accent : Theme.muted)
             ChatListSearchField(text: $state.query, placeholder: "搜索（⌘K）", focusTick: app.ui.searchTick + poke, blurTick: state.blurTick,
-                                onMove: { d in if state.searching { state.move(d, count: app.chatSearchShown(state.query).items.count) } },
-                                onSubmit: { guard state.searching else { return }; let l = app.chatSearchShown(state.query).items; if l.indices.contains(state.cursor) { app.activate(l[state.cursor]) } },
+                                onMove: { d in if state.searching, state.kind == .chats { state.move(d, count: app.chatSearchShown(state.query).items.count) } },
+                                onSubmit: { guard state.searching, state.kind == .chats else { return }; let l = app.chatSearchShown(state.query).items; if l.indices.contains(state.cursor) { app.activate(l[state.cursor]) } },
                                 onEscape: { state.clear(); state.blurTick += 1 },
                                 onFocus: { state.focused = $0 }, onField: { state.field = $0 })
                 .frame(height: 20)
-            if state.searching { Button { state.clear() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("清空").accessibilityLabel("清空搜索") }
+            if state.searching { Button { state.query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("清空").accessibilityLabel("清空搜索") }
         }
         .padding(.horizontal, 12).frame(height: 32)
         // 有焦点时外面一圈主色。用两层实心胶囊叠出来，不用描边：描边在胶囊两头会多画出一小根竖线
@@ -81,24 +101,31 @@ struct ChatListPane: View {
         let store = app.store, selected = store.selected, drafts = store.listDrafts, folder = app.listFolder
         let tags = app.settings.folderTags ? ChatListLogic.tags(x.data.folders) : [:]
         let ids = chats.map(\.id), pins = Array(ids.prefix { x.data.pinnedChats.contains($0) }), high = ChatListRow.height(app.settings.compactList)
+        // 归档了的都收在「全部」最上面那一行里
+        let kept = folder == "all" && !x.data.archivedChats.isEmpty ? ArchiveRow.chats(store.groups, x.data) : []
         // 换了先后、多了少了才有动画；刚出来、换了分组、一下子变太多都直接到位（见 ListMotion）
         let plan = motion.next(ids, folder: folder)
         // 滚动、记位置全用 SwiftUI 自己的接口：从外面去改系统滚动区的位置，在现在的系统上不生效
         return ScrollViewReader { proxy in
             ScrollView {
+                if !kept.isEmpty { ArchiveRow(chats: kept, unread: kept.count { x.isUnread($0.id) }).padding(.horizontal, 6) }
                 LazyVStack(spacing: 0) {
                     ForEach(Array(chats.enumerated()), id: \.element.id) { i, g in
                         // 选中的那一行是实底：它自己和它上面那一行不画分隔线
                         let c = store.conversations[g.id]
                         ChatListRow(group: g, unread: x.unread[g.id] ?? 0, mention: x.mentions.contains(g.id), on: g.id == selected, draft: g.id == selected ? "" : (drafts[g.id] ?? ""),
                                     divider: i < chats.count - 1 && g.id != selected && chats[i + 1].id != selected, above: i > 0 && g.id != selected && chats[i - 1].id != selected, tags: tags[g.id] ?? [],
-                                    tail: ChatListLogic.tail(g, messages: c?.messages ?? [], outgoing: c?.outgoing ?? [], me: store.me))
-                            .modifier(DragSort(drag: .pins, id: g.id, index: i, count: pins.count, row: high) { to in motion.dropped = true; app.local.data.pinnedChats = ChatListLogic.placePin(g.id, at: to, shown: pins, app.local.data.pinnedChats) })
+                                    tail: ChatListLogic.tail(g, messages: c?.newest ?? [], outgoing: c?.outgoing ?? [], me: store.me))
+                            .modifier(DragSort(drag: .pins, id: g.id, index: i, count: pins.count, row: high, slides: true) { to in motion.dropped = true; app.local.data.pinnedChats = ChatListLogic.placePin(g.id, at: to, shown: pins, app.local.data.pinnedChats) })
                             .transition(plan == nil ? .identity : ListMotion.row).id(g.id)
                     }
                 }
                 .animation(plan, value: ids)
                 .modifier(ChatRowDrop(ids: ids, row: high))
+                .background(alignment: .top) { RevealUnder(ids: ids, row: high) }
+                .overlay(alignment: .top) { CarryFade(ids: ids, row: high) }
+                .background { RevealListener(ids: ids, row: high, on: !slim, app: app, grip: grip) }
+                .modifier(CarryRows(ids: ids, row: high, pins: pins.count, app: app, grip: grip))
                 .padding(.horizontal, 6).padding(.bottom, 4)
                 .background { ListScrollGrip() }
                 // macOS 14：量出滚到哪了，记在页面外面；再在上次滚到的位置放一个看不见的记号，换页回来滚到它，就回到原处（见下面的 onAppear）。15 起用 ScrollMark
@@ -107,7 +134,7 @@ struct ChatListPane: View {
             }
             .coordinateSpace(name: "chatlist").modifier(ScrollMark(start: state.start(folder, app.store)) { state.offset = $0 })
             // 底下浮着标签栏：这一截算成安全区，内容照样从它后面滚过去，但滚到某一行时不会让那一行停在它后面
-            .safeAreaPadding(.bottom, Self.tabBarRoom)
+            .safeAreaPadding(.bottom, slim ? TabBar.slimRoom : Self.tabBarRoom)
             .scrollIndicators(.never)
             // 换了分组：整个滚动区换一个新的，从头看起（内容刚换的那一下让它滚回顶上不可靠，会停在原来的位置）
             .id(folder)
@@ -137,11 +164,11 @@ struct ChatListPane: View {
                 else { EmptyNote(icon: "bubble.left.and.bubble.right", title: "还没有会话", detail: "你的 App 账号加入群以后，会显示在这里") }
             case _ where app.local.data.folders.contains { $0.id == folder && $0.kind == .unread }: EmptyNote(icon: "checkmark.circle", title: "没有未读的会话")
             default:
-                VStack(spacing: 4) {
+                if slim { EmptyNote(icon: "folder", title: "这个分组里还没有会话") } else { VStack(spacing: 4) {
                     EmptyNote(icon: "folder", title: "这个分组里还没有会话", detail: "在会话上点右键「加到分组」，或者点下面的按钮").frame(maxHeight: 150)
                     Button("编辑分组") { app.ui.openFolders(folder) }.controlSize(.small)
                     Spacer()
-                }.padding(.top, 60)
+                }.padding(.top, 60) }
             }
         }.padding(.bottom, 60)
     }
@@ -179,6 +206,8 @@ struct ChatListRow: View {
     /// 发送状态、预览里的小图，见 RowTail
     var tail = RowTail()
     @State private var hover = false
+    /// 只剩一列头像
+    @Environment(\.listSlim) private var slim
     static func height(_ compact: Bool) -> CGFloat { compact ? 60 : 76 }
 
     var body: some View {
@@ -188,8 +217,8 @@ struct ChatListRow: View {
         // 正在看的会话不显示草稿：字就在右边的输入框里，列表跟着每个字跳没有意义
         let draft = on ? "" : draft.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
         let size: CGFloat = compact ? 42 : 48
-        Button { app.openFromList(id) } label: {
-            HStack(spacing: 11) {
+        Button { if !ChatCarry.shared.swallowsClick { app.openFromList(id) } } label: {
+            if slim { SlimFace(group: group, unread: unread, mention: mention, marked: marked, muted: muted, bad: tail.mark == .bang, on: on, compact: compact) } else { HStack(spacing: 11) {
                 Avatar(name: group.name, key: id, path: store.mediaPath(group.avatarURL), size: size)
                 VStack(alignment: .leading, spacing: compact ? 2 : 3) {
                     HStack(spacing: 5) {
@@ -218,11 +247,20 @@ struct ChatListRow: View {
             }
             .padding(.horizontal, 10).frame(height: Self.height(compact))
             .overlay(alignment: .bottom) { if divider { line(Theme.line, size).opacity(hover ? 0 : 1) } }
-            // 上面那条线画在上一行里：鼠标在这一行时用底色盖住它
-            .overlay(alignment: .top) { if above, hover { line(Theme.card, size).offset(y: -1) } }
-            .contentShape(.rect)
+            .contentShape(.rect) }
         }
-        .buttonStyle(ChatRowStyle(on: on, hover: hover)).onHover { hover = $0 }
+        .buttonStyle(ChatRowStyle(on: on, hover: hover, slim: slim)).onHover { hover = $0 }
+        // 鼠标在这一行时才有的两样，合成一层：每行多垫一层，滚动时每出来一行都要多建一次
+        .overlay {
+            if hover, !on {
+                ZStack(alignment: slim ? .center : .leading) {
+                    // 上面那条线画在上一行里：用底色盖住它
+                    if above, !slim { line(Theme.card, size).offset(y: -1).frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false) }
+                    // 正开着的这个不用预览
+                    PeekEye(id: id).offset(x: slim ? 20 : 10 + size - 19, y: slim ? 18 : size / 2 - 10)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: slim ? .center : .leading)
+            }
+        }
         .contextMenu { menu(muted: muted, pinned: pinned, marked: marked) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(group.name)\(unread > 0 ? "，\(unread) 条未读" : "")\(mention ? "，有人 @你" : "")")
@@ -267,8 +305,8 @@ struct ChatListRow: View {
 
     /// 右键菜单。不拆成单独的 View：系统菜单里拿不到环境里的 app
     @ViewBuilder private func menu(muted: Bool, pinned: Bool, marked: Bool) -> some View {
-        let id = group.id, local = app.local, store = app.store
-        Button { local.togglePin(id); app.localOnly(pinned ? "取消置顶" : "置顶") } label: { Label(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") }
+        let id = group.id, local = app.local
+        Button { ListActions.pin(id, app) } label: { Label(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") }
         if muted {
             Button { local.toggleMute(id); app.localOnly("取消免打扰") } label: { Label("取消免打扰", systemImage: "speaker.wave.2") }
             if let end = local.muteEnd(id) { Text(MuteFor.label(end)) }
@@ -278,16 +316,11 @@ struct ChatListRow: View {
             } label: { Label("免打扰", systemImage: "speaker.slash") }
         }
         if unread > 0 || marked || mention {
-            Button {
-                local.data.unreadMarks.remove(id); store.clearMentions(id)
-                if unread > 0 {
-                    Task { await store.markRead(id) }
-                    if !store.canMarkRead { app.toast("已在这台电脑上标为已读（没开「同步已读」，App 里的未读数不变）") }
-                }
-            } label: { Label("标为已读", systemImage: "checkmark.message") }
+            Button { ListActions.read(id, app) } label: { Label("标为已读", systemImage: "checkmark.message") }
         } else {
-            Button { local.data.unreadMarks.insert(id); app.localOnly("标为未读") } label: { Label("标为未读", systemImage: "message.badge") }
+            Button { ListActions.unread(id, app) } label: { Label("标为未读", systemImage: "message.badge") }
         }
+        if !on { Button { ChatPeek.shared.open(id, app, from: RevealListener.V.middle(of: id)) } label: { Label("预览", systemImage: "eye") } }
         let archived = local.isArchived(id)
         Button { ListActions.archive(id, app) } label: { Label(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox") }
         // 正看着一个手选的分组：直接从它里面拿掉，不用去子菜单里找

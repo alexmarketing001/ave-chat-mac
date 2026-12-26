@@ -172,20 +172,20 @@ import ChatCore
         app.ui.composerHeight = tall + 34   // 平时由聊天区量好写进来：框自己上下各 8，外面上 6 下 12
         let old = s.text; old.setSelectedRange(NSRange(location: 3, length: 0)); s.window.makeFirstResponder(nil); await s.settle()
         s.window.appearance = NSAppearance(named: .darkAqua); await s.settle()
-        if GlassLook.native { #expect(s.text !== old, "确实重建了") }
+        #expect(s.text === old, "只换后面的玻璃，输入框还是那一个：撤销记录不丢")
         #expect(s.box == tall && s.text.string == lines(8) && app.store.drafts[id] == lines(8))
         #expect(s.text.selectedRange() == NSRange(location: 3, length: 0), "光标留在原处")
         #expect(s.window.firstResponder !== s.text, "原来没焦点就不去抢")
-        // 重建以后照样能写，写在光标那里
+        // 换过以后照样能写，写在光标那里
         s.type("好"); await s.settle()
         var want = lines(8); want.insert("好", at: want.index(want.startIndex, offsetBy: 3)); #expect(app.store.drafts[id] == want)
         // 选着一段、焦点在框里时切换：选中的那段和焦点都还在
         s.window.makeFirstResponder(s.text); s.text.setSelectedRange(NSRange(location: 2, length: 4)); let mid = s.text
         s.window.appearance = NSAppearance(named: .aqua); await s.settle()
-        if GlassLook.native { #expect(s.text !== mid) }
-        #expect(s.text.selectedRange() == NSRange(location: 2, length: 4)); #expect(s.window.firstResponder === s.text, "原来有焦点，重建后还给它")
+        #expect(s.text === mid)
+        #expect(s.text.selectedRange() == NSRange(location: 2, length: 4)); #expect(s.window.firstResponder === s.text, "焦点还在它这里")
     }
-    @Test func 拼字拼到一半切换深浅色_拼完再换玻璃() async {
+    @Test func 拼字拼到一半切换深浅色_不打断() async {
         let app = await ready(), s = Stage(app), id = app.store.selected!; s.window.appearance = NSAppearance(named: .aqua); s.write(lines(8)); await s.settle()
         app.ui.composerHeight = s.box + 34
         let old = s.text; s.window.makeFirstResponder(old); old.setSelectedRange(NSRange(location: 3, length: 0))
@@ -195,7 +195,7 @@ import ChatCore
         s.type("好"); await s.settle()
         var want = lines(8); want.insert("好", at: want.index(want.startIndex, offsetBy: 3))
         #expect(s.text.string == want && app.store.drafts[id] == want)
-        if GlassLook.native { #expect(s.text !== old, "拼完补上那次重建") }
+        #expect(s.text === old)
         #expect(s.text.selectedRange() == NSRange(location: 4, length: 0) && s.window.firstResponder === s.text)
     }
     @Test func 点一条长话术_框一下到位_不跟着面板慢慢长() async {

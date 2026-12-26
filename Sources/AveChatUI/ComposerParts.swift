@@ -89,11 +89,13 @@ struct AttachKey: View, Equatable {
 
 /// 什么都没写时框外右边的语音键。写了字它并进框里（框变宽，正好盖到它原来的位置），发送键在框里长出来
 struct MicKey: View, Equatable {
+    /// 正在听
+    var on = false
     let act: () -> Void
-    nonisolated static func == (a: Self, b: Self) -> Bool { true }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.on == b.on }
     var body: some View {
-        let tip = "语音输入（演示）"
-        Button(action: act) { Image(systemName: "mic.fill").font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.text2).frame(width: ComposerBar.side, height: ComposerBar.side).contentShape(.circle) }
+        let tip = on ? "不听了" : "语音输入：说的话写进输入框，只在这台电脑上识别"
+        Button(action: act) { Image(systemName: "mic.fill").font(.system(size: 17, weight: .medium)).foregroundStyle(on ? PushButton.red : Theme.text2).frame(width: ComposerBar.side, height: ComposerBar.side).contentShape(.circle) }
             .buttonStyle(.plain).glass(Circle(), press: true).help(tip).accessibilityLabel(tip)
     }
 }
@@ -102,7 +104,9 @@ struct MicKey: View, Equatable {
 struct SendKey: View, Equatable {
     /// on：有东西可发；ready：能发（字数没超）
     let on: Bool, ready: Bool, tip: String, act: () -> Void
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.on == b.on && a.ready == b.ready && a.tip == b.tip }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.on == b.on && a.ready == b.ready && a.tip == b.tip && a.over == b.over }
+    /// 字数超了：看着是灰的，但还能点，点了说一句为什么发不了
+    var over = false
     static let size = CGSize(width: 40, height: 32), inset: CGFloat = 4
     /// 有字时框比没字时宽多少：框外那个键加上它和框之间的缝
     static let gain = ComposerBar.side + ComposerBar.gap
@@ -112,7 +116,7 @@ struct SendKey: View, Equatable {
             Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(ready ? .white : Theme.faint)
                 .frame(width: Self.size.width, height: Self.size.height).background(ready ? Theme.accentSolid : Theme.onGlassChosen, in: .capsule).contentShape(.capsule)
         }
-        .buttonStyle(.press(0.92)).disabled(!ready)
+        .buttonStyle(.press(0.92)).disabled(!ready && !over)
         .animation(Motion.row, value: ready)
         .animation(on ? Motion.press : .easeOut(duration: 0.2)) { $0.scaleEffect(on ? 1 : Motion.scale(0.1)) }
         .animation(.easeOut(duration: 0.15)) { $0.blur(radius: on || still ? 0 : 6) }

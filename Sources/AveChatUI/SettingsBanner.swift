@@ -29,9 +29,10 @@ struct BannerItem: Identifiable, Equatable {
     /// 群列表变了就来看一眼。第一次（刚登录、刚换数据源）只记下各群最新到哪儿，不提示
     /// store：测试里换成自己的一份
     func check(_ app: AppModel, _ other: ChatStore? = nil) {
+        guard !app.lock.locked else { return }
         let store = other ?? app.store, now = snaps(store)
         // 发送成功的那一声。换了数据源就是另一个 store，跟着重新挂
-        if store.onSent == nil { store.onSent = { [weak app] in if let app { NotifyBell.shared.sent(app) } } }
+        if store.onSent == nil { store.onSent = { [weak app] in if let app, !app.lock.locked { NotifyBell.shared.sent(app) } } }
         defer { seen = Dictionary(now.map { ($0.id, $0.lastSeq) }) { a, b in max(a, b) } }
         guard watching == ObjectIdentifier(store) else { watching = ObjectIdentifier(store); current = nil; return }
         guard store.phase == .ready else { return }
@@ -51,6 +52,8 @@ struct BannerItem: Identifiable, Equatable {
     /// 关了「显示消息内容」：只说来了消息，谁说的、说了什么都不露
     private func words(_ p: (who: String, what: String), _ app: AppModel) -> (who: String, what: String) { NotifySettings.showsText(app.settings) ? p : ("", "来了新消息") }
     private func show(_ item: BannerItem) { tick += 1; var i = item; i.id = tick; hovering = false; current = i }
+    /// 收起来，并从下一次看到的群列表重新记起：锁着时来的消息，打开以后不补弹
+    func forget() { current = nil; hovering = false; watching = nil }
     func dismiss() { current = nil; hovering = false }
     func dismiss(ifStill id: Int) { if current?.id == id, !hovering { current = nil } }
 }

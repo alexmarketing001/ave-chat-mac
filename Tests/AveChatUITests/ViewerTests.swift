@@ -56,7 +56,7 @@ private func near(_ a: CGFloat, _ b: CGFloat, _ e: CGFloat = 0.01) -> Bool { abs
     }
     @Test func 菜单里有哪些项() {
         let pic = Viewing(thumb: nil, full: "/m?u=a", title: "示例", from: ViewSource(chat: "c", seq: 7))
-        #expect(ViewerAction.items(pic) == [.locate, .copy, .save, .saveAs, .hide])
+        #expect(ViewerAction.items(pic) == [.locate, .forward, .copy, .save, .saveAs, .hide])
         #expect(ViewerAction.items(Viewing(thumb: nil, full: "/m?u=a&t=video", title: "示例", from: ViewSource(chat: "c", seq: 7))) == [.locate, .save, .saveAs, .hide], "视频没有复制图片")
         #expect(ViewerAction.items(FacePeek.viewing("/m?u=a", ViewSource(uid: "u", name: "示例"))) == [.copy, .save, .saveAs], "头像不在哪条消息里")
         #expect(ViewerAction.items(Viewing(thumb: nil, full: "/m?u=a", title: "示例")) == [.copy, .save, .saveAs], "合并转发里的图也是")

@@ -41,15 +41,17 @@ struct DragSort: ViewModifier {
     var hold = false
     /// 拿起来时垫的底
     var plate = true
+    /// 会话列表：这一行还能左右滑开（见 RowReveal）。两种挪动合在一层里，每行少建一层
+    var slides = false
     let place: (Int) -> Void
     @GestureState private var pressing = false
     func body(content: Content) -> some View {
         let able = count > 1 && index < count
-        let h = able ? drag.held : nil, mine = h?.id == id
+        let h = able ? drag.held : nil, mine = h?.id == id, x = slides && RowReveal.shared.id == id ? RowReveal.shared.x : 0
         content
             .background { if mine, plate { RoundedRectangle(cornerRadius: 12).fill(Theme.card).shadow(color: .black.opacity(0.22), radius: 9, y: 3) } }
             .scaleEffect(mine && hold ? Motion.scale(1.03) : 1)
-            .offset(y: h.map { RowDrag.shift(index, $0) } ?? 0)
+            .offset(x: x, y: h.map { RowDrag.shift(index, $0) } ?? 0)
             // 手里那一行紧跟鼠标，不带动画；别的行让位时才带
             .animation(mine ? nil : RowDrag.spring, value: h?.to)
             .zIndex(mine ? 1 : 0)
@@ -66,7 +68,8 @@ struct DragSort: ViewModifier {
             : AnyGesture(pull.map(\.translation.height))
         return way.updating($pressing) { _, s, _ in s = true }
             .onChanged { dy in
-                guard !dy.isNaN else { return }
+                // 已经拖到列表外面、要放进分组了：不再换先后
+                guard !dy.isNaN, !ChatCarry.shared.busy else { return }
                 if drag.held?.id == id { drag.move(id, index, count, row, dy: dy) } else { withAnimation(RowDrag.spring) { drag.move(id, index, count, row, dy: dy) } }
             }
             .onEnded { _ in

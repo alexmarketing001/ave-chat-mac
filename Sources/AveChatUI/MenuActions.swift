@@ -49,6 +49,7 @@ import ChatCore
     /// 在消息列表的某一行上按了右键：整行交过来，哪种行弹什么都在这里分。point：窗口里的位置，左上角为原点。
     /// end：这一行旁边画着头像（同一个人连着说的最后一条）
     static func open(_ row: Row, _ point: CGPoint, _ chat: String, _ app: AppModel, end: Bool = false) {
+        Dust.shared.warm()
         switch row {
         case let .message(m, mine, _, _, _):
             var t = MenuTarget(chat: chat, message: m, mine: mine, point: point)
@@ -89,7 +90,7 @@ import ChatCore
                 MenuCenter.shared.pinIndex[chat] = shownPins(chat, app).firstIndex(of: m.seq)
                 app.localOnly("置顶消息")
             }
-        case .forward: app.ui.sheet = .forward(chat: chat, seqs: [m.seq])
+        case .forward: forward(chat, m.seq, app)
         case .select: pick(m.seq, chat, app); if app.ui.selection.isEmpty { app.ui.stopSelecting() }
         case .saveMedia: if let p = MenuBuilder.media(m, at: t.piece) { saveMedia([p], app) }
         case .save:
@@ -98,7 +99,8 @@ import ChatCore
             if was { app.toast("已取消收藏") } else { app.localOnly("收藏") }
         case .reactions: app.ui.sheet = .reactions(chat: chat, seq: m.seq)
         case .profile: app.ui.profile = m.senderID
-        case .recall: Task { if await app.store.recall(m, in: chat) { app.toast("已撤回") } }
+        case .recall: Task { Dust.shared.expect(chat, [m.seq]); if await app.store.recall(m, in: chat) { app.toast("已撤回") } else { Dust.shared.forget(chat, [m.seq]) } }
+        case .reedit: Reedit.ask(m, in: chat, app)
         case .hideLocal: hide(chat, [m.seq], app)
         case .report: app.demoOnly("举报")
         case .person: app.ui.profile = m.senderID
@@ -106,6 +108,7 @@ import ChatCore
             // 就在这个群里 @，不换会话；填的是昵称不是备注：群里别人看到的是昵称
             guard canWrite(app) else { return }
             PersonActions.fillMention(m.senderID, nick: nick(m, app), in: chat, store: app.store); app.ui.focusTick += 1
+        case .onlyThem: app.ui.chatSearch = app.ui.chatSearch ?? ""; app.ui.chatSearchFrom = m.senderID
         case .copyName: app.copy(nick(m, app)); app.toast("昵称已复制")
         case .copyID: PersonActions.copyID(m.senderID, app)
         case .resend: if case let .outgoing(o) = t.kind { Task { await app.store.retry(o.id) } }
@@ -224,6 +227,7 @@ import ChatCore
     static func hide(_ chat: String, _ seqs: [Int], _ app: AppModel) {
         let fresh = seqs.filter { !app.local.isHidden(chat, $0) }
         guard !fresh.isEmpty else { return }
+        Dust.shared.expect(chat, fresh)
         app.local.hide(chat, fresh)
         MenuCenter.shared.noteHidden(chat, fresh)
     }
@@ -256,6 +260,7 @@ import ChatCore
     /// 删掉选中的：第一次只是问，几秒内再来一次才真的删
     static func askHide(_ chat: String, _ app: AppModel) {
         guard !chosen(chat, app).isEmpty else { return }
+        Dust.shared.warm()
         if MenuCenter.shared.confirming { MenuCenter.shared.confirming = false; hideSelection(chat, app) } else { MenuCenter.shared.confirming = true }
     }
     /// 选中的、现在还在手里的消息（撤回了的、本机删了的不算）
@@ -281,6 +286,7 @@ import ChatCore
         guard !seqs.isEmpty else { return }
         hide(chat, seqs, app); app.ui.stopSelecting()
     }
+    static func forward(_ chat: String, _ seq: Int, _ app: AppModel) { app.ui.sheet = .forward(chat: chat, seqs: [seq]) }
     static func forwardSelection(_ chat: String, _ app: AppModel) {
         let seqs = chosen(chat, app).map(\.seq)
         guard !seqs.isEmpty else { app.toast("还没有选中消息"); return }

@@ -19,11 +19,15 @@ struct ConversationHeader: View {
                     if moreOpen { ConversationMoreMenu(group: group) { moreOpen = false }.fixedSize().glassID("menu", in: space).padding(.top, Self.height + 6).transition(ConversationLayout.grow(.topTrailing)) }
                 }
         }
+        .overlay(alignment: .topLeading) { if app.ui.frame.single { BackBadge() } }
         // 菜单开着时切换深浅色，这一组玻璃不会跟着换（见 glassFollowsLook）：收起菜单就好了
         .onChange(of: scheme) { if GlassLook.native { moreOpen = false } }
     }
     private var bar: some View {
-        HStack(spacing: 8) {
+        // 单栏：左上角是红黄绿，再是回列表的按钮
+        let single = app.ui.frame.single
+        return HStack(spacing: 8) {
+            if single { BackToList().glassID("back", in: space) }
             Button { app.ui.openInfo(group.id) } label: {
                 HStack(spacing: 10) {
                     Avatar(name: group.name, key: group.id, path: app.store.mediaPath(group.avatarURL), size: 36)
@@ -33,11 +37,11 @@ struct ConversationHeader: View {
                             if app.local.isMuted(group.id) { Image(systemName: "bell.slash.fill").font(.system(size: 10)).foregroundStyle(Theme.faint).help("已免打扰（仅本机）") }
                             if app.local.isPinned(group.id) { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.faint).help("已置顶（仅本机）") }
                         }
-                        Text(Self.subtitle(group)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.onGlassMuted).lineLimit(1)
+                        Text(Self.subtitle(group) + (single && app.demo ? " · 演示数据" : "")).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.onGlassMuted).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     // 写「演示数据」不写「演示」：「演示」专指没有接口的功能（私聊副标题里那个），这里说的是数据来源，和设置里的说法一样
-                    if app.demo { Tag(text: "演示数据", tone: Theme.warn, fill: Theme.warnSoft).fixedSize().help("现在看到的是演示数据，不是真的群") }
+                    if app.demo, !single { Tag(text: "演示数据", tone: Theme.warn, fill: Theme.warnSoft).fixedSize().help("现在看到的是演示数据，不是真的群") }
                 }
                 .padding(.leading, 6).padding(.trailing, 16).frame(height: Self.height).contentShape(.capsule)
             }
@@ -47,7 +51,7 @@ struct ConversationHeader: View {
                 IconButton(icon: "magnifyingglass", help: "在这个会话里搜索", size: 38, active: app.ui.chatSearch != nil) { app.ui.chatSearch = app.ui.chatSearch == nil ? "" : nil }
                 IconButton(icon: "ellipsis", help: "更多", size: 38, active: moreOpen) { moreOpen.toggle() }
             }.padding(.horizontal, 5).frame(height: Self.height).glass(Capsule()).glassID("tools", in: space)
-        }
+        }.padding(.leading, single ? AppShell.lights : 0)
     }
 
     /// 人数取不到（0）时写「—」，不编数字
@@ -66,6 +70,7 @@ struct ConversationMoreMenu: View {
         let hidden = local.data.hiddenMessages[id]?.count ?? 0
         VStack(alignment: .leading, spacing: 0) {
             PanelRow(icon: "magnifyingglass", title: "在这个会话里搜索") { close(); app.ui.chatSearch = app.ui.chatSearch ?? "" }
+            PanelRow(icon: "calendar", title: "跳到某一天") { close(); RowPanelState.shared.open(.calendar(chat: id)) }
             PanelRow(icon: "info.circle", title: group.isDirect ? "查看资料" : "查看群资料") { close(); app.ui.openInfo(group.id) }
             PanelRow(icon: "checkmark.circle", title: "多选消息") { close(); app.ui.selecting = true }
             PanelDivider()

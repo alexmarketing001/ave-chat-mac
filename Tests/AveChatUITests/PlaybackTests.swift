@@ -66,7 +66,8 @@ import Testing
         let app = await ready(), w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 80), styleMask: [.borderless], backing: .buffered, defer: false); w.isReleasedWhenClosed = false
         w.contentView = NSHostingView(rootView: ToastHost().environment(app)); w.alphaValue = 0; w.orderFrontRegardless(); defer { w.orderOut(nil) }
         let from = Date(); app.toast("已存到「下载」：a.png", button: "在访达中显示") {}
-        try await Task.sleep(for: .seconds(3.5)); #expect(app.ui.toast != nil)
+        // 主线程忙时这一觉可能睡过四秒，那时已经收了是对的；没过四秒就必须还在
+        try await Task.sleep(for: .seconds(3.5)); #expect(app.ui.toast != nil || Date().timeIntervalSince(from) >= 4)
         try await until { app.ui.toast == nil }; #expect(Date().timeIntervalSince(from) > 3.9)
     }
     private struct ToastHost: View { @Environment(AppModel.self) private var app; var body: some View { ZStack { if let t = app.ui.toast { ToastView(text: t) } }.frame(width: 500, height: 80) } }
@@ -115,8 +116,9 @@ import Testing
         s.skip(15); try await until { now() > 15 }; s.skip(-4.5); try await until { now() < 12 }
         let at = now(), file = s.file
         s.close(); #expect(PlayMemory.spots[path] == at && s.file == nil && !FileManager.default.fileExists(atPath: file!.path))
-        s.open(path: path, api: app.store.api, muted: true); #expect(s.player.defaultRate == 1.25)
-        try await until(30) { s.phase == .ready && now() > 10 }; #expect(now() < 14, "接着上次的地方")
+        let again = Date(); s.open(path: path, api: app.store.api, muted: true); #expect(s.player.defaultRate == 1.25)
+        // 打开就接着放：主线程忙时看到它已经晚了，这段时间里放过去的要算上
+        try await until(30) { s.phase == .ready && now() > 10 }; let at2 = now(); #expect(at2 > at - 0.5 && at2 < at + Date().timeIntervalSince(again) * 1.25 + 0.5, "接着上次的地方")
         // 开了画中画：播放器和文件交出去，这边关掉碰不到它们
         s.player.pause(); let p = s.player, got = s.release(); #expect(got.player === p && s.player !== p && s.phase == .loading)
         s.close(); #expect(p.currentItem != nil && FileManager.default.fileExists(atPath: got.file!.path)); p.replaceCurrentItem(with: nil); MediaFile.remove(got.file)

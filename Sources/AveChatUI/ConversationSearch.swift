@@ -5,12 +5,14 @@ import ChatCore
 /// 群内搜索：只在手里已经取到的消息里找（接口没有搜索）
 enum ChatSearch {
     /// 命中的消息序号，新的在前。不分大小写、全角半角；撤回的、系统提示、skip 说不要的（本机删掉的）不算
-    static func hits(_ messages: [ChatMessage], keyword: String, skip: (Int) -> Bool = { _ in false }) -> [Int] {
+    static func hits(_ messages: [ChatMessage], keyword: String, from: String? = nil, skip: (Int) -> Bool = { _ in false }) -> [Int] {
         let k = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !k.isEmpty else { return [] }
+        // 只看一个人时不写字也行：TA 说的全算
+        guard !k.isEmpty || from != nil else { return [] }
         return messages.reversed().compactMap { m in
-            guard !m.recalled, !m.hidden, !m.isTip, !skip(m.seq) else { return nil }
+            guard from == nil || m.senderID == from, !m.recalled, !m.hidden, !m.isTip, !skip(m.seq) else { return nil }
             // 文字消息找正文；图片、文件、卡片这些找它的摘要（文件名、卡片标题在里面）
+            if k.isEmpty { return m.seq }
             let body = m.plainText.isEmpty ? m.summary : m.plainText
             return body.range(of: k, options: loose) != nil ? m.seq : nil
         }
@@ -47,15 +49,16 @@ struct ConversationSearchBar: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        let key = app.ui.chatSearch ?? ""
+        let key = app.ui.chatSearch ?? "", from = app.ui.chatSearchFrom
         let conv = app.store.conversations[chat]
-        let hits = ChatSearch.hits(conv?.messages ?? [], keyword: key) { app.local.isHidden(chat, $0) }
+        let hits = ChatSearch.hits(conv?.messages ?? [], keyword: key, from: from) { app.local.isHidden(chat, $0) }
         let at = current.flatMap { hits.firstIndex(of: $0) }
-        let blank = key.trimmingCharacters(in: .whitespaces).isEmpty, loading = conv?.loadingOlder == true
+        let blank = key.trimmingCharacters(in: .whitespaces).isEmpty && from == nil, loading = conv?.loadingOlder == true
         // 这一次画的时候右键菜单开没开着。Esc 到这里时菜单可能刚被别处收掉（同一次按键），现查已经查不出来，所以用画的时候记下的
         let menuOpen = app.ui.menu != nil
         HStack(spacing: compact ? 4 : 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+            SearchFromChip(chat: chat, compact: compact)
             // 「只搜已加载的消息」必须写在条上：宽的时候写在右边，窄的时候写进输入框的占位字里。
             // 关掉以后输入框收尾时还会往回写一次字，那一次不能把搜索条又打开，所以关着的时候不收
             TextField(compact ? "只搜已加载的消息…" : "在这个会话里找…", text: Binding(get: { app.ui.chatSearch ?? "" }, set: { if app.ui.chatSearch != nil { app.ui.chatSearch = $0 } }))
@@ -87,12 +90,12 @@ struct ConversationSearchBar: View {
         // 盖着的整页收起来、露出这一条：接着在这里打字
         .onChange(of: app.ui.pages.isEmpty) { _, clear in if clear { typing = true } }
         // 停手 0.3 秒再跳到最新的一条命中：每打一个字都跳，画面会乱晃
-        .task(id: key) {
+        .task(id: key + "\n" + (from ?? "")) {
             current = nil
-            guard !key.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+            guard !key.trimmingCharacters(in: .whitespaces).isEmpty || from != nil else { return }
             try? await Task.sleep(for: .milliseconds(300))
             if Task.isCancelled { return }
-            let now = ChatSearch.hits(app.store.conversations[chat]?.messages ?? [], keyword: key) { app.local.isHidden(chat, $0) }
+            let now = ChatSearch.hits(app.store.conversations[chat]?.messages ?? [], keyword: key, from: from) { app.local.isHidden(chat, $0) }
             if let first = now.first { current = first; app.jump(to: first, in: chat) }
         }
     }

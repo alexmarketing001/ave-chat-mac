@@ -40,6 +40,11 @@ import Foundation
     }
     /// 马上写（退出前用，不等那一秒）
     public func flush() { if pending != nil { pending?.cancel(); write() } }
+    /// 全部忘掉（忘了密码锁的密码、清掉本机数据时用）：几个账号的都不留
+    public func wipe() {
+        pending?.cancel(); pending = nil; pages = []
+        if let file { try? FileManager.default.removeItem(at: file) }
+    }
     private func write() {
         pending = nil
         guard let file, let raw = try? JSONEncoder().encode(pages) else { return }

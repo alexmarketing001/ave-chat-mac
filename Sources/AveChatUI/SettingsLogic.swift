@@ -108,6 +108,8 @@ enum CommandCatalog {
         CommandSpec(id: "compact", title: "紧凑列表"),
     ]
     static let help: [CommandSpec] = [
+        // ⌘L 是「写消息」
+        CommandSpec(id: "lock", title: "锁上", key: .char("l"), mods: [.control, .command]),
         CommandSpec(id: "shortcuts", title: "快捷键一览", key: .char("/")),
         CommandSpec(id: "about", title: "关于 Ave 群聊"),
     ]
@@ -128,17 +130,28 @@ enum CommandCatalog {
                 ShortcutLine(title: "换行", combos: [sendWithEnter ? ["⇧", "↩"] : ["↩"]]),
                 ShortcutLine(title: "回复一条消息", combos: [["双击"]], note: "双击那条消息"),
                 ShortcutLine(title: "选要回复的消息", combos: [["⌘", "↑"], ["⌘", "↓"]], note: "输入框为空时；从最新一条往上选，越过最新的就不引用了"),
-                ShortcutLine(title: "消息菜单", combos: [["右键"]], note: "菜单开着时：⌘R 回复、⌘C 复制、⌘D 收藏、⌘⌫ 在本机删除"),
+                ShortcutLine(title: "消息菜单", combos: [["右键"]], note: "菜单开着时：⌘R 回复、⌘C 复制、⌘S 存图片和视频、⌘D 收藏、⌘⌫ 在本机删除；停在「转发」上按 → 直接挑人，← 收起"),
                 ShortcutLine(title: "粘贴图片到待发区", combos: [["⌘", "V"]]),
+                ShortcutLine(title: "撤掉上一笔", combos: [["⌘", "Z"]], note: "在图片上涂画时"),
                 ShortcutLine(title: "联想表情", combos: [["："]], note: "打冒号再接着打字；← → 选，回车或 Tab 确认，Esc 收起"),
                 ShortcutLine(title: "上一个 / 下一个会话", combos: [["↑"], ["↓"]], note: "输入框为空时；到头就停"),
                 ShortcutLine(title: "消息翻一屏", combos: [["PageUp"], ["PageDown"]]),
                 ShortcutLine(title: "回到输入框", combos: [["Tab"]], note: "焦点不在别的输入框里时"),
             ]),
             ShortcutGroup(name: "显示", lines: lines(view)),
+            ShortcutGroup(name: "看大图", lines: [
+                ShortcutLine(title: "另存为", combos: [["⌘", "S"]], note: "自己选存到哪；想直接存到「下载」，点右下角的箭头"),
+                ShortcutLine(title: "复制图片", combos: [["⌘", "C"]]),
+                ShortcutLine(title: "上一张 / 下一张", combos: [["←"], ["→"]]),
+                ShortcutLine(title: "放大 / 缩小", combos: [["+"], ["−"]], note: "0 回到原来大小；双击也能放大"),
+                ShortcutLine(title: "向左转 90 度", combos: [["⌘", "R"]]),
+                ShortcutLine(title: "关掉大图", combos: [["空格"], ["Esc"]], note: "看视频时空格是播放和暂停"),
+            ]),
             ShortcutGroup(name: "触控板", lines: [
-                ShortcutLine(title: "返回", combos: [["右滑"]], note: "资料、聊天分组这类整页盖着时，两指往右滑"),
+                ShortcutLine(title: "返回", combos: [["右滑"]], note: "资料、聊天分组这类整页盖着时，两指往右滑；窗口窄成一栏时，在聊天上右滑回到列表"),
                 ShortcutLine(title: "回复", combos: [["左滑"]], note: "在一条消息上两指往左滑"),
+                ShortcutLine(title: "置顶、归档一个会话", combos: [["左滑"]], note: "在会话列表的一行上；一直滑到底就直接归档"),
+                ShortcutLine(title: "已读、标为未读", combos: [["右滑"]], note: "同上；已读、未读只在允许同步时才告诉服务器"),
             ]),
             ShortcutGroup(name: "窗口和其他", lines: [
                 ShortcutLine(title: "收起 / 退出", combos: [["Esc"]], note: "依次：菜单、大图、盖着的整页 → 多选 → 群内搜索 → 列表里的搜索 → 回到「全部」分组"),
@@ -278,7 +291,7 @@ enum SettingsLogic {
     static func dropsDemoWrites(demo: Bool, markedInDemo: Bool) -> Bool { !demo && markedInDemo }
 
     static func nextAppearance(_ a: String) -> String { a == "auto" ? "light" : a == "light" ? "dark" : "auto" }
-    static func appearanceName(_ a: String) -> String { a == "light" ? "浅色" : a == "dark" ? "深色" : "跟随系统" }
+    static func appearanceName(_ a: String) -> String { a == "light" ? "浅色" : a == "dark" ? "深色" : a == NightHours.mode ? "定时深色" : "跟随系统" }
     static let accentTitles = ["indigo": "靛蓝", "blue": "天蓝", "green": "青绿", "orange": "橙色", "pink": "玫红"]
     static let wallpapers: [(id: String, name: String)] = [("pattern", "图案"), ("gradient", "渐变"), ("plain", "纯色")]
 

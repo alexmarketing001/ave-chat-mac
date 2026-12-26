@@ -59,7 +59,7 @@ private struct SettingsBody: View {
                 case "about": AboutPage()
                 default: GeneralPage()
                 }
-            }.id(id).transition(SettingsMotion.swap)
+            }.environment(\.settingsPage, id).id(id).transition(SettingsMotion.swap)
         }
         .animation(.easeOut(duration: SettingsMotion.come), value: id).background(Theme.canvas)
     }

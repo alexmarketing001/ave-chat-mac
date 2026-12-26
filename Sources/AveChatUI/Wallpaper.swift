@@ -1,11 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// 聊天背景：图案 / 渐变 / 纯色（设置里选）。
+/// 聊天背景：图案 / 渐变 / 纯色 / 自己选的一张图（设置里选）。
 /// 图案是自己画的几样小符号（K 线、气泡、折线、纸飞机……），只有线条、很淡，不抢消息的风头。
 /// 整个视图只跟「哪一种」和深浅色有关：消息滚动、输入框打字都不会让它重画。
 struct ChatWallpaper: View, Equatable {
-    /// pattern / gradient / plain
+    /// pattern / gradient / plain / photo:编号（见 WallpaperPhoto）
     let style: String
     /// 只要这一段高度里的图案（上下两头那两条用，见 ChatEdges）；不给就是全部
     var rows: ClosedRange<CGFloat>? = nil
@@ -15,8 +15,11 @@ struct ChatWallpaper: View, Equatable {
     var body: some View {
         let dark = scheme == .dark
         ZStack {
-            Theme.wall
-            switch style {
+            if let photo = WallpaperPhoto.shared.image(style) {
+                // 铺满、多的裁掉；深色里压暗，不然一屏深色中间亮着一片。
+                // 只画这一层：底下再垫一层底色的话，盖在顶栏、输入框边上淡出的那一截（ChatEdges）会透出底色，看着是一道白
+                Color.clear.overlay { Image(decorative: photo, scale: 1).resizable().interpolation(.medium).scaledToFill().colorMultiply(Color(white: dark ? 0.58 : 1)) }.clipped()
+            } else { Theme.wall; switch style {
             case "plain": EmptyView()
             case "gradient":
                 LinearGradient(stops: WallpaperArt.gradient(dark: dark), startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -27,7 +30,7 @@ struct ChatWallpaper: View, Equatable {
                 Canvas(rendersAsynchronously: false) { ctx, size in WallpaperArt.draw(&ctx, size, rows: rows, ink: Theme.wallInk.opacity(dark ? 0.20 : 0.17)) }
                     // 画成一张图贴上去：上面的消息怎么滚都不用重算线条
                     .drawingGroup()
-            }
+            } }
         }
         .accessibilityHidden(true)
     }

@@ -12,6 +12,14 @@ public struct Conversation: Equatable {
     public var unreadAfter: Int?
     public var unreadUpTo = 0
     public var lastNewAt = Date()
+    /// 现在摆着的是很早以前单独取来的一段，不是最新的（见 HistoryJump）。这时不轮询、不算看过；最新的那些收在 kept 里
+    public internal(set) var aside = false
+    struct Kept: Equatable { var messages: [ChatMessage], hasOlder: Bool }
+    var kept: Kept?
+    /// 手里最新的那些：正看着很早以前的一段时是收起来的那份。列表里那一行的状态、@、预览都看它
+    public var newest: [ChatMessage] { aside ? kept?.messages ?? [] : messages }
+    /// 手里全部的消息，旧到新：搜索、资料页的图片和文件用。看着很早以前的一段时，收起来的最新那些也算
+    public var held: [ChatMessage] { guard aside, let kept else { return messages }; let end = messages.last?.seq ?? 0; return messages + kept.messages.filter { $0.seq > end } }
     public init() {}
 }
 
@@ -35,7 +43,9 @@ public struct Person: Identifiable, Equatable, Sendable {
     public enum Phase: Equatable { case checking, loggedOut(String?), notice(title: String, detail: String), ready }
     public private(set) var phase: Phase = .checking
     public private(set) var groups: [ChatGroup] = []
-    public private(set) var conversations: [String: Conversation] = [:]
+    public internal(set) var conversations: [String: Conversation] = [:]
+    /// 看历史时正在往后取（见 HistoryJump）
+    @ObservationIgnored var fetchingNewer = false
     public private(set) var selected: String? { didSet { if selected != oldValue { syncListDrafts(); draftBox?.flush() } } }
     public private(set) var me = ""
     public private(set) var myName = ""
@@ -118,10 +128,20 @@ public struct Person: Identifiable, Equatable, Sendable {
 
     // ---- 登录 ----
     public func start() async {
-        guard let t = vault.load() else { phase = .loggedOut(nil); return }
-        api.setToken(t); await enter()
+        switch vault.read() {
+        case let .token(t): vaultShut = false; api.setToken(t); await enter()
+        case .none: vaultShut = false; phase = .loggedOut(nil)
+        case let .blocked(locked):
+            vaultShut = true; resumes = locked
+            phase = .notice(title: "还没读到登录信息", detail: "登录还在，只是系统钥匙串没有放行。" + (locked ? "电脑解锁后会自己接着登录" : "点「再试一次」") + "，系统问起时输入电脑的登录密码，选「始终允许」。")
+        }
     }
-    public func signedIn(token: String) async { vault.save(token); api.setToken(token); draftBox?.belongs(to: ""); phase = .checking; await enter() }
+    /// 钥匙串没让读，停在说明页上。resumes：是因为锁着屏，解锁后自己再读一次就行
+    @ObservationIgnored private var vaultShut = false
+    @ObservationIgnored private var resumes = false
+    /// 电脑解锁了、窗口回到前面：因为锁屏没读到登录信息的，这时再读一次。问过没放行的不反复弹
+    public func resume() async { guard vaultShut, resumes else { return }; resumes = false; phase = .checking; await start() }
+    public func signedIn(token: String) async { vault.save(token); api.setToken(token); vaultShut = false; draftBox?.belongs(to: ""); phase = .checking; await enter() }
     public func signOut() async {
         // 先记下是谁：等服务器回话的工夫里，轮询可能先收到「登录过期」把账号清掉，那时再问就不知道该删谁的草稿了。
         // 停在「没有连上」那一页时这里是空的：由 DraftBox 照上次进来的那个账号删
@@ -166,7 +186,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         catch { phase = .notice(title: "没有连上", detail: "") }
     }
     private func firstPage(_ id: String?) async -> MessagePage? { guard let id else { return nil }; return try? await api.messages(id, .latest(limit: Self.page)) }
-    public func retryEnter() async { phase = .checking; await enter() }
+    public func retryEnter() async { phase = .checking; if vaultShut { await start() } else { await enter() } }
 
     /// 退出、过期、停用：会话和手里的消息都清掉
     private func drop(reason: String?) {
@@ -252,7 +272,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
     /// waiting：打开时有几条未读。fresh：手里的这页刚取来，不用马上再取一次
     private func show(_ id: String, waiting: Int, fresh: Bool) async {
-        selected = id
+        backToNewest(id); selected = id
         if away != id { away = nil }
         lineUsed[id] = nil
         // 上次的未读线不要了；上次没看完的，画在还没看到的那条上面。
@@ -304,6 +324,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// 聊天区离开了这个会话（换会话、换页）。unseenFrom：还没看到的新消息从哪条开始，都看完了就是空
     public func left(_ id: String, unseenFrom seq: Int?) {
         if looking?.id == id { looking = nil }
+        backToNewest(id)
         // 已经退出登录、手里清空了：晚到的这一句不能记到下一个账号头上
         guard conversations[id] != nil else { return }
         defer { keep(id) }
@@ -389,6 +410,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     @ObservationIgnored private var login = 0
 
     private func adopt(_ p: MessagePage, in id: String) {
+        backToNewest(id)
         var c = conversations[id] ?? Conversation()
         let first = !c.loaded
         if c.loaded, let last = c.messages.last?.seq, (p.messages.first?.seq ?? 0) <= last + 1 {
@@ -469,13 +491,13 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
 
     public func poll() async {
-        guard phase == .ready, let id = selected, let c = conversations[id], c.loaded, c.error == nil, polling.insert(id).inserted else { return }
+        guard phase == .ready, let id = selected, let c = conversations[id], c.loaded, !c.aside, c.error == nil, polling.insert(id).inserted else { return }
         defer { polling.remove(id) }
         let q = Sync.query(have: c.messages), upTo = group(id)?.lastSeq ?? 0
         do {
             let p = try await api.messages(id, q)
             failures = 0; disconnected = false
-            guard var now = conversations[id] else { return }
+            guard var now = conversations[id], !now.aside else { return }
             switch Sync.merge(now.messages, p, query: q) {
             case .unchanged: settleLine(id); settleEnd(id, upTo); await noteRead(id); return
             case .gap: await loadLatest(id); toast = "离开期间新消息比较多，先取了最近的一页"
@@ -510,6 +532,8 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// 跳到引用的原文、置顶的消息前用：不在手里就往上取，最多 12 页。回 false = 太早了没取到
     public func ensureLoaded(seq: Int, in id: String) async -> Bool {
         var pages = 0, waits = 0
+        // 正看着很早以前的一段，要去的在它后面：先回到最新的那些
+        if let c = conversations[id], c.aside, seq > (c.messages.last?.seq ?? 0) { backToNewest(id) }
         while pages < 12 {
             guard let c = conversations[id] else { return false }
             if c.messages.contains(where: { $0.seq == seq }) { return true }
@@ -542,7 +566,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     private func noteRead(_ id: String) async { if let n = seen(id) { await tell(id, n) } }
     /// 真的在看的话，把手里最新一条记成看过，回要告诉服务器的序号；没在看、已经记过，回空
     private func seen(_ id: String) -> Int? {
-        guard window == .active, viewing, !covered, id == selected, owed?.id != id, let last = conversations[id]?.messages.last?.seq else { return nil }
+        guard window == .active, viewing, !covered, id == selected, owed?.id != id, conversations[id]?.aside != true, let last = conversations[id]?.messages.last?.seq else { return nil }
         if last > (readSeq[id] ?? 0) { readSeq[id] = last; return last }
         return group(id).map(owes) == true ? last : nil
     }
@@ -622,6 +646,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// wait：发完以后还要等几秒补取消息，要不要等它。接着还要发下一条的不等
     @discardableResult public func post(_ text: String, to id: String, quote: Quote? = nil, at: [String] = [], atAll: Bool = false, wait: Bool = true) async -> SendResult {
         guard canWrite, group(id) != nil, !text.isEmpty else { return .none }
+        backToNewest(id)
         var item = Outgoing(id: UUID().uuidString.lowercased(), text: text, quote: quote, state: .sending, at: Date(), after: conversations[id]?.messages.last?.seq ?? 0)
         item.atIDs = at; item.atAll = atAll
         conversations[id, default: Conversation()].outgoing.append(item)
@@ -630,6 +655,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// 发一张图片。data 要先压到 imageMax 以内
     @discardableResult public func sendImage(_ data: Data, to id: String, wait: Bool = true) async -> SendResult {
         guard canWrite, group(id) != nil else { return .none }
+        backToNewest(id)
         guard data.count <= imageMax else { toast = "图片太大了，最多 \(imageMax / 1024) KB"; return .none }
         var item = Outgoing(id: UUID().uuidString.lowercased(), text: "", quote: nil, state: .sending, at: Date(), after: conversations[id]?.messages.last?.seq ?? 0)
         item.image = data

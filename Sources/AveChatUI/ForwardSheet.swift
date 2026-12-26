@@ -16,7 +16,9 @@ struct ForwardSheet: View {
     static let namedKey = "forward.showSender"
     private var named: Bool { app.settings.flag(Self.namedKey, true) }
 
-    private var messages: [ChatMessage] { MenuText.ordered((app.store.conversations[chat]?.messages ?? []).filter { seqs.contains($0.seq) && !$0.recalled && !$0.hidden }) }
+    private var messages: [ChatMessage] { Self.messages(chat, seqs, app) }
+    /// 从手里全部的消息里找：正看着很早以前的一段时，资料页、看大图里点的可能是收起来的最新那些
+    static func messages(_ chat: String, _ seqs: [Int], _ app: AppModel) -> [ChatMessage] { MenuText.ordered((app.store.conversations[chat]?.held ?? []).filter { seqs.contains($0.seq) && !$0.recalled && !$0.hidden }) }
 
     var body: some View {
         let ms = messages
@@ -32,7 +34,7 @@ struct ForwardSheet: View {
                 bottom(ms)
             }
         }
-        .frame(width: 440).sheetHeight(600).sheetBase()
+        .sheetWidth(440).sheetHeight(600).sheetBase()
         .onAppear { searching = true }
     }
 
@@ -106,21 +108,13 @@ struct ForwardSheet: View {
     private func send(_ ms: [ChatMessage]) {
         // 名字用对方自己的昵称，不用我在本机写的备注：备注只给自己看
         let parts = ForwardLogic.plan(ms, note: note, named: named)
-        let targets = picked, app = app, store = app.store
+        let targets = picked, app = app
         guard !targets.isEmpty, !parts.isEmpty else { return }
         close()
+        // 先等 3 秒，这期间能撤销；到点才真的发（见 ForwardLater）
+        guard ForwardLater.shared.start(parts, count: ms.count, to: targets, app) else { return }
+        ForwardTargets.used(targets, app)
         MenuActions.forwarded(chat, seqs, app)
-        app.toast("正在转发到 \(targets.count) 个会话…")
-        // 取图、压图的这一会儿也算没发完：这时退出一样要问
-        let line = SendLine.shared.hold(parts.count * targets.count)
-        Task {
-            defer { line.close() }
-            do {
-                let got = try await MenuActions.ready(parts, store: store)
-                line.close()
-                app.toast(ForwardLogic.result(await MenuActions.forward(got, to: targets, store: store)))
-            } catch { app.toast("没有转发出去：\((error as? ChatError)?.text ?? error.localizedDescription)") }
-        }
     }
 }
 

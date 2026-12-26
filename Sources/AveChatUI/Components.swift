@@ -47,7 +47,12 @@ struct Badge: View {
 struct EmptyNote: View {
     let icon: String, title: String
     var detail = ""
+    /// 只剩一列头像时放不下字：留一个图标，字在鼠标停上去的提示里
+    @Environment(\.listSlim) private var slim
     var body: some View {
+        if slim { Image(systemName: icon).font(.system(size: 24, weight: .light)).foregroundStyle(Theme.faint).help(title).accessibilityLabel(title).frame(maxWidth: .infinity, maxHeight: .infinity) } else { full }
+    }
+    private var full: some View {
         VStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(Theme.faint)
             Text(title).font(.system(size: 14, weight: .regular)).foregroundStyle(Theme.text2)

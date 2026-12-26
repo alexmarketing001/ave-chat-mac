@@ -30,11 +30,51 @@ extension Probe {
             let p = arg.split(separator: ",").compactMap { Int($0) }
             if p.count == 2, let v = composerField() { v.setSelectedRange(NSRange(location: p[0], length: p[1])) }
         case "grow": await grow(arg, app); return true
+        case "photos": photos(arg, app)
+        case "voice": await voice(arg, app)
+        // 转发的撤销条：把最新一条转到下一个会话（演示数据）
+        case "later": if app.demo, let id = app.store.selected, let m = app.store.conversations[id]?.messages.last, let to = app.store.groups.first(where: { $0.id != id }) { ForwardTargets.send(m, to: to.id, app) }
+        case "over": if let id = app.store.selected { app.store.drafts[id] = String(repeating: "字", count: ChatStore.maxText + (Int(arg) ?? 12)); try? await Task.sleep(for: .milliseconds(500)); await exec("key", "return", app) }
         case "typebench": await typeBench(arg, app); return true
         default: return false
         }
         try? await Task.sleep(for: .milliseconds(400))
         return true
+    }
+
+    /// 预览窗。photos:张数 打开；photos:hover=1 鼠标停在第几张上；photos:crop=0 / paint=0 裁剪、涂画第几张；photos:list 回到拼图
+    private static func photos(_ arg: String, _ app: AppModel) {
+        guard let id = app.store.selected else { return }
+        let d = ComposerMemory.draft(id, store: app.store), kv = arg.split(separator: "=").map(String.init), n = kv.count > 1 ? Int(kv[1]) ?? 0 : 0, desk = PhotoDesk.shared
+        switch kv.first ?? "" {
+        case "hover": desk.probeHover = n
+        case "crop": if d.images.indices.contains(n) { desk.editing = .init(id: d.images[n].id, tool: .crop) }
+        case "paint": if d.images.indices.contains(n) { desk.editing = .init(id: d.images[n].id, tool: .paint) }
+        case "list": desk.editing = nil
+        default: d.images = (0..<(Int(arg) ?? 3)).compactMap(sample); PhotoDesk.show(app)
+        }
+    }
+    /// 编出来的图：渐变加几个圆，长宽各不一样
+    static func sample(_ i: Int) -> PendingImage? {
+        let s = [CGSize(width: 1200, height: 800), CGSize(width: 800, height: 1100), CGSize(width: 1000, height: 1000), CGSize(width: 1600, height: 700)][i % 4]
+        guard let c = CGContext(data: nil, width: Int(s.width), height: Int(s.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let hue = CGFloat(i) * 0.17 + 0.55, a = NSColor(hue: hue.truncatingRemainder(dividingBy: 1), saturation: 0.55, brightness: 0.95, alpha: 1), b = NSColor(hue: (hue + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.6, alpha: 1)
+        if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: [a.cgColor, b.cgColor] as CFArray, locations: [0, 1]) { c.drawLinearGradient(g, start: .zero, end: CGPoint(x: s.width, y: s.height), options: []) }
+        for k in 0..<4 { c.setFillColor(CGColor(gray: 1, alpha: 0.12 + CGFloat(k) * 0.05)); let r = min(s.width, s.height) * (0.5 - CGFloat(k) * 0.1); c.fillEllipse(in: CGRect(x: s.width * 0.6 - r / 2, y: s.height * 0.45 - r / 2, width: r, height: r)) }
+        guard let img = c.makeImage(), let d = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return nil }
+        return PendingImage.make(d, name: "示例图 \(i + 1).png")
+    }
+    /// 听写的样子：换成假的识别，不碰麦克风。voice:要写进去的字；voice:off 停
+    private static func voice(_ arg: String, _ app: AppModel) async {
+        guard let id = app.store.selected, let v = composerField() else { return }
+        if arg == "off" { Dictation.shared.stop(); return }
+        let fake = StagedDictation(); Dictation.shared.make = { fake }
+        var spot = DictationSpot(at: v.selectedRange().location)
+        await Dictation.shared.toggle(id, app) { s, done in
+            guard let put = spot.hear(s, done: done, in: v.string) else { return false }
+            v.insertText(put.text, replacementRange: put.range); return true
+        }
+        fake.level(0.8); if !arg.isEmpty { fake.heard(arg, false) }
     }
 
     /// 此刻的样子：输入框高（字排好的）、外框画到多高（慢慢跟过去的）、框里滚到哪、字有多高；列表里最上面看得见的那条在哪、列表离底多远
@@ -87,4 +127,19 @@ extension Probe {
         }
         print(String(format: "PROBE 草稿 %d 字，敲 %d 下：主线程每下 %.1f 毫秒，最长 %.1f 毫秒", long, n, sum / Double(n), worst)); fflush(stdout)
     }
+}
+
+/// 假的识别：截图检查和测试用，不碰麦克风、不要权限
+@MainActor final class StagedDictation: DictationEngine {
+    var block: Dictation.Block?, broken: Error?
+    /// 问权限时停在这里，等测试放行
+    var gate: (() async -> Void)?
+    private(set) var started = 0, stopped = 0
+    var heard: @MainActor (String, Bool) -> Void = { _, _ in }, level: @MainActor (Double) -> Void = { _ in }, failed: @MainActor (String) -> Void = { _ in }
+    func ready() async -> Dictation.Block? { await gate?(); return block }
+    func start(heard: @escaping @MainActor (String, Bool) -> Void, level: @escaping @MainActor (Double) -> Void, failed: @escaping @MainActor (String) -> Void) throws {
+        if let broken { throw broken }
+        started += 1; self.heard = heard; self.level = level; self.failed = failed
+    }
+    func stop() { stopped += 1 }
 }

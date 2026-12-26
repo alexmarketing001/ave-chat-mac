@@ -21,11 +21,11 @@ private let zero = CGPoint.zero
     private func c(write: Bool = true, failed: Int = 0) -> MenuContext { MenuContext(canWrite: write, failed: failed, now: 0) }
     private func acts(_ s: Outgoing.State, failed: Int = 1, image: Data? = nil, write: Bool = true) -> [MenuItem] { MenuBuilder.items(.outgoing(out("a", s, image: image), "g", zero), c(write: write, failed: failed)) }
 
-    @Test func 头像上是四项() {
+    @Test func 头像上是五项() {
         var t = MenuTarget(chat: "g", message: message(1, [text("好")]), mine: false, point: zero); t.kind = .person
-        let l = MenuBuilder.items(t, c()); #expect(l.map(\.title) == ["查看资料", "@TA", "复制昵称", "复制账号"] && l.allSatisfy { $0.blocked == nil })
+        let l = MenuBuilder.items(t, c()); #expect(l.map(\.title) == ["查看资料", "@TA", "只看 TA 说的", "复制昵称", "复制账号"] && l.allSatisfy { $0.blocked == nil })
         #expect(MenuBuilder.items(t, c(write: false)).filter { $0.blocked != nil }.map(\.action) == [.mention], "只读时 @ 不了，别的照常")
-        #expect(MenuMetrics.panel(l, footerLines: 0).height == MenuMetrics.pad * 2 + 4 * MenuMetrics.row + MenuMetrics.rule)
+        #expect(MenuMetrics.panel(l, footerLines: 0).height == MenuMetrics.pad * 2 + 5 * MenuMetrics.row + MenuMetrics.rule)
     }
     @Test func 点在头像上才算_气泡和上面空着的都不算() {
         let r = CGRect(x: 0, y: 100, width: 500, height: 80)

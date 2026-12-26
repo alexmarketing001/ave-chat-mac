@@ -76,15 +76,18 @@ private struct FolderRailItem: View {
         let native = GlassLook.native, size = CGSize(width: native ? 58 : 62, height: Self.height)
         // 正在排先后时流动的选中块先收起来，底画在这一项自己身上，跟着它走
         let own = on && RowDrag.rail.busy
+        // 正拖着一个会话停在它上面
+        let over = ChatCarry.shared.over == id
         Button { app.pickFolder(id) } label: {
             VStack(spacing: 3) {
-                Image(systemName: icon).symbolVariant(.fill).font(.system(size: 20)).frame(width: 34, height: 26).modifier(BadgeOn(count: badge.count, muted: badge.muted))
+                Image(systemName: icon).symbolVariant(.fill).font(.system(size: 20)).frame(width: 34, height: 26).modifier(BadgeOn(count: badge.count, muted: badge.muted)).scaleEffect(over ? Motion.scale(1.15) : 1).modifier(CarryBump(id: id))
                 Text(name).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.tail).padding(.horizontal, 2)
             }
-            .foregroundStyle(on ? Theme.accentInk : Theme.text2).frame(width: size.width, height: size.height)
+            .foregroundStyle(over ? .white : on ? Theme.accentInk : Theme.text2).frame(width: size.width, height: size.height)
+            .background { RoundedRectangle(cornerRadius: FolderRail.pillCorner, style: .continuous).fill(Theme.accent.opacity(0.7)).opacity(over ? 1 : 0) }.animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : 0.12), value: over)
             .background(own ? (native ? Theme.onGlassChosen : Theme.accentSoft) : hover && !on ? (native ? Theme.onGlassHover : Theme.line2.opacity(0.5)) : .clear, in: .rect(cornerRadius: FolderRail.pillCorner)).animation(.easeOut(duration: Motion.reduced ? Motion.Time.fade : 0.15), value: hover).contentShape(.rect)
         }
-        .buttonStyle(.press).onHover { hover = $0 }.flowItem(id).id(id).help(name).contextMenu { FolderMenuItems(id: id, app: app) }
+        .buttonStyle(.press).onHover { hover = $0 }.flowItem(id).id(id).background { CarryZone(id: id) }.help(name).contextMenu { FolderMenuItems(id: id, app: app) }
         .accessibilityLabel(badge.count > 0 ? "\(name)，\(badge.count) 个会话有未读" : name).accessibilityAddTraits(on ? .isSelected : [])
     }
 }

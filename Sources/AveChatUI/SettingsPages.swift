@@ -60,6 +60,7 @@ import ChatCore
 // ---- 通用 ----
 struct GeneralPage: View {
     @Environment(AppModel.self) private var app
+    private func flag(_ k: String) -> Binding<Bool> { let set = app.settings; return Binding(get: { set.flag(k) }, set: { set.setFlag(k, $0) }) }
     var body: some View {
         @Bindable var set = app.settings
         let sendKey = Binding(get: { set.sendWithEnter ? "enter" : "cmd" }, set: { set.sendWithEnter = $0 == "enter" })
@@ -68,10 +69,17 @@ struct GeneralPage: View {
             SettingsSection(title: "输入", footer: set.sendWithEnter ? "按回车发送，Shift + 回车换行。" : "按 ⌘ + 回车发送，回车换行。") {
                 SettingsRow(title: "发送键") { GlassSegments(options: [("enter", "回车发送"), ("cmd", "⌘ 回车发送")], selection: sendKey) }
             }
+            SettingsSection(title: "打字时") {
+                SettingsToggle(title: "打字符脸换成表情", detail: "打 :) 再按空格、换行或发送，变成 🙂。换错了按 ⌘Z 换回来。", isOn: flag(Emoticon.key))
+                SettingsToggle(title: "拼写检查", detail: "写错的英文单词下面画红线。用的是系统自带的检查，不联网。", isOn: flag(ComposerSend.spell))
+            }
             SettingsSection(title: "界面") {
                 SettingsToggle(title: "紧凑列表", detail: "会话列表每行矮一些，一屏能多看几个群。", isOn: $set.compactList)
                 SettingsToggle(title: "大表情", detail: "只有一到三个表情的消息放大显示。", isOn: $set.largeEmoji)
                 SettingsToggle(title: "在菜单栏显示图标", detail: "屏幕顶部的菜单栏里放一个 Ave 小图标，有未读时旁边显示数字。只在应用开着时有，退出就没了。", isOn: $set.menuBarIcon)
+            }
+            SettingsSection(title: "省电") {
+                SettingsToggle(title: "省电", detail: "动图停在第一帧，滑动、弹出的动画直接到位。功能都不变；系统里开了「减弱动态效果」时动画本来就是这样。", isOn: flag(PowerSave.key))
             }
             SettingsSection(title: "启动") {
                 SettingsToggle(title: "启动时打开上次的会话", detail: "关掉后，启动时打开最新有消息的那个会话。", isOn: reopen)
@@ -94,7 +102,7 @@ struct NotificationsPage: View {
     var body: some View {
         @Bindable var set = app.settings
         let badge = flag("dockBadge", true)
-        let unread = app.store.unreadGroups, muted = app.local.data.mutedChats.count
+        let count = DockBadge.count(app), muted = app.local.data.mutedChats.count
         SettingsScaffold(title: "通知") {
             SettingsSection(title: "窗口里的提示") {
                 SettingsToggle(title: "新消息提示条", detail: "没在看的群来了新消息时，窗口右上角滑出一条小提示，几秒后自己收起；点一下打开那个群。免打扰的群不提示。", isOn: $set.inAppBanner)
@@ -106,7 +114,11 @@ struct NotificationsPage: View {
                 SettingsToggle(title: "发送成功时响一声", detail: "消息真的发到群里以后，轻轻响一下。", isOn: Binding(get: { set.flag(NotifySettings.sent) }, set: { set.setFlag(NotifySettings.sent, $0); if $0 { NotifyBell.shared.preview(NotifySettings.sentSound, app) } }))
             }
             SettingsSection(title: "程序坞") {
-                SettingsToggle(title: "程序坞角标", detail: "在程序坞的图标上显示有未读消息的会话数（是会话数，不是消息条数）。现在是 \(unread) 个。", isOn: badge)
+                SettingsToggle(title: "程序坞角标", detail: "在程序坞的图标上显示有多少未读。现在是 \(count)。", isOn: badge)
+                SettingsRow(title: "图标上数什么", tone: badge.wrappedValue ? Theme.text : Theme.muted) {
+                    GlassSegments(options: [("chats", "会话数"), ("messages", "消息条数")], selection: Binding(get: { set.flag(DockBadge.messages) ? "messages" : "chats" }, set: { set.setFlag(DockBadge.messages, $0 == "messages") })).disabled(!badge.wrappedValue)
+                }
+                SettingsToggle(title: "免打扰的也算进角标", isOn: flag(DockBadge.muted, true), disabled: !badge.wrappedValue)
                 SettingsToggle(title: "来新消息时图标弹一下", detail: "应用不在最前面时，程序坞里的图标跳一下。免打扰的群不跳。", isOn: flag(NotifySettings.bounce))
             }
             SettingsSection(title: "系统通知", footer: "这一版不向系统申请通知权限，所以不会弹系统通知，通知中心里也没有；新消息只在窗口里提示，或者响一声。") {
@@ -147,6 +159,7 @@ struct PrivacyPage: View {
                 SettingsToggle(title: "把已读同步到服务器", detail: "打开后，在这里看过的群会在服务器上标成已读，手机 App 里的未读数会跟着清掉。关着时，已读只记在这台电脑上。", isOn: read)
                 SettingsValue(title: "现在的状态", value: app.demo ? "演示数据不受限" : "\(store.canWrite ? "可以发送和撤回" : "只读") · \(store.canMarkRead ? "同步已读" : "已读只记在本机")")
             }
+            PassLockSection()
             SettingsSection(title: "链接预览", footer: "关掉就不再去取，已经显示的卡片马上收起。") {
                 SettingsToggle(title: "代币卡片", detail: Self.tokenNote(keyMissing: app.previews.keyMissing), isOn: tokens)
                 SettingsToggle(title: "链接预览", detail: Self.linkNote, isOn: links)
@@ -260,7 +273,7 @@ struct AboutBody: View {
         SettingsSection(title: "三类功能") {
             legend(Tag(text: "真功能", tone: Theme.good, fill: Theme.good.opacity(0.13)), "界面上不标", "接口已经有，做了就是真的：看群、看消息、发文字、引用回复、@ 人、发图片、撤回、群成员、看图 / 视频 / 语音。")
             legend(.local, "带这个小标签，或做完提示一句", "接口里没有，只存在这台电脑上，别人看不到，换一台电脑也没有：置顶、免打扰、分组、表情回应、置顶消息、只在本机删除、收藏、备注名、常用话术。")
-            legend(.demo, "带这个小标签，或点了以后提示", "只展示样子，没有接口也不保存：私聊、语音输入、通话、举报、群管理、系统通知、多语言。")
+            legend(.demo, "带这个小标签，或点了以后提示", "只展示样子，没有接口也不保存：私聊、通话、举报、群管理、系统通知、多语言。")
         }
         if !compact {
             SettingsSection(title: "现在") {

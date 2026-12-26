@@ -6,11 +6,11 @@ import ChatCore
 @MainActor @Observable public final class AppSettings {
     @ObservationIgnored private let d: UserDefaults?
     private func put(_ k: String, _ v: Any) { d?.set(v, forKey: "set." + k) }
-    /// auto / light / dark
+    /// auto / light / dark / night（定时深色，见 LookClock）
     public var appearance: String { didSet { put("appearance", appearance) } }
-    /// 主色：indigo / blue / green / orange / pink
+    /// 主色：indigo / blue / green / orange / pink，或自选的 "#rrggbb"（见 AccentTone）
     public var accent: String { didSet { put("accent", accent) } }
-    /// 聊天背景：pattern / gradient / plain
+    /// 聊天背景：pattern / gradient / plain / photo:编号（见 WallpaperPhoto）
     public var wallpaper: String { didSet { put("wallpaper", wallpaper) } }
     /// 消息字号（13–18）
     public var textSize: Double { didSet { put("textSize", textSize) } }
@@ -70,6 +70,10 @@ struct ToastAct { var text: String, title: String, run: () -> Void }
 public struct Jump: Equatable { public var chat: String, seq: Int, tick: Int }
 public enum SheetKind: Identifiable, Equatable {
     case forward(chat: String, seqs: [Int]), newChat, shortcuts, reactions(chat: String, seq: Int), about
+    /// 发图前的预览窗
+    case photos(chat: String)
+    /// 密码锁的设、改、关（见 PassPanels.swift）
+    case passcode(PassStep)
     public var id: String { "\(self)" }
 }
 
@@ -94,13 +98,15 @@ public enum CoverPage: Hashable, Sendable {
 /// 界面上「现在停在哪」：所有页共用，截图检查也靠它摆画面（见 apply）
 @MainActor @Observable public final class UIState {
     /// 换页时盖在内容区上的几层一起收：这里直接收，接着打开新的一页就不会被晚到的「换页了」再收掉
-    public var tab: Tab = .chats { didSet { if tab != oldValue { closePages() } } }
+    public var tab: Tab = .chats { didSet { if tab != oldValue { closePages(); frame.detail = false; frame.fold() } } }
+    /// 列表多宽、是不是单栏（见 ListWidth.swift）
+    let frame = ListFrame()
     /// 左边的分组：all / unread / mentions / groups / direct / archived / 自定义分组的 id
     public var folder = "all"
     /// 通讯录里选中的：人的账号，或 "new"、"groups"、"saved" 这些固定项
-    public var contact: String?
+    public var contact: String? { didSet { if tab == .contacts { frame.detail = contact != nil } } }
     /// 设置里选中的那一页：general / notifications / privacy / data / appearance / shortcuts / about / account
-    public var settingsPage = "general"
+    public var settingsPage = "general" { didSet { if tab == .settings { frame.detail = true } } }
     /// 群资料停在哪一栏（members / media / files / links）、按昵称搜成员的词。放在这里而不是页面里：换主色会整页重建，搜索词还要给 Esc 清
     public var infoTab = "members"
     public var infoQuery = ""
@@ -118,7 +124,9 @@ public enum CoverPage: Hashable, Sendable {
     public var selecting = false
     public var selection: Set<Int> = []
     /// 群内搜索：nil = 没开
-    public var chatSearch: String?
+    public var chatSearch: String? { didSet { if chatSearch == nil, chatSearchFrom != nil { chatSearchFrom = nil } } }
+    /// 群内搜索只看谁说的（账号）
+    public var chatSearchFrom: String?
     public var sheet: SheetKind?
     public var viewer: Viewing?
     /// 让消息列表滚到某一条并闪一下
@@ -183,7 +191,8 @@ public enum CoverPage: Hashable, Sendable {
         case .folder? where !folderQuery.isEmpty: folderQuery = ""
         case .info? where mediaPicking: stopPicking()
         case .info? where !infoQuery.isEmpty: infoQuery = ""
-        default: back()
+        // 单栏时盖着列表的那一页也算一层
+        default: if pages.isEmpty, frame.single { frame.detail = false } else { back() }
         }
     }
     /// 设置里点了一项：聊天分组是整页滑进来的，别的在原地换
@@ -238,6 +247,8 @@ public enum CoverPage: Hashable, Sendable {
     public private(set) var demo: Bool
     public let settings: AppSettings
     public let ui = UIState()
+    /// 密码锁（见 PassLock.swift）。跟着应用走，不跟着数据源：换成演示数据也照样锁着
+    let lock: PassLock
     /// 截图检查中：设置和本机状态都只放内存
     public let probing: Bool
     /// 截图检查连的是正式站（本人账号的真实画面）：只看不写，发送、已读、退出登录一律不放行
@@ -263,6 +274,7 @@ public enum CoverPage: Hashable, Sendable {
         realShots = real
         // 出截图时设置页照「已经打开发送」的样子显示（只在内存里）；数据层在 sync() 里仍然锁着，什么都发不出去
         if real { settings.allowSend = true }
+        lock = Self.makeLock(settings, probing: probing)
         let made = Self.make(demo: demo, memoryOnly: probing)
         store = made.0; local = made.1; loader = made.2; self.demo = demo
         // 截图检查时 AVE_CHAT_PREVIEW=live：聊天还是演示数据，链接和代币卡片去取真的（出介绍图用）
@@ -276,9 +288,11 @@ public enum CoverPage: Hashable, Sendable {
         }
         // 换数据源、退出登录、登录过期都会走 ui.reset：取到的预览是上一套的，一起清掉，key 也重新读一次
         // 小窗里还放着的视频也是上一套的
-        ui.onReset = { [weak self] in FloatingVideo.shared.end(); if let self { self.previews.reset(PreviewSources.make(demo: self.demo), hasKey: PreviewSources.hasKey(demo: self.demo)) } }
+        ui.onReset = { [weak self] in FloatingVideo.shared.end(); if let self { ForwardLater.shared.left(self) }; if let self { self.previews.reset(PreviewSources.make(demo: self.demo), hasKey: PreviewSources.hasKey(demo: self.demo)) } }
         // 语音的倍速接着上次的
         VoicePlayer.shared.remember(in: settings)
+        ui.frame.load(settings)
+        hangLock()
         sync()
         #if DEBUG
         // 写了但不合规：说清楚现在用的是演示数据，免得以为连的是本机的 mock/server.mjs
@@ -363,12 +377,12 @@ public enum CoverPage: Hashable, Sendable {
     /// 用浏览器打开一个地址。双击只打开一次；截图检查时不真的打开
     public func openExternal(_ url: URL) { if Self.clicks(NSApp.currentEvent) >= 2 { return }; if probing { toast("打开链接：\(url.host ?? "")（截图检查中，不真的打开）") } else { NSWorkspace.shared.open(url) } }
     /// 打开一个会话并回到聊天页
-    public func open(_ chat: String) { ui.tab = .chats; ui.closePages(); ui.stopSelecting(); ui.chatSearch = nil; ui.jump = nil; Task { await store.open(chat) } }
+    public func open(_ chat: String) { ui.tab = .chats; ui.frame.detail = true; ui.closePages(); ui.stopSelecting(); ui.chatSearch = nil; ui.jump = nil; Task { await store.open(chat) } }
     /// 从资料页回到聊天里的某条消息
     func locate(_ seq: Int, in chat: String) { ui.tab = .chats; ui.closePages(); jump(to: seq, in: chat) }
     /// 从资料页打开群内搜索
     func find(in chat: String) {
-        if store.selected != chat { open(chat) } else { ui.tab = .chats; ui.closePages(); ui.stopSelecting() }
+        if store.selected != chat { open(chat) } else { ui.tab = .chats; ui.frame.detail = true; ui.closePages(); ui.stopSelecting() }
         ui.chatSearch = ui.chatSearch ?? ""
     }
     /// 跳到某条消息：不在手里先往上取。跳不了的（本机删了、撤回了、太早）说一句，不会点了没反应
@@ -376,6 +390,7 @@ public enum CoverPage: Hashable, Sendable {
         // 本机删掉的那条列表里没有：不用换会话、不用去取
         guard !local.isHidden(chat, seq) else { toast("这条消息已在本机删除，看不到了"); return }
         Task {
+            ui.frame.detail = true
             // 换到别的群：多选和群内搜索是上一个群的，不带过去（和 open 一致），否则残留的搜索会把跳转抢走
             if store.selected != chat { ui.stopSelecting(); ui.chatSearch = nil; await store.open(chat) }
             guard await store.ensureLoaded(seq: seq, in: chat) else { toast("这条消息太早了，没有取到"); return }

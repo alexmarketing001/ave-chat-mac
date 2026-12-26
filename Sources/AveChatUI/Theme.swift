@@ -15,7 +15,15 @@ enum Theme {
     static let accentNames = ["indigo", "blue", "green", "orange", "pink"]
     /// 每种主色只建一次。没有名字的动态颜色，每建一个系统都当成不同的颜色：每次现建的话，用它着色的玻璃每重算一遍都算变了
     private static let made: [String: (main: Color, ink: Color, solid: Color)] = accents.mapValues { (c($0.0, $0.1), c($0.2, $0.3), c($0.2, $0.2)) }
-    private static func shades(_ name: String) -> (main: Color, ink: Color, solid: Color) { made[name] ?? made["indigo"]! }
+    /// 自选的主色（"#rrggbb"）：第一次用到时算好几档，也只建一次，见 AccentTone。只在主线程上用
+    nonisolated(unsafe) private static var picked: [String: (main: Color, ink: Color, solid: Color)] = [:]
+    private static func shades(_ name: String) -> (main: Color, ink: Color, solid: Color) {
+        if let m = made[name] ?? picked[name] { return m }
+        guard name.hasPrefix("#"), let hex = AccentTone.parse(name) else { return made["indigo"]! }
+        let t = AccentTone.tones(hex), m = (main: c(t.main, t.mainDark), ink: c(t.ink, t.inkDark), solid: c(t.solid, t.solidDark))
+        if picked.count > 40 { picked = [:] }
+        picked[name] = m; return m
+    }
     static func accentColor(_ name: String) -> Color { shades(name).main }
     static var accent: Color { accentColor(accentName) }
     static var accentInk: Color { shades(accentName).ink }

@@ -58,9 +58,9 @@ struct LoginView: View {
     }
 }
 
-/// 登录页、没连上页背后的壁纸：图案压淡一点，不和卡片抢
-private struct LoginWall: View { var body: some View { WallpaperSample(kind: "pattern").overlay(Theme.canvas.opacity(0.45)).ignoresSafeArea() } }
-private extension View {
+/// 登录页、没连上页、锁屏背后的壁纸：图案压淡一点，不和卡片抢
+struct LoginWall: View { var body: some View { WallpaperSample(kind: "pattern").overlay(Theme.canvas.opacity(0.45)).ignoresSafeArea() } }
+extension View {
     /// 壁纸上浮着的那张卡。玻璃里只垫薄薄一层，壁纸透得过来；老系统的毛玻璃发灰，垫成实的
     func loginCard() -> some View { background(Theme.card.opacity(GlassLook.native ? 0.25 : 1), in: .rect(cornerRadius: 32)).glassPanel(32).glassFollowsLook().padding(.horizontal, 20) }
 }
@@ -83,6 +83,9 @@ struct NoticeView: View {
             }
             .padding(.horizontal, 30).padding(.top, 32).padding(.bottom, 26).frame(maxWidth: 372).loginCard()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 锁着屏时打开的：系统那时不能问要不要放行，解锁后自己再读一次登录信息
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsUnlocked"))) { _ in Task { await app.store.resume() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await app.store.resume() } }
     }
 }
 

@@ -11,6 +11,7 @@ struct PersonPage: View {
     @State private var remark = ""
     @State private var more = false
     @State private var head = PageHead()
+    @State private var face = FaceDrop()
     @State private var shelf = PersonShelf()
     /// 下半截停在哪一栏：共同的群 / TA 发过的图片、文件、链接、语音
     @State private var tab = "groups"
@@ -25,7 +26,9 @@ struct PersonPage: View {
         let groups: [(group: ChatGroup, role: String)] = me ? Contacts.groups(store.groups, .all).map { ($0, $0.role) } : Contacts.shared(p, store.groups)
         ScrollView {
             VStack(spacing: 0) {
-                PersonAvatar(uid: uid, name: nick, size: 108).peeks(person: uid, name: nick, size: 108).tucksAway().padding(.top, 26)
+                FaceStage(drop: face, path: store.mediaPath(p?.avatarURL ?? ""), from: ViewSource(uid: uid, name: name)) {
+                    PersonAvatar(uid: uid, name: nick, size: FaceDropMath.size).peeks(person: uid, name: nick, size: FaceDropMath.size)
+                }.tucksAway().padding(.top, FaceDropMath.top)
                 HStack(spacing: 6) {
                     Text(name).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                     if starred { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(Color(red: 0.96, green: 0.68, blue: 0.10)).help("星标（仅本机）") }
@@ -64,8 +67,9 @@ struct PersonPage: View {
 
                 PersonShared(uid: uid, me: me, groups: groups, shelf: shelf, tab: $tab)
             }
-            .frame(maxWidth: 620).padding(.horizontal, 24).padding(.bottom, 40).frame(maxWidth: .infinity).headTop().headContent(head)
+            .frame(maxWidth: 620).padding(.horizontal, 24).padding(.bottom, 40).frame(maxWidth: .infinity).headTop().headContent(head).faceDrop(face)
         }
+        .faceRoom(face)
         .scrollIndicators(.never)
         .overlay(alignment: .top) { PageHeadBar(head: head, title: name, line: line) }
         .overlay(alignment: .topLeading) {

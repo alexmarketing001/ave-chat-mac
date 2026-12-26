@@ -37,10 +37,12 @@ import ChatCore
     }()
 
     /// 点开时现做菜单：打开窗口、有未读的前几个会话、设置、退出
-    func menuNeedsUpdate(_ menu: NSMenu) { menu.removeAllItems(); Self.entries(model, ready: app?.store.phase == .ready).forEach { menu.addItem(make($0)) } }
+    func menuNeedsUpdate(_ menu: NSMenu) { menu.removeAllItems(); Self.entries(model, ready: app?.store.phase == .ready, locked: app?.lock.locked ?? false).forEach { menu.addItem(make($0)) } }
 
     enum Entry: Equatable { case open, header(String), chat(StatusModel.Chat), note(String), settings, quit, line }
-    static func entries(_ m: StatusModel, ready: Bool) -> [Entry] {
+    static func entries(_ m: StatusModel, ready: Bool, locked: Bool = false) -> [Entry] {
+        // 锁着：不列群名
+        if locked { return [.open, .line, .note("已锁定"), .line, .quit] }
         var l: [Entry] = [.open, .line]
         if !ready { l.append(.note("还没有登录")) }
         else if m.chats.isEmpty { l.append(.note("没有未读消息")) }

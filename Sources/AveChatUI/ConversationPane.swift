@@ -146,7 +146,7 @@ struct ConversationPane: View {
         Task { @MainActor in
             let found = await ConversationLayout.images(from: providers)
             if found.isEmpty { app.toast("拖进来的不是图片。发文件是演示功能，要有接口后才能真的用"); return }
-            guard zone == .send else { draft.add(found, tried: providers.count, app: app); return }
+            guard zone == .send else { draft.add(found, tried: providers.count, app: app); PhotoDesk.show(app); return }
             if found.count > PendingImage.maxCount { app.toast("一次最多发 \(PendingImage.maxCount) 张，多出来的 \(found.count - PendingImage.maxCount) 张没有发") }
             await ImageSend.run(Array(found.prefix(PendingImage.maxCount)), to: chat, app)
         }

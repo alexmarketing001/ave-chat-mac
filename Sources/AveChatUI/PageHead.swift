@@ -119,6 +119,7 @@ private struct HeadTabs: ViewModifier {
 
 /// 顶栏自己。盖在滚动区上面、返回钮下面
 struct PageHeadBar: View {
+    @Environment(AppModel.self) private var app
     let head: PageHead
     let title: String, line: String
     /// 分段吸顶以后换上的那句（「312 张图片和视频（已加载）」）；空的就不换
@@ -142,7 +143,7 @@ struct PageHeadBar: View {
                     .scaleEffect(p.subScale).offset(y: p.subY - 8)
                 }
                 // 缩小以后两边要给返回钮让位；缩小前的字宽，按放大的那么多留
-                .frame(maxWidth: .infinity).padding(.horizontal, 62).opacity(p.opacity).allowsHitTesting(false)
+                .frame(maxWidth: .infinity).padding(.horizontal, app.ui.frame.single ? 62 + AppShell.lights : 62).opacity(p.opacity).allowsHitTesting(false)
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)

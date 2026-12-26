@@ -75,6 +75,11 @@ import Foundation
         guard rest.count != pages.count else { return }
         pages = rest; write()
     }
+    /// 全部忘掉（忘了密码锁的密码、清掉本机数据时用）：别的账号留下的也不留
+    public func wipe() {
+        pending?.cancel(); pending = nil; owner = nil; pages = []
+        if let file { try? FileManager.default.removeItem(at: file) }
+    }
     /// 登录过期时还没发出去的话：接在那个账号这个会话的草稿前面。自己退出登录的（owner 已经清掉）不留
     func putBack(_ text: String, quote: Quote?, mentions: Mentions?, to chat: String, of who: String) {
         guard owner == who else { return }

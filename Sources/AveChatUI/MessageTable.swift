@@ -26,6 +26,11 @@ struct MessageTable<Content: View>: NSViewRepresentable {
     var pick = TextPicker.Hooks()
     /// 左滑回复要用到的几个动作（见 SwipeReply）
     var swipe = SwipeReply.Hooks()
+    /// 吸底的头像、拖着连选要用的
+    var faces = FloatingAvatar.Hooks()
+    var sweep = DragPick.Hooks()
+    /// 手里最末一条是不是真的最新一条。跳到很早以前看的那一段不是：到了底下接着往后取，不贴着底
+    var newest = true
     /// 量过的行高按这个名字留着（会话 + 会影响行高的设置）。空的 = 不留
     var cache = ""
     /// 有「以下是新消息」这一行、它下面一屏放不下时，第一次摆出来停在它那里（放得下照旧贴底）
@@ -43,6 +48,7 @@ struct MessageTable<Content: View>: NSViewRepresentable {
         if d.dock !== dock { d.dock = dock; dock?.recheck = { [weak d] in d?.report() }; dock?.page = { [weak d] in d?.page($0) }; dock?.go = { [weak d] in d?.go(to: $0) } }
         d.onAtBottom = { atBottom = $0 }
         d.onNearTop = onNearTop; d.onMenu = onMenu; d.onDouble = onDouble; d.onArrive = onArrive; d.picker.hooks = pick; d.swipe.hooks = swipe
+        d.faces.hooks = faces; d.sweep.hooks = sweep; d.newest = newest
     }
 }
 
@@ -123,7 +129,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
 
     override init() {
         super.init()
-        table.picker = picker
+        table.picker = picker; table.sweep = sweep
         let col = NSTableColumn(identifier: .init("m")); table.addTableColumn(col)
         table.headerView = nil; table.style = .plain; table.intercellSpacing = .zero; table.backgroundColor = .clear
         table.selectionHighlightStyle = .none; table.refusesFirstResponder = true; table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
@@ -132,7 +138,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
             guard let self, self.rows.indices.contains(i), let w = self.table.window, let h = w.contentView?.bounds.height else { return }
             self.onMenu(self.rows[i], CGPoint(x: at.x, y: h - at.y))
         }
-        table.onWindow = { [weak self] on in if on { self?.swipe.listen() } else { self?.swipe.stop() } }
+        table.onWindow = { [weak self] on in if on { self?.swipe.listen() } else { self?.swipe.stop(); self?.sends.cancel(); self?.faces.clear(); self?.sweep.stop() } }
         table.target = self; table.doubleAction = #selector(doubled)
         scroll.documentView = table; scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
@@ -147,7 +153,9 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
 
     /// 手指刚放上来（普通滚轮不发这个）：飞到一半也听手的
     @objc private func handDown() { scrolledByHand() }
-    @objc private func scrolledByHand() { stopFlying(); aim = nil; park = .off; floating.nudge() }
+    @objc private func scrolledByHand() { stopFlying(); sends.cancel(); aim = nil; park = .off; floating.nudge() }
+    /// 拖着连选到了边上，替手滚这么多
+    func pushed(by v: CGFloat) { scrolledByHand(); go(scroll.contentView.bounds.minY + v) }
     @objc private func doubled() { let i = table.clickedRow; if rows.indices.contains(i) { onDouble(rows[i]) } }
     /// 头尾垫的空白有多高 = 上下各被顶栏、输入区盖住多少
     var covered: (top: CGFloat, bottom: CGFloat) { (rows.first.flatMap(ConversationLayout.gapHeight) ?? 0, rows.last.flatMap(ConversationLayout.gapHeight) ?? 0) }
@@ -193,7 +201,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
             let stays: (Row) -> Bool = { r in now[renamed[r.id] ?? r.id] != nil }
             if let few {
                 keepPlace(outsideOnly: new == rows, renamed: renamed, stays: stays) {
-                    rows = new; floating.rowsChanged()
+                    rows = new; floating.rowsChanged(); faces.rowsChanged()
                     NSAnimationContext.runAnimationGroup {
                         $0.duration = 0
                         // 先去掉再插入：两步之间行数和手里的对不上，放在一次更新里，表格到最后才来问
@@ -208,7 +216,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
                     // 已经建出来的原地换内容，不让表格去换一个视图：行里正在走的动画（勾选圈、表情回应、状态图标）才接得上。没建出来的滚到了自然会建
                     for i in few.changed { if let v = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? NSHostingView<AnyView> { v.rootView = cell(rows[i], pick: picker.mark(rows[i])) } }
                 }
-            } else { keepPlace(outsideOnly: new == rows, renamed: renamed, stays: stays) { rows = new; floating.rowsChanged(); table.reloadData() } }
+            } else { keepPlace(outsideOnly: new == rows, renamed: renamed, stays: stays) { rows = new; floating.rowsChanged(); faces.rowsChanged(); table.reloadData() } }
         }
         if jump { toBottom(animated: true) }
         swipe.follow()
@@ -241,7 +249,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
         if born == nil, width > 0, !new.isEmpty { born = t }
         rowGrows = rowGrows.filter { !$0.value.over(t) }
         let flying = tableFlight != nil
-        guard width > 0, atBottom, !Motion.reduced, let c = change else { return nil }
+        guard width > 0, atBottom, newest, !Motion.reduced, let c = change else { return nil }
         // 没有新的、也没有正在升的：归 shiftBefore 管（换成正式消息、表情回应、输入框变高）
         guard flying || !c.fresh.isEmpty else { return nil }
         let fresh = Set(c.fresh), mine = !fresh.isEmpty && new.contains { fresh.contains($0.id) && RowMotion.isMine($0) }
@@ -267,7 +275,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
         }
         let gap = anchor.flatMap { gaps[$0] } ?? gaps.values.max() ?? 0
         // 位置没有变、也没有新的（状态从发送中变成已发送、换成正式消息）：正在走的接着走，重画的行挂上同一段
-        if fresh.isEmpty, gaps.values.allSatisfy({ abs($0) < 0.5 }) { attachRows(); return }
+        if fresh.isEmpty, gaps.values.allSatisfy({ abs($0) < 0.5 }) { rowFlights = sends.keep(rowFlights, RowMotion.mine, RowMotion.curve); attachRows(); return }
         // 正在走的动画在图层上一直没停：从「起步那一刻」它走到的地方接
         let start = clock() + 0.01, base = gap + (b.table?.shift(start) ?? 0)
         let duration = b.mine || fresh.isEmpty ? RowMotion.mine : RowMotion.others
@@ -285,14 +293,18 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
         if let last = rows.lastIndex(where: { gaps[$0.id] != nil }) {
             for r in rows[..<last].suffix(near.length) { if let f = next[r.id], f.alpha < 0.01 { next[r.id] = .init(dy: 0, alpha: 0, start: start + duration * RowMotion.wait, duration: duration * (1 - RowMotion.wait)) } }
         }
+        next = sends.keep(next, duration, RowMotion.curve)
         // 表格已经滚到底，位移把可见区上面的行带下来：这几行要先建好，走完之前也不能当成滚出去了拆掉
         reveal(min(screen, show), until: start + duration)
+        // 刚从输入框里发出来的一条：字从输入框飞过来，不用升上来那一下
+        if fresh.count == 1, let id = fresh.first, let f = sends.launch(id) { next[id] = f }
         // 让出一整屏还多（很长的一条）：旧消息整个滑出去了，表格最多从一屏以下走上来
         rowFlights = next; tableFlight = .init(dy: max(-screen, min(screen, base)), start: start, duration: duration)
         RowMotion.attach(tableFlight!, to: table)
         attachRows()
     }
     func rename(_ m: [String: String]) {
+        sends.rename(m)
         for (a, b) in m { rowFlights[b] = rowFlights.removeValue(forKey: a); rowGrows[b] = rowGrows.removeValue(forKey: a) }
     }
     /// 可见区再往上 more 点、往下 below 点
@@ -324,7 +336,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
         if let g = rowGrows[rows[i].id], !g.over(clock()) { g.attach(to: v); masked = true }
     }
     func stopMotion() {
-        unreveal()
+        unreveal(); sends.cancel()
         guard tableFlight != nil || !rowFlights.isEmpty else { return }
         tableFlight = nil; rowFlights = [:]; RowMotion.clear(table.layer); table.enumerateAvailableRowViews { v, _ in RowMotion.clear(v.layer) }
     }
@@ -362,7 +374,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
         // 正滚过去的半路上：终点跟着变了的行高走，接着滚
         if let g = flight { go(glideY(g)) }
         else if held == nil, let y = parkY() { go(y) }
-        else if atBottom, held == nil || covered.bottom > under { toBottom(animated: false) }
+        else if atBottom, newest, held == nil || covered.bottom > under { toBottom(animated: false) }
         else if let (id, gap) = mark, let j = rows.firstIndex(where: { $0.id == id }) { go(table.rect(ofRow: j).minY - gap) }
         moving = false; moved()
     }
@@ -454,13 +466,18 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
     /// 浮在上面的日期、左滑回复
     private(set) lazy var floating = FloatingDay(self)
     private(set) lazy var swipe = SwipeReply(self)
+    /// 发送时飞进气泡的字、吸底的头像、拖着连选
+    private(set) lazy var sends = SendFlight(self)
+    private(set) lazy var faces = FloatingAvatar(self)
+    private(set) lazy var sweep = DragPick(self)
+    var newest = true
 
     @objc func moved() {
         guard !moving, width > 0, !rows.isEmpty else { return }
         let b = scroll.contentView.bounds, low = b.minY >= lowest - 30
         // 不是这里摆的位置变了（用户滚了、别处让它滚了）：不再守着分界线
         switch park { case let .at(y): if abs(b.minY - min(y, lowest)) > 1 { park = .off }; case .waiting: if !low { park = .off }; case .off: break }
-        report(); floating.moved()
+        report(); floating.moved(); faces.moved()
         // 可能正在画界面，晚一拍再改状态
         if low != atBottom { atBottom = low; DispatchQueue.main.async { self.onAtBottom(self.atBottom) } }
         if !low, b.minY < b.height { DispatchQueue.main.async { self.onNearTop() } }
@@ -469,7 +486,7 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
         let w = scroll.contentView.bounds.width
         guard w > 0 else { return }
         if width > 0, w != width, rows.count > Self.gentleOver, SlideView.easing(scroll) { remeasureGently(); return }
-        if w == width { settle?.cancel(); settle = nil; if atBottom { go(lowest) } }
+        if w == width { settle?.cancel(); settle = nil; if atBottom, newest { go(lowest) }; faces.moved() }
         // 行多时每一行都重新量一遍要几秒（5000 条实测 3–6 秒）：拖窗口、侧栏滑出时宽度是连着变的，等它停下来只量一次
         else if width > 0, rows.count > Self.measureNow {
             settle?.cancel()
@@ -557,6 +574,14 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
         host.sizingOptions = []; host.frame = NSRect(x: 0, y: 0, width: width, height: tableView(table, heightOfRow: i)); host.layoutSubtreeIfNeeded()
         return p.layout
     }
+    /// 气泡（和它底下的按钮、表情回应）画在这一行的哪里。没有气泡的（日期、提示）回 nil。也是在屏幕外照排一遍问出来的
+    func bubble(_ r: Row) -> CGRect? {
+        guard width > 0, let i = rows.lastIndex(of: r) else { return nil }
+        let h = tableView(table, heightOfRow: i), spy = BubbleSpy(), host = NSHostingView(rootView: cell(r))
+        RowAlign.spy = spy; defer { RowAlign.spy = nil }
+        host.sizingOptions = []; host.frame = NSRect(x: 0, y: 0, width: width, height: h); host.layoutSubtreeIfNeeded()
+        return spy.at.map { CGRect(x: Self.side + $0.minX, y: h - $0.height, width: $0.width, height: $0.height) }
+    }
     /// 窗口里的这个点落在哪一行、那一行里的什么位置
     func row(under at: NSPoint) -> (Row, CGPoint)? {
         let p = table.convert(at, from: nil), i = table.row(at: p)
@@ -619,19 +644,22 @@ final class MessageTableView: NSTableView {
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); onWindow?(window != nil) }
     /// 正文选字。按在正文上时表格自己接鼠标，不给行里的按钮：从网址上按住拖动也要能选字。点一下网址该做的事由它代劳
     weak var picker: TextPicker?
+    /// 按在空白处、多选时按在哪儿都行：可能要拖着连选，也由表格接鼠标
+    weak var sweep: DragPick?
     override func hitTest(_ p: NSPoint) -> NSView? {
         guard let v = super.hitTest(p) else { return nil }
         // 只在左键按下的那一刻去问：要把那一行排一遍，平时鼠标移动、滚动都不做
-        guard let e = NSApp.currentEvent, e.type == .leftMouseDown, e.window === window, picker?.wants(e) == true else { return v }
+        guard let e = NSApp.currentEvent, e.type == .leftMouseDown, e.window === window, picker?.wants(e) == true || sweep?.wants(e) == true else { return v }
         return self
     }
     override func mouseDown(with e: NSEvent) {
         // 按住 Control 点就是右键：系统先来问 menu(for:)（自绘菜单已经弹出来了），接着照样发一次按下。这里再当左键点，就会清掉选中的字、顺手打开网址
         if e.modifierFlags.contains(.control) { return }
-        if picker?.down(e.locationInWindow, clicks: e.clickCount, shift: e.modifierFlags.contains(.shift)) != true { super.mouseDown(with: e) }
+        let at = e.locationInWindow, shift = e.modifierFlags.contains(.shift)
+        if picker?.down(at, clicks: e.clickCount, shift: shift) != true, sweep?.down(at, clicks: e.clickCount, shift: shift) != true { super.mouseDown(with: e) }
     }
-    override func mouseDragged(with e: NSEvent) { if picker?.pressing == true { picker?.drag(e.locationInWindow) } else { super.mouseDragged(with: e) } }
-    override func mouseUp(with e: NSEvent) { if picker?.pressing == true { picker?.up(e.locationInWindow) } else { super.mouseUp(with: e) } }
+    override func mouseDragged(with e: NSEvent) { if picker?.pressing == true { picker?.drag(e.locationInWindow) } else if sweep?.pressing == true { sweep?.drag(e.locationInWindow) } else { super.mouseDragged(with: e) } }
+    override func mouseUp(with e: NSEvent) { if picker?.pressing == true { picker?.up(e.locationInWindow) } else if sweep?.pressing == true { sweep?.up(e.locationInWindow) } else { super.mouseUp(with: e) } }
     override func menu(for event: NSEvent) -> NSMenu? { report(event); return nil }
     override func rightMouseDown(with event: NSEvent) { report(event) }
     private func report(_ e: NSEvent) { let i = row(at: convert(e.locationInWindow, from: nil)); if i >= 0 { onRightClick?(i, e.locationInWindow) } }

@@ -9,7 +9,10 @@ import ChatCore
     enum Page: Equatable {
         case relay(RelayCard, chat: String)
         case repeats([ChatMessage], chat: String)
-        var chat: String { switch self { case let .relay(_, c), let .repeats(_, c): return c } }
+        /// 挑一天跳过去（见 DayPicker）
+        case calendar(chat: String)
+        var chat: String { switch self { case let .relay(_, c), let .repeats(_, c), let .calendar(c): return c } }
+        var width: CGFloat { if case .calendar = self { return DayPicker.width }; return 480 }
     }
     private(set) var stack: [Page] = []
     func open(_ p: Page) { stack = [p] }
@@ -54,7 +57,7 @@ struct RowPanelLayer: View {
                     .onPreferenceChange(Tall.self) { tall = $0 }
                     .sheetWell(16).padding([.horizontal, .bottom], GlassLook.native ? 8 : 0)
                 }
-                .frame(width: 480)
+                .frame(width: min(page.width, g.size.width - 24))
                 .modifier(PanelPlate())
                 .transition(Motion.reduced ? .opacity : .opacity.combined(with: .scale(scale: GlassLook.native ? 0.9 : 0.98)))
                 // Esc：往回一层，到头了就关。上面还盖着别的层（大图、资料页、右键菜单、确认框）时让给它们：监听谁先被叫到不固定
@@ -78,6 +81,9 @@ struct RowPanelLayer: View {
                 case let .repeats(ms, _):
                     Text("\(ms.count) 条一样的内容").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                     Text("同一段话连着发了很多条，列表里只留了第一条").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                case .calendar:
+                    Text("跳到某一天").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
+                    Text("去那天的第一条 · 日期按 \(RowTime.zone)").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
             }
             Spacer()
@@ -92,7 +98,7 @@ struct RowPanelLayer: View {
                 if c.items.isEmpty {
                     if c.truncated { note("套得太深了，里面的不再展开") } else if c.abstracts.isEmpty { note("没有内容") }
                     // 只带了摘要（「昵称: 内容」）没带原文的：照摘要画
-                    ForEach(Array(c.abstracts.enumerated()), id: \.offset) { Text($0.element).font(.system(size: Theme.textSize)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
+                    ForEach(Array(c.abstracts.enumerated()), id: \.offset) { Text($0.element).font(TextFace.font(Theme.textSize)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
                 }
                 ForEach(Array(c.items.enumerated()), id: \.offset) { _, it in
                     item(name: it.name, key: it.sender.isEmpty ? it.name : it.sender, time: RowTime.full(Double(it.time))) {
@@ -104,10 +110,11 @@ struct RowPanelLayer: View {
                     }
                 }
             }
+        case let .calendar(chat): DayPicker(chat: chat)
         case let .repeats(ms, _):
             VStack(alignment: .leading, spacing: 14) {
                 if let first = ms.first {
-                    Text(first.plainText).font(.system(size: Theme.textSize)).foregroundStyle(Theme.text2).lineLimit(6).fixedSize(horizontal: false, vertical: true)
+                    Text(first.plainText).font(TextFace.font(Theme.textSize)).foregroundStyle(Theme.text2).lineLimit(6).fixedSize(horizontal: false, vertical: true)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.chip.opacity(0.7), in: .rect(cornerRadius: 10))
                 }
                 let line = Timeline()

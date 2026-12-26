@@ -61,7 +61,8 @@ public struct AppHooks: ViewModifier {
         guard let w = mainWindow, w.attachedSheet == nil else { return }
         ViewerStage.shared.drop()
         if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil); return }
-        w.orderOut(nil)
+        // 听写条跟着窗口看不见了：话筒也关
+        Dictation.shared.stop(); w.orderOut(nil)
     }
     /// 红色按钮、⌘W、「窗口 › 关闭」走的都是「窗口该不该关」这一问：在这里接住，改成收起
     private func interceptClose() {
@@ -97,8 +98,9 @@ public struct AppHooks: ViewModifier {
         if case .loggedOut = store.phase {} else if store.phase != .checking { LoginView.openWebNext = false }
         StatusItemController.shared.update(app)
         // 程序坞角标：有未读的会话数。AppShell 里也会设一次，关掉开关时晚一点再清，保证最后是空的
-        let n = store.phase == .ready ? AppShell.unreadChats(app) : 0   // 和标签栏红点同一个口径：手动标为未读的也算
-        if set.flag("dockBadge", true) { NSApp.dockTile.badgeLabel = n > 0 ? "\(n)" : nil }
+        // 数会话还是数消息、免打扰的算不算，见 DockBadge
+        let label = store.phase == .ready ? DockBadge.text(app) : nil
+        if set.flag("dockBadge", true) { NSApp.dockTile.badgeLabel = label }
         else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if !set.flag("dockBadge", true) { NSApp.dockTile.badgeLabel = nil } } }
         rememberChat(app)
     }
@@ -118,6 +120,7 @@ public struct AppHooks: ViewModifier {
     /// 全局的 Esc 和回车：只管主窗口，面板开着、输入法正在拼字时不插手
     private func key(_ e: NSEvent) -> NSEvent? {
         if ViewerStage.shared.eats(e) { return nil }
+        if let app, app.lock.locked { return Self.whileLocked(e) }
         if e.keyCode == 36 || e.keyCode == 76 { return enter(e) }
         if let c = AppChords.command(e.keyCode, e.charactersIgnoringModifiers ?? "", e.modifierFlags) { return chord(c, e) }
         guard e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return e }
@@ -131,6 +134,7 @@ public struct AppHooks: ViewModifier {
         let ui = app.ui
         // 合并转发、刷屏折叠的面板盖在聊天上：这一下归它（它自己接 Esc），不越过它去收后面的多选、群内搜索
         if ui.menu == nil, ui.pages.isEmpty, ui.viewer == nil, !RowPanelState.shared.stack.isEmpty { return e }
+        if Self.listTakesEsc(menu: ui.menu != nil) { return e }
         // 置顶消息的下拉列表开着：先归它（聊天区自己的监听会收），不越过它去退出多选
         if ui.menu == nil, ui.pages.isEmpty, ui.viewer == nil, MenuCenter.shared.pinList != nil { return e }
         // 消息里选着字：也先归聊天区的监听（它清掉选中），不越过它去收群内搜索
@@ -140,11 +144,25 @@ public struct AppHooks: ViewModifier {
         // 不在聊天页时，聊天页里的多选、群内搜索看不见，不算可收的层
         let inChat = ui.tab == .chats
         guard let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: !ui.pages.isEmpty, viewer: ui.viewer != nil, selecting: inChat && ui.selecting, chatSearch: inChat && ui.chatSearch != nil, typing: text != nil,
-                                              blank: Self.blank(text, app), panel: ComposerMemory.opened(app) != nil, listSearch: inChat && ChatListState.shared.searching, folder: inChat && app.listFolder != "all") else { return e }
+                                              blank: Self.blank(text, app), panel: ComposerMemory.opened(app) != nil, listSearch: inChat && (ChatListState.shared.searching || ChatListState.shared.kind != .chats), folder: inChat && !(ui.frame.single && ui.frame.detail) && app.listFolder != "all") else {
+            // 单栏、什么都没开着：Esc 回到列表
+            guard ui.frame.single, ui.frame.detail, text == nil || Self.blank(text, app) else { return e }
+            MenuCenter.shared.handledKey = e.timestamp; ui.toList(); return nil
+        }
         // 记下这一下已经用掉了：别的监听后看到时，上面那层已经没了，不记的话它们会接着再收一层
         MenuCenter.shared.handledKey = e.timestamp
         AppCommands.close(t, app)
         return nil
+    }
+    /// 会话预览开着、列表里有一行滑开着、正拿着一个会话：各有各的监听，这一下 Esc 归它们，不越过去退出多选、换回「全部」
+    static func listTakesEsc(menu: Bool) -> Bool { !menu && ChatPeek.shared.chat != nil || RowReveal.shared.resting || ChatCarry.shared.id != nil }
+    /// 锁着时：按键只给密码框。确认框（忘记密码）问着时，回车是确认、Esc 是取消；别的快捷键一概不做
+    static func whileLocked(_ e: NSEvent) -> NSEvent? {
+        let ask = ConfirmCenter.shared
+        if ask.current != nil {
+            switch e.keyCode { case 53: ask.cancel(); return nil; case 36, 76: ask.accept(); return nil; default: return e.modifierFlags.contains(.command) ? e : nil }
+        }
+        return e
     }
     /// 焦点在空着的聊天输入框里，而且没有引用、没开表情那些面板：Esc 对它没有用处
     static func blank(_ text: NSTextView?, _ app: AppModel) -> Bool {
@@ -155,7 +173,7 @@ public struct AppHooks: ViewModifier {
     private func chord(_ c: String, _ e: NSEvent) -> NSEvent? {
         guard let app, app.store.phase == .ready, app.ui.menu == nil, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
         guard e.timestamp != MenuCenter.shared.handledKey, (w.firstResponder as? NSTextView)?.hasMarkedText() != true else { return e }
-        guard AppCommands.allowed(c, ready: true, sheet: app.ui.sheet, asking: ConfirmCenter.shared.current != nil) else { return e }
+        guard AppCommands.allowed(c, ready: true, sheet: app.ui.sheet, asking: ConfirmCenter.shared.current != nil, locked: app.lock.locked) else { return e }
         MenuCenter.shared.handledKey = e.timestamp
         AppCommands.run(c, app); return nil
     }

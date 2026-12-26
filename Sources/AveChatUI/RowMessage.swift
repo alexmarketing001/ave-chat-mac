@@ -26,7 +26,6 @@ struct MessageRow: View {
     let m: ChatMessage, mine: Bool, joined: Bool, time: String, atMe: Bool, chat: String
     var end = true
     @Environment(AppModel.self) private var app
-    @Environment(\.imageLoader) private var loader
     /// 这一行正选着字（或者正在问每个字画在哪）时才有，平时是空的
     @Environment(\.pickMark) private var pick
 
@@ -73,8 +72,15 @@ struct MessageRow: View {
         case .media:
             VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
                 if showName { namePill }
-                ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in
-                    MediaPiece(piece: p, ctx: ctx(i), stamp: i == m.pieces.count - 1 ? Stamp(time: time, mine: mine, onMedia: true) : nil)
+                if m.pieces.count == 1 { media(0) }
+                else {
+                    // 连着的几张图拼成一块
+                    ForEach(Array(AlbumRun.make(m.pieces).enumerated()), id: \.offset) { _, run in
+                        switch run {
+                        case let .one(i): media(i)
+                        case let .album(r): AlbumView(pieces: m.pieces, range: r, stamp: r.upperBound == m.pieces.count ? Stamp(time: time, mine: mine, onMedia: true) : nil) { ctx($0) }
+                        }
+                    }
                 }
                 let r = reactions
                 if !r.isEmpty { ReactionBar(items: r, chat: chat, seq: m.seq, style: .floating) }
@@ -82,25 +88,14 @@ struct MessageRow: View {
         }
     }
 
+    private func media(_ i: Int) -> some View { MediaPiece(piece: m.pieces[i], ctx: ctx(i), stamp: i == m.pieces.count - 1 ? Stamp(time: time, mine: mine, onMedia: true) : nil) }
     private func ctx(_ i: Int, red: Bool = false) -> PieceContext { PieceContext(chat: chat, mine: mine, title: "\(m.name) · \(time)", atAll: m.atAll, onRed: red, seq: m.seq, index: i) }
     private var showName: Bool { !mine && !joined }
     private var reactions: [(emoji: String, count: Int, mine: Bool)] { app.local.reactions(chat, m.seq) }
     private var name: String { app.name(of: m.senderID, fallback: m.name) }
 
-    /// 头像只画在一组的最后一条旁边。滚动时每一屏要画十来个，所以挑最省的画法：
-    /// 取到过的图用事先裁好的小圆图；没有头像的直接写名字的第一个字；只有头一回见、图还没到的才走「先占位、取到了再换」
-    private var avatar: some View {
-        let path = app.store.mediaPath(m.avatarURL)
-        return Button { app.ui.profile = m.senderID } label: {
-            if let path {
-                if let round = loader?.cached(path).flatMap({ RowAvatar.round($0, key: path) }) { Image(decorative: round, scale: RowAvatar.scale) }
-                else { Avatar(name: m.name, key: m.senderID, path: path, size: RowStyle.avatar) }
-            } else {
-                let c = RowAvatar.colors(m.senderID)
-                Text(RowAvatar.letter(m.name)).font(.system(size: RowStyle.avatar * 0.38, weight: .medium)).foregroundStyle(c.ink).frame(width: RowStyle.avatar, height: RowStyle.avatar).background(c.bg, in: .circle)
-            }
-        }.buttonStyle(.plain).help("看 \(m.name) 的资料").accessibilityLabel("\(m.name) 的头像")
-    }
+    /// 头像只画在一组的最后一条旁边；这一组跨着屏幕底边时由浮着的那个顶替（见 FloatingAvatar）
+    private var avatar: some View { RowFace(m: m, seat: .of(chat, m.seq)) }
     /// 置顶、收藏的小标记：挂在气泡外面，不占气泡里的位置（加上、去掉都不会让文字重新折行）
     private func marks(_ pinned: Bool, _ saved: Bool) -> some View {
         HStack(spacing: 3) {
@@ -130,8 +125,15 @@ struct MessageRow: View {
             if showName { Button { app.ui.profile = m.senderID } label: { nameLine(red ? .white : NameColor.of(m.senderID)) }.buttonStyle(.plain) }
             if let q = m.quote { QuoteBlock(quote: q, chat: chat, onDark: red) }
             if m.pieces.count == 1 { piece(m.pieces[0], 0, inline, red) }
-            else if m.pieces.isEmpty { Text("[空消息]").font(.system(size: Theme.textSize)).foregroundStyle(Theme.muted) }
-            else { ForEach(Array(m.pieces.enumerated()), id: \.offset) { i, p in piece(p, i, inline && i == m.pieces.count - 1, red) } }
+            else if m.pieces.isEmpty { Text("[空消息]").font(TextFace.font(Theme.textSize)).foregroundStyle(Theme.muted) }
+            else {
+                ForEach(Array(AlbumRun.make(m.pieces).enumerated()), id: \.offset) { _, run in
+                    switch run {
+                    case let .one(i): piece(m.pieces[i], i, inline && i == m.pieces.count - 1, red)
+                    case let .album(r): AlbumView(pieces: m.pieces, range: r, corner: 10) { ctx($0, red: red) }
+                    }
+                }
+            }
             if let card { PreviewCard(preview: card.preview, at: card.at) { if !app.ui.selecting { app.reply(to: m, in: chat) } } }
             // 给右下角的时间留位置：有表情回应时和它们排一行；最后一段不是文字时单占一小行
             if !r.isEmpty { HStack(alignment: .bottom, spacing: 8) { ReactionBar(items: r, chat: chat, seq: m.seq, style: mine ? .mine : .other); Stamp.text(time, mine: mine && !red).hidden() } }
@@ -225,7 +227,7 @@ struct ReactionBar: View {
     var body: some View {
         Flow(spacing: 5) {
             ForEach(items, id: \.emoji) { r in
-                ReactionPill(emoji: r.emoji, count: r.count, mine: r.mine, style: style, fresh: FreshReactions.shared.has(chat, seq, r.emoji)) { MenuActions.toggleReaction(r.emoji, chat: chat, seq: seq, app) }
+                ReactionPill(emoji: r.emoji, count: r.count, mine: r.mine, style: style, fresh: FreshReactions.shared.has(chat, seq, r.emoji), key: EmojiFlight.shared.expects(chat, seq, r.emoji) ? EmojiFlight.key(chat, seq, r.emoji) : nil) { MenuActions.toggleReaction(r.emoji, chat: chat, seq: seq, app) }
                     .transition(.asymmetric(insertion: .identity, removal: Motion.appear(.scale(scale: 0.1))))
             }
         }
@@ -244,13 +246,21 @@ struct ReactionBar: View {
 }
 
 private struct ReactionPill: View {
-    let emoji: String, count: Int, mine: Bool, style: ReactionBar.Style, fresh: Bool, tap: () -> Void
+    let emoji: String, count: Int, mine: Bool, style: ReactionBar.Style, fresh: Bool
+    /// 有表情正从菜单飞过来：落下之前先空着那一格（见 EmojiFlight）
+    var key: String? = nil
+    let tap: () -> Void
     @State private var here = false
+    /// 等着的是哪一个、落下了的是哪一个。起飞以后外面就不再给 key 了，要自己记着
+    @State private var due: String?
+    @State private var landed: String?
+    @State private var bump = false
     var body: some View {
-        let out = fresh && !here
+        let out = fresh && !here, mark = key ?? due, waiting = mark != nil && landed != mark
         Button(action: tap) {
             HStack(spacing: 3) {
-                Text(emoji).font(.system(size: 13))
+                Text(emoji).font(.system(size: 13)).opacity(waiting ? 0 : 1).scaleEffect(bump ? EmojiFlight.bump : 1)
+                    .background { if let mark, waiting { EmojiLanding(key: mark) { flew in landed = mark; if flew { bump = true; withAnimation(.spring(duration: 0.3, bounce: 0.4)) { bump = false } } } } }
                 Text("\(count)").font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(mine ? Color.white : style == .floating ? Theme.text2 : Theme.accentInk)
                     .contentTransition(.numericText(value: Double(count))).animation(Motion.row, value: count)
             }
@@ -260,7 +270,9 @@ private struct ReactionPill: View {
         }
         .buttonStyle(.press).help(mine ? "取消我点的这个表情（仅本机）" : "我也点一个（仅本机）")
         .accessibilityLabel("\(emoji) \(count) 人" + (mine ? "，我点过" : ""))
-        .scaleEffect(out ? Motion.scale(0.1) : 1).opacity(out ? 0 : 1)
+        // 等表情飞过来的这个不弹：弹的时候位置在变，落点就不准了
+        .scaleEffect(out && !waiting ? Motion.scale(0.1) : 1).opacity(out ? 0 : 1)
+        .onChange(of: key, initial: true) { _, k in if let k { due = k; landed = nil } }
         .onAppear { if fresh { withAnimation(Motion.reduced ? .easeOut(duration: Motion.Time.fade) : .spring(duration: 0.3, bounce: 0.3)) { here = true } } else { here = true } }
     }
 }

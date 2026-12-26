@@ -54,11 +54,10 @@ import ChatCore
         while Date() < end || n < 30 { each(); n += 1; try? await Task.sleep(for: .milliseconds(5)); layout() }
         each()
     }
-    /// 等到成立为止，最多十秒。成立了就马上往下走
+    /// 等到成立为止，最多看两千次（闲着时十几秒）。成立了就马上往下走。数次数不看钟：主线程被别的测试占住的那段不算在等的时间里
     @discardableResult static func until(_ ok: () -> Bool, _ each: () -> Void = {}) async -> Bool {
-        let end = Date().addingTimeInterval(10)
-        while !ok() { if Date() > end { return false }; each(); try? await Task.sleep(for: .milliseconds(5)) }
-        return true
+        for _ in 0..<2000 { if ok() { return true }; each(); try? await Task.sleep(for: .milliseconds(5)) }
+        return ok()
     }
 }
 

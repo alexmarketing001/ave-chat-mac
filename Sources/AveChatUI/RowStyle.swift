@@ -126,9 +126,14 @@ struct BubbleShape: InsettableShape {
     }
 }
 
+/// 问一行的气泡画在哪（见 MessageTableDriver.bubble）：x 从内容区左边算起，y 从气泡顶上算起
+final class BubbleSpy { var at: CGRect? }
+
 /// 一行消息怎么摆：第一个子视图是内容（气泡），靠左或靠右，最宽不超过 bubbleWidth；第二个（可以没有）是头像，贴在内容左边的底下。
 /// 宽度只看整行有多宽，不看旁边多了什么（头像）；多选的勾是盖上去的，不占这里的位置：这样进出多选时文字不会重新折行，行高不变
 struct RowAlign: Layout {
+    /// 平时是空的；只有在屏幕外照排一遍问位置的那一小下才有
+    nonisolated(unsafe) static var spy: BubbleSpy?   // 只在主线程上用
     var trailing: Bool
     /// 靠左时头像那一格的宽：内容从它右边开始，不管这一行画不画头像
     var inset: CGFloat = 0
@@ -141,6 +146,7 @@ struct RowAlign: Layout {
     func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let v = subviews.first else { return }
         let size = v.sizeThatFits(offer(b.width))
+        if let spy = Self.spy { spy.at = CGRect(x: trailing ? b.width - size.width : inset, y: 0, width: size.width, height: size.height) }
         v.place(at: CGPoint(x: trailing ? b.maxX - size.width : b.minX + inset, y: b.maxY), anchor: .bottomLeading, proposal: offer(b.width))
         if subviews.count > 1 { subviews[1].place(at: CGPoint(x: b.minX, y: b.maxY), anchor: .bottomLeading, proposal: .unspecified) }
     }
@@ -242,7 +248,10 @@ struct Stamp: View {
     /// 要跳到某条消息时用：它要是被折叠收起来了，列表里没有它那一行，就跳到同一段话还画着的那一条
     func shown(_ seq: Int, chat: String, app: AppModel) -> Int { refresh(chat, app); return stand[seq] ?? seq }
     private func refresh(_ chat: String, _ app: AppModel) {
-        let c = app.store.conversations[chat] ?? Conversation(), hide = app.local.data.hiddenMessages[chat] ?? [], me = app.store.me
+        var c = app.store.conversations[chat] ?? Conversation()
+        // 摆着很早以前的一段时，正在发的、没发出去的不排在它下面
+        if c.aside { c.outgoing = [] }
+        let hide = app.local.data.hiddenMessages[chat] ?? [], me = app.store.me
         let mark = c.unreadAfter.map { [$0, c.unreadUpTo] } ?? []
         let today = Int(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)
         if chat != self.chat || today != day || me != self.me || hide != hidden || mark != unread || c.outgoing != outgoing || !Self.same(c.messages, messages) {

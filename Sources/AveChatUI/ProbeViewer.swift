@@ -11,6 +11,7 @@ import ChatCore
 ///   drag=dx,dy             按住图拖这么多再松手
 ///   menu=x,y / menu        在图上点右键；不给位置就是点「更多」
 ///   choose=copy            点菜单里的一项（ViewerAction 的名字）
+///   go=3                   翻到这一串里的第 3 张；mouse=x,y 鼠标到了大图的哪一点（看那段字露不露）
 ///   hold=0.4 / hold=       飞到四成就停住，等着拍；空的 = 放开
 ///   state                  打印窗口、图、焦点现在什么样
 extension Probe {
@@ -39,6 +40,8 @@ extension Probe {
             if n.count == 2 { mouse(.rightMouseDown, CGPoint(x: n[0], y: n[1])); mouse(.rightMouseUp, CGPoint(x: n[0], y: n[1])) }
             else { let p = CGPoint(x: c.bounds.width - MediaViewer.margin - MediaViewer.cell / 2, y: c.bounds.height - MediaViewer.bottom - MediaViewer.cell / 2); mouse(.leftMouseDown, p); mouse(.leftMouseUp, p) }
         case "choose": if let a = ViewerAction(rawValue: v) { stage.choose(a) }
+        case "go": if let m = stage.model, let i = n.first.map({ Int($0) - 1 }), m.around.indices.contains(i) { ui.viewer = m.around[i] }
+        case "mouse": if n.count == 2, let c = stage.canvas { stage.model?.clock.moved(CaptionClock.spot(CGPoint(x: n[0], y: n[1]), picture: c.rest.rect, height: c.bounds.height)) }
         case "hold": ViewerCanvas.hold = Double(v)
         case "state":
             let w = stage.window, c = stage.canvas, m = stage.model

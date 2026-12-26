@@ -76,7 +76,8 @@ private func row(_ n: Int, _ extra: String = "") -> Row {
                 // 没有窗口的事件给的是屏幕坐标：对准第 3 条
                 let r = d.table.convert(d.table.rect(ofRow: 2), to: nil), p = w.convertPoint(toScreen: NSPoint(x: r.midX, y: r.midY)); c.location = CGPoint(x: p.x, y: NSScreen.screens[0].frame.maxY - p.y); return NSEvent(cgEvent: c)!
             }
-            return [d.swipe.take(e(dx, 1))] + (1..<n).map { _ in d.swipe.take(e(dx, 2)) } + [d.swipe.take(e(0, 4))]
+            func hand(_ e: NSEvent) -> Bool { ScrollTurns.hand(e, to: [d.swipe]) }
+            return [hand(e(dx, 1))] + (1..<n).map { _ in hand(e(dx, 2)) } + [hand(e(0, 4))]
         }
         #expect(swipe(-15, 10).allSatisfy { $0 } && got == [3])
         #expect(swipe(-15, 5).allSatisfy { $0 } && got == [3], "没到线就松手：只是弹回去")

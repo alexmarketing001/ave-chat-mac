@@ -128,7 +128,7 @@ struct ImageHeld: Equatable {
     }
 }
 
-/// 会动的表情（GIF、动态 WebP）盖在静态图上面播。窗口看不见、应用不在前台、滚出去时都停着，不白耗电
+/// 会动的表情（GIF、动态 WebP）盖在静态图上面播。窗口看不见、应用不在前台、滚出去、开了「省电」时都停着，不白耗电
 struct MovingImage: NSViewRepresentable {
     let data: Data
     func makeNSView(context: Context) -> Player { Player(data) }
@@ -140,14 +140,14 @@ struct MovingImage: NSViewRepresentable {
         private var ticket: Ticket?
         init(_ d: Data) {
             data = d; super.init(frame: .zero); wantsLayer = true; layer?.contentsGravity = .resizeAspect
-            for n in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSWindow.didChangeOcclusionStateNotification] { NotificationCenter.default.addObserver(self, selector: #selector(check), name: n, object: nil) }
+            for n in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSWindow.didChangeOcclusionStateNotification, PowerSave.changed] { NotificationCenter.default.addObserver(self, selector: #selector(check), name: n, object: nil) }
         }
         required init?(coder: NSCoder) { fatalError() }
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); check() }
         override func hitTest(_ p: NSPoint) -> NSView? { nil }
         var playing: Bool { ticket != nil }
         @objc private func check() {
-            let on = window != nil && window!.occlusionState.contains(.visible) && NSApp.isActive
+            let on = window != nil && window!.occlusionState.contains(.visible) && NSApp.isActive && !PowerSave.on
             if !on { ticket?.stop = true; ticket = nil; return }
             guard ticket == nil else { return }
             let t = Ticket(); ticket = t

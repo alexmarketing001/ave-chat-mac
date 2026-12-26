@@ -29,6 +29,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>点了输入框旁边的话筒以后，把你说的话写成字。只在你点了以后才听。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>把你说的话写成字放进输入框。只用这台电脑上的识别，声音不发到网上。</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 P

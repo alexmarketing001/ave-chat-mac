@@ -53,7 +53,7 @@ struct SwipeLeft {
 }
 
 /// 一张消息列表上的左滑：听触控板、让那一行跟着手指走、右边露出箭头
-@MainActor final class SwipeReply {
+@MainActor final class SwipeReply: ScrollTaker {
     struct Hooks {
         /// 现在让不让滑（多选、上面盖着别的层时不让）
         var can: () -> Bool = { false }
@@ -66,7 +66,7 @@ struct SwipeLeft {
     static private(set) var alive = 0
     var hooks = Hooks()
     private unowned let d: MessageTableDriver
-    private var monitor: Any?, track = SwipeLeft(), held: [NSEvent] = []
+    private var on = false, track = SwipeLeft(), held: [NSEvent] = []
     private var aimed: ChatMessage?
     /// 正滑着哪一行、那一行跟着走了多少
     private(set) var row: String?
@@ -78,26 +78,24 @@ struct SwipeLeft {
     private weak var pulled: NSView?
 
     init(_ d: MessageTableDriver) { self.d = d }
-    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
     func listen() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in MainActor.assumeIsolated { self?.take(e) ?? false } ? nil : e }
-        Self.alive += 1
+        guard !on else { return }
+        on = true; ScrollTurns.shared.join(self); Self.alive += 1
     }
-    func stop() { reset(); held = []; if let m = monitor { NSEvent.removeMonitor(m); monitor = nil; Self.alive -= 1 } }
+    func stop() { reset(); held = []; if on { on = false; ScrollTurns.shared.leave(self); Self.alive -= 1 } }
+    var home: NSWindow? { d.table.window }
 
-    /// 回 true = 这一下归我，别往下传
-    func take(_ e: NSEvent) -> Bool {
+    func hear(_ e: NSEvent) -> ScrollSay {
         let s = SwipeBack.Sample(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, kind: SwipeListener.kind(e), at: e.timestamp)
         switch track.feed(s, can: { find(e) }) {
-        case .pass: return false
-        case .hold: held.append(e); return true
-        case .giveBack: let l = held; held = []; for h in l { (h.window ?? d.table.window)?.sendEvent(h) }; return false
-        case let .grab(x): held = []; if let aimed { begin("m\(aimed.seq)"); drag(x) }; return true
-        case let .drag(x): drag(x); return true
-        case let .release(_, _, cancelled): release(cancelled: cancelled); return true
-        case .swallow: return true
+        case .pass: return .pass
+        case .hold: held.append(e); return .mine
+        case .giveBack: let l = held; held = []; return .back(l)
+        case let .grab(x): held = []; if let aimed { begin("m\(aimed.seq)"); drag(x) }; return .mine
+        case let .drag(x): drag(x); return .mine
+        case let .release(_, _, cancelled): release(cancelled: cancelled); return .mine
+        case .swallow: return .mine
         }
     }
     /// 鼠标下面是不是一条能回复的消息

@@ -53,6 +53,14 @@ extension View {
     func glassPlate(_ radius: CGFloat = 16) -> some View {
         environment(\.flatButtons, GlassLook.native).background { Color.clear.glass(RoundedRectangle(cornerRadius: radius, style: .continuous)).glassFollowsLook() }
     }
+    /// 盖在字上的透镜：透明的那种玻璃，字透过来、在边上折弯。只有分段切换按住时用（见 GlassLens.swift），老系统上什么都没有
+    @ViewBuilder func lensGlass<S: InsettableShape>(_ shape: S) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), GlassLook.native { glassEffect(.clear, in: shape) } else { self }
+        #else
+        self
+        #endif
+    }
     /// 同一个 GlassGroup 里会出现、消失、互相变成对方的玻璃，各给一个名字
     func glassID<ID: Hashable & Sendable>(_ id: ID, in space: Namespace.ID) -> some View { modifier(GlassName(id: id, space: space)) }
 }
@@ -277,7 +285,7 @@ struct PushButton: View {
 }
 
 // ---- 选中的那一块流过去 ----
-private struct FlowSpots: PreferenceKey {
+struct FlowSpots: PreferenceKey {
     static var defaultValue: [AnyHashable: Anchor<CGRect>] { [:] }
     static func reduce(value: inout [AnyHashable: Anchor<CGRect>], nextValue: () -> [AnyHashable: Anchor<CGRect>]) { value.merge(nextValue()) { $1 } }
 }
@@ -333,13 +341,15 @@ private struct FlowPill<S: InsettableShape>: View {
     }
 }
 
-/// 分段切换：几个选项里选一个。选中块是一块玻璃，换的时候流过去
+/// 分段切换：几个选项里选一个。选中块是一块玻璃，换的时候流过去；新系统上按住会浮起来变成透镜，能拖着走（见 GlassLens.swift）
 struct GlassSegments<ID: Hashable>: View {
     let options: [(id: ID, name: String)]
     @Binding var selection: ID
     var height: CGFloat = 28
     /// 平分给它的宽度
     var even = false
+    /// 选中块浮起来了：底下那一块让开
+    @State private var up = false
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.id) { o in
@@ -351,8 +361,10 @@ struct GlassSegments<ID: Hashable>: View {
             }
         }
         // 系统玻璃的阴影比轨道还大，会把外面的白底染灰：裁在轨道里
-        .flowPill(selection, Capsule(), .glass())
+        .flowPill(up ? nil : selection, Capsule(), .glass())
         .padding(2).clipShape(.capsule).background(Theme.chip, in: .capsule)
+        // 透镜比轨道高，放在裁切外面
+        .glassLens(options.map(\.id), $selection, up: $up)
     }
 }
 

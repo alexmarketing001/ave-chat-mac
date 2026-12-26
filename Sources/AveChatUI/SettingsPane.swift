@@ -2,25 +2,62 @@ import SwiftUI
 import AppKit
 import ChatCore
 
-/// 中间一栏（设置页）：账号卡片 + 一组一组的入口。选中的那一页是 app.ui.settingsPage
+/// 中间一栏（设置页）：搜索框、账号卡片 + 一组一组的入口。选中的那一页是 app.ui.settingsPage。搜着的时候下面换成结果
 struct SettingsList: View {
     @Environment(AppModel.self) private var app
+    @State private var query = ""
+    @State private var hits: [SettingsHit] = []
+    @State private var at = 0
+    /// 只剩一列头像
+    @Environment(\.listSlim) private var slim
+    /// 展开以后把焦点给搜索框、收起时放开；焦点现在在不在它那里
+    @State private var focus = 0
+    @State private var blur = 0
+    @State private var typing = false
+    /// 一列头像时点了放大镜：等列表展开、搜索框出来再给焦点
+    @State private var wants = false
     var body: some View {
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        ScrollViewReader { proxy in
+            ScrollView { if searching { SettingsResults(hits: hits, query: query, at: at) { open($0) } } else { entries } }
+                // 不留系统滚动条的位置：接着鼠标时它会占掉右边一条，内容就偏左了
+                .scrollIndicators(.never)
+                .floatingTop(Theme.card) { if slim { slimHead } else { VStack(spacing: 0) {
+                    Text("设置").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 52)
+                    SettingsSearchBox(query: $query, focus: focus, blur: blur, onFocus: { typing = $0 }) { d in
+                        guard !hits.isEmpty else { return }
+                        at = min(max(0, at + d), hits.count - 1); proxy.scrollTo(hits[at].id)
+                    } onSubmit: { open(at) }.onAppear { if wants { wants = false; DispatchQueue.main.async { focus += 1 } } }
+                } } }
+        }
+        // 一列头像时点放大镜：展开来搜，搜完收回去
+        .onChange(of: typing || searching) { _, on in if !on { app.ui.frame.fold() } }
+        .onChange(of: slim) { _, on in if on { wants = false; query = ""; typing = false; blur += 1 } }
+        .onAppear { app.ui.frame.fold() }
+        .onChange(of: query) { _, q in hits = SettingsIndex.find(q, SettingsIndex.all(sendWithEnter: app.settings.sendWithEnter)); at = 0 }
+    }
+    private func open(_ i: Int) {
+        guard hits.indices.contains(i) else { return }
+        at = i; SettingsSpot.open(hits[i], app)
+        // 展开的那一截盖着设置页的左边：选好了就收回去，不然看不全落在哪一行
+        if app.ui.frame.peeking { query = ""; blur += 1 }
+    }
+    private var slimHead: some View {
+        IconButton(icon: "magnifyingglass", help: "搜索设置", look: GlassLook.native ? .glass : .bare, rim: true) {
+            wants = true; withAnimation(ListFrame.snap) { app.ui.frame.peek = true }
+        }.glassFollowsLook().frame(maxWidth: .infinity).padding(.top, app.settings.foldersOnTop ? 36 : 10).padding(.bottom, 8)
+    }
+    private var entries: some View {
         // 聊天分组页盖着时选中的是它；退回去，选中的又是原来那一页
         let now = app.ui.foldersOpen ? "folders" : SettingsCatalog.normalized(app.ui.settingsPage)
-        ScrollView {
-            VStack(spacing: 0) {
-                AccountCard(on: now == "account").flowItem("account")
-                ForEach(Array(SettingsCatalog.groups.enumerated()), id: \.offset) { _, group in
-                    VStack(spacing: 2) { ForEach(group) { p in PageEntry(page: p, value: value(p.id), on: now == p.id).flowItem(p.id) } }.padding(.top, 14)
-                }
+        return VStack(spacing: 0) {
+            AccountCard(on: now == "account").flowItem("account")
+            ForEach(Array(SettingsCatalog.groups.enumerated()), id: \.offset) { _, group in
+                VStack(spacing: 2) { ForEach(group) { p in PageEntry(page: p, value: value(p.id), on: now == p.id).flowItem(p.id) } }.padding(.top, 14)
             }
-            // 选中的那一块从原来那一项滑到新的一项，不是各自亮灭
-            .flowPill(now, RoundedRectangle(cornerRadius: 11, style: .continuous), .fill(Theme.accentSolid)).padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 80)
         }
-        // 不留系统滚动条的位置：接着鼠标时它会占掉右边一条，内容就偏左了
-        .scrollIndicators(.never)
-        .floatingTop(Theme.card) { Text("设置").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(maxWidth: .infinity).frame(height: 52) }
+        // 选中的那一块从原来那一项滑到新的一项，不是各自亮灭
+        .flowPill(now, RoundedRectangle(cornerRadius: 11, style: .continuous), .fill(Theme.accentSolid)).padding(.horizontal, 8).padding(.top, 2).padding(.bottom, slim ? TabBar.slimRoom + 14 : 80)
     }
     /// 入口右边的当前值
     private func value(_ id: String) -> String {
@@ -43,10 +80,11 @@ private struct AccountCard: View {
     @Environment(AppModel.self) private var app
     let on: Bool
     @State private var hover = false
+    @Environment(\.listSlim) private var slim
     var body: some View {
         let store = app.store
         Button { SettingsDepth.shared.page = nil; app.ui.openSettings("account") } label: {
-            HStack(spacing: 12) {
+            if slim { PersonAvatar(uid: store.me, name: store.myName.isEmpty ? store.me : store.myName, size: 50).frame(maxWidth: .infinity).padding(.vertical, 8).contentShape(.rect) } else { HStack(spacing: 12) {
                 PersonAvatar(uid: store.me, name: store.myName.isEmpty ? store.me : store.myName, size: 58)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(store.myName.isEmpty ? "—" : store.myName).font(.system(size: 15.5, weight: .medium)).foregroundStyle(on ? .white : Theme.text).lineLimit(1)
@@ -58,7 +96,7 @@ private struct AccountCard: View {
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(on ? .white.opacity(0.7) : Theme.faint)
-            }.padding(.horizontal, 10).padding(.vertical, 10).background(hover && !on ? Theme.hover : .clear, in: .rect(cornerRadius: 12)).contentShape(.rect).animation(Motion.row, value: on)
+            }.padding(.horizontal, 10).padding(.vertical, 10).background(hover && !on ? Theme.hover : .clear, in: .rect(cornerRadius: 12)).contentShape(.rect).animation(Motion.row, value: on) }
         }.buttonStyle(.plain).onHover { hover = $0 }.accessibilityLabel("我的账号")
     }
 }
@@ -68,16 +106,17 @@ private struct PageEntry: View {
     @Environment(AppModel.self) private var app
     let page: SettingsPage, value: String, on: Bool
     @State private var hover = false
+    @Environment(\.listSlim) private var slim
     var body: some View {
         Button { SettingsDepth.shared.page = nil; app.ui.openSettings(page.id) } label: {
-            HStack(spacing: 11) {
+            if slim { IconTile(icon: page.icon, color: on ? .white.opacity(0.22) : page.color, size: 30).frame(maxWidth: .infinity).frame(height: 46).background(hover && !on ? Theme.hover : .clear, in: .rect(cornerRadius: 11)).contentShape(.rect).help(page.name) } else { HStack(spacing: 11) {
                 IconTile(icon: page.icon, color: on ? .white.opacity(0.22) : page.color)
                 Text(page.name).font(.system(size: 14)).foregroundStyle(on ? .white : Theme.text)
                 Spacer(minLength: 8)
                 if !value.isEmpty { Text(value).font(.system(size: 12.5)).foregroundStyle(on ? .white.opacity(0.85) : Theme.muted).lineLimit(1) }
                 Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(on ? .white.opacity(0.7) : Theme.faint)
-            }.padding(.horizontal, 10).frame(height: 40).background(hover && !on ? Theme.hover : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect).animation(Motion.row, value: on)
-        }.buttonStyle(.plain).onHover { hover = $0 }.accessibilityAddTraits(on ? .isSelected : [])
+            }.padding(.horizontal, 10).frame(height: 40).background(hover && !on ? Theme.hover : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect).animation(Motion.row, value: on) }
+        }.buttonStyle(.plain).onHover { hover = $0 }.accessibilityLabel(page.name).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -109,7 +148,7 @@ struct ShortcutCard: View {
                         if !l.note.isEmpty { Text(l.note).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     KeyCombo(combos: l.combos)
-                }.padding(.horizontal, 14).padding(.vertical, l.note.isEmpty ? 0 : 7).frame(minHeight: compact ? 38 : 44)
+                }.padding(.horizontal, 14).padding(.vertical, l.note.isEmpty ? 0 : 7).frame(minHeight: compact ? 38 : 44).settingsSpot(.row, l.title)
             }
         }
     }

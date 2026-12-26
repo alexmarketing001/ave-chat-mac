@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import ChatCore
 
-/// 设置 › 外观：上面是聊天的小预览，下面选浅色 / 深色、主色、聊天背景、字号
+/// 设置 › 外观：上面是聊天的小预览，下面选浅色 / 深色、主色、聊天背景、字体、字号。自选主色、背景图、定时那几块在 SettingsLook.swift
 struct AppearancePage: View {
     @Environment(AppModel.self) private var app
     /// 拖滑杆时先只改预览，松手才写进设置：写进去整个窗口要重画一遍，边拖边写会把手里的滑杆打断
@@ -13,30 +13,18 @@ struct AppearancePage: View {
             ChatPreview(wallpaper: set.wallpaper, textSize: shown)
             SettingsSection(title: "浅色和深色") {
                 HStack(spacing: 14) {
-                    ForEach(["light", "dark", "auto"], id: \.self) { m in
-                        PickCard(name: SettingsLogic.appearanceName(m), on: set.appearance == m) { set.appearance = m } content: { WindowThumb(mode: m) }
+                    ForEach(["light", "dark", "auto", NightHours.mode], id: \.self) { m in
+                        PickCard(name: SettingsLogic.appearanceName(m), on: set.appearance == m) { set.appearance = m } content: { WindowThumb(mode: m, hours: NightHours.hours(set.extra)) }
                     }
                 }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity)
+                if set.appearance == NightHours.mode { NightRow() }
             }
-            SettingsSection(title: "主色") {
-                HStack(spacing: 0) {
-                    ForEach(Theme.accentNames, id: \.self) { n in
-                        let on = set.accent == n
-                        Button { set.accent = n } label: {
-                            VStack(spacing: 7) {
-                                Circle().fill(Theme.accentColor(n)).frame(width: 30, height: 30)
-                                    .overlay { if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) } }
-                                    .overlay(Circle().strokeBorder(on ? Theme.accentColor(n) : .clear, lineWidth: 2).padding(-4))
-                                Text(SettingsLogic.accentTitles[n] ?? n).font(.system(size: 12, weight: on ? .medium : .regular)).foregroundStyle(on ? Theme.text : Theme.muted)
-                            }.frame(maxWidth: .infinity).padding(.vertical, 12).contentShape(.rect)
-                        }.buttonStyle(.plain).accessibilityLabel(SettingsLogic.accentTitles[n] ?? n).accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }.padding(.horizontal, 6)
-            }
-            SettingsSection(title: "聊天背景") {
+            AccentSection()
+            WallpaperSection()
+            SettingsSection(title: "消息字体", footer: "只换消息里的字，按钮和列表不变。圆体变的主要是英文和数字。") {
                 HStack(spacing: 14) {
-                    ForEach(SettingsLogic.wallpapers, id: \.id) { w in
-                        PickCard(name: w.name, on: set.wallpaper == w.id) { set.wallpaper = w.id } content: { WallpaperSample(kind: w.id, dense: true) }
+                    ForEach(TextFace.all, id: \.id) { f in
+                        PickCard(name: f.name, on: TextFace.current(set) == f.id) { set.extra[TextFace.key] = f.id } content: { FaceSample(face: f.id) }
                     }
                 }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity)
             }
@@ -92,31 +80,39 @@ private struct StepSlider: View {
 }
 
 /// 可以点选的一张小图：下面是名字，选中的描主色边
-private struct PickCard<Content: View>: View {
+struct PickCard<Content: View>: View {
     let name: String, on: Bool
     let action: () -> Void
     @ViewBuilder let content: () -> Content
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                content().frame(maxWidth: .infinity).frame(height: 66).clipShape(.rect(cornerRadius: 9))
+                // 垫一块能伸能缩的再盖上小图：窗口窄时小图裁掉一点，不把整页撑宽
+                Color.clear.frame(maxWidth: .infinity).frame(height: 66).overlay { content() }.clipShape(.rect(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line2, lineWidth: on ? 0 : 1))
                     .padding(3).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Theme.accent : .clear, lineWidth: 2))
                 HStack(spacing: 5) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 12.5)).foregroundStyle(on ? Theme.accent : Theme.faint)
-                    Text(name).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? Theme.text : Theme.text2)
+                    Text(name).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? Theme.text : Theme.text2).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }.contentShape(.rect)
         }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
-/// 窗口的小示意图：浅色、深色，或者一半一半（跟随系统）。颜色是写死的，不跟着现在的深浅色变
+/// 窗口的小示意图：浅色、深色，或者一半一半（跟随系统）；定时的是深色上写着几点到几点。颜色是写死的，不跟着现在的深浅色变
 private struct WindowThumb: View {
     let mode: String
+    var hours: (from: Int, to: Int) = (22, 7)
     var body: some View {
+        if mode == NightHours.mode {
+            one(dark: true).overlay {
+                HStack(spacing: 4) { Image(systemName: "moon.fill").font(.system(size: 9)); Text(verbatim: "\(hours.from)–\(hours.to) 点").font(.system(size: 11, weight: .medium).monospacedDigit()) }
+                    .foregroundStyle(.white).padding(.horizontal, 8).frame(height: 22).background(.black.opacity(0.62), in: .capsule).overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.5)).fixedSize()
+            }
+        }
         // 跟随系统：左半浅色、右半深色
-        if mode == "auto" { one(dark: false).overlay { one(dark: true).mask { HStack(spacing: 0) { Color.clear; Rectangle() } } } } else { one(dark: mode == "dark") }
+        else if mode == "auto" { one(dark: false).overlay { one(dark: true).mask { HStack(spacing: 0) { Color.clear; Rectangle() } } } } else { one(dark: mode == "dark") }
     }
     private func hex(_ h: UInt32) -> Color { Color(red: Double(h >> 16 & 255) / 255, green: Double(h >> 8 & 255) / 255, blue: Double(h & 255) / 255) }
     private func one(dark: Bool) -> some View {
@@ -150,7 +146,7 @@ private struct WindowThumb: View {
     }
 }
 
-/// 聊天背景的示意：图案 / 渐变 / 纯色。直接用聊天区画背景的那一个（ChatWallpaper），免得这里看到的和选完以后的不是同一个东西
+/// 聊天背景的示意：图案 / 渐变 / 纯色 / 自选图。直接用聊天区画背景的那一个（ChatWallpaper），免得这里看到的和选完以后的不是同一个东西
 struct WallpaperSample: View {
     let kind: String
     /// 小图：按两倍大小画再缩一半，图案密一点，一小格里也看得出是什么
@@ -191,7 +187,7 @@ struct ChatPreview: View {
         VStack(alignment: .leading, spacing: 2) {
             if let name { Text(name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accentInk) }
             HStack(alignment: .lastTextBaseline, spacing: 8) {
-                Text(text).font(.system(size: textSize)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                Text(text).font(TextFace.font(textSize)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 Text(time).font(.system(size: 11).monospacedDigit()).foregroundStyle(mine ? Theme.accentInk.opacity(0.8) : Theme.faint)
             }
         }

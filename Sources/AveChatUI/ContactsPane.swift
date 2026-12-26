@@ -9,6 +9,8 @@ struct ContactsPane: View {
     /// 刚在这一栏里点的人：那一行就在眼前，滚过去可以带动画
     @State private var picked: String?
     @FocusState private var searching: Bool
+    /// 只剩一列头像
+    @Environment(\.listSlim) private var slim
     private enum Line: Identifiable {
         case letter(String), person(Contacts.Entry)
         var id: String { switch self { case let .letter(l): return "sec-\(l)"; case let .person(e): return e.id } }
@@ -26,19 +28,19 @@ struct ContactsPane: View {
                     if plain { fixedItems.padding(.bottom, 4) }
                     ForEach(lines) { line in
                         switch line {
-                        case let .letter(l): Text(l).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).frame(height: 24)
+                        case let .letter(l): if slim { Text(l).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.faint).frame(maxWidth: .infinity).frame(height: 20) } else { Text(l).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).frame(height: 24) }
                         case let .person(e): PersonRow(entry: e) { picked = e.id }
                         }
                     }
                     if !plain, lines.isEmpty { Text("没有找到「\(query)」").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 28).modifier(Centered()) }
-                    if plain, all.isEmpty { noFriends.modifier(Centered()) }
-                    if plain, !all.isEmpty { Text(verbatim: "\(all.count) 位好友").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 16).modifier(Centered()) }
-                }.padding(.leading, 6).padding(.trailing, 20).padding(.bottom, 70).background { ListScrollGrip() }
+                    if plain, all.isEmpty, !slim { noFriends.modifier(Centered()) }
+                    if plain, !all.isEmpty, !slim { Text(verbatim: "\(all.count) 位好友").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 16).modifier(Centered()) }
+                }.padding(.leading, 6).padding(.trailing, slim ? 6 : 20).padding(.bottom, slim ? TabBar.slimRoom + 4 : 70).background { ListScrollGrip() }
             }
             // 右边让给字母索引：这一栏不显示系统滚动条（两条叠在同一个位置会互相挡）
             .scrollIndicators(.never)
             .overlay(alignment: .trailing) {
-                if plain, sections.count > 5 { LetterIndex(present: sections.map(\.letter)) { l in proxy.scrollTo("sec-\(l)", anchor: .top) }.padding(.trailing, 2).padding(.bottom, 66) }
+                if plain, sections.count > 5, !slim { LetterIndex(present: sections.map(\.letter)) { l in proxy.scrollTo("sec-\(l)", anchor: .top) }.padding(.trailing, 2).padding(.bottom, 66) }
             }
             // 从别处选好了人过来时，列表滚到那个人。那一行多半还没生成（懒加载），带动画的滚动对它不起作用，所以直接跳过去；
             // 只有在这一栏里自己点的才带动画
@@ -52,15 +54,26 @@ struct ContactsPane: View {
             // 切到通讯录页的同时就选好了人：那时这一栏还没出来，上面那句收不到
             .onAppear { if let c = app.ui.contact, !Contacts.fixed.contains(c) { proxy.scrollTo(c, anchor: .center) } }
         }
-        .floatingTop(Theme.card) { VStack(spacing: 0) {
+        .floatingTop(Theme.card) { if slim { slimHead } else { VStack(spacing: 0) {
             Text("通讯录").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(height: 52)
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 TextField("", text: $query, prompt: Text("搜索名字、备注、账号").foregroundStyle(Theme.faint)).textFieldStyle(.plain).font(.system(size: 13.5)).focused($searching).onExitCommand { query = ""; searching = false }
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("清空") }
             }.padding(.horizontal, 12).frame(height: 32).background(Theme.chip, in: .capsule).padding(.horizontal, 12).padding(.bottom, 6)
-        } }
+        } } }
+        // 一列头像时点放大镜：展开来搜，搜完收回去
+        .onChange(of: searching || !plain) { _, on in if !on { app.ui.frame.fold() } }
+        .onChange(of: slim) { _, on in if on { query = ""; searching = false } }
+        .onAppear { app.ui.frame.fold() }
         .task { ContactsSeed.run(app) }
+    }
+
+    private var slimHead: some View {
+        IconButton(icon: "magnifyingglass", help: "搜索通讯录", look: GlassLook.native ? .glass : .bare, rim: true) {
+            withAnimation(ListFrame.snap) { app.ui.frame.peek = true }
+            DispatchQueue.main.async { searching = true }
+        }.glassFollowsLook().frame(maxWidth: .infinity).padding(.top, app.settings.foldersOnTop ? 36 : 10).padding(.bottom, 8)
     }
 
     private var fixedItems: some View {
@@ -93,9 +106,14 @@ private struct FixedRow: View {
     @State private var hover = false
     var body: some View {
         let on = app.ui.contact == id
+        if slim { SlimCell(name: title, on: on, height: 64) { app.ui.openContact(id) } face: { tile } } else { wide(on) }
+    }
+    @Environment(\.listSlim) private var slim
+    private var tile: some View { Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).frame(width: 36, height: 36).background(tint, in: .rect(cornerRadius: 10)) }
+    private func wide(_ on: Bool) -> some View {
         Button { app.ui.openContact(id) } label: {
             HStack(spacing: 11) {
-                Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).frame(width: 36, height: 36).background(tint, in: .rect(cornerRadius: 10))
+                tile
                 Text(title).font(.system(size: 14, weight: .regular)).foregroundStyle(on ? .white : Theme.text)
                 if demo { Tag(text: "演示", tone: on ? .white : Theme.warn, fill: on ? .white.opacity(0.2) : Theme.warnSoft) }
                 Spacer(minLength: 0)
@@ -114,8 +132,13 @@ private struct PersonRow: View {
     let pick: () -> Void
     @State private var hover = false
     var body: some View {
-        let on = app.ui.contact == entry.id, local = app.local.data
-        Button { pick(); app.ui.openContact(entry.id) } label: {
+        let on = app.ui.contact == entry.id
+        if slim { SlimCell(name: entry.name, on: on, height: 64) { pick(); app.ui.openContact(entry.id) } face: { Avatar(name: entry.name, key: entry.id, path: app.store.mediaPath(entry.avatarURL), size: 46) } } else { wide(on) }
+    }
+    @Environment(\.listSlim) private var slim
+    private func wide(_ on: Bool) -> some View {
+        let local = app.local.data
+        return Button { pick(); app.ui.openContact(entry.id) } label: {
             HStack(spacing: 11) {
                 Avatar(name: entry.name, key: entry.id, path: app.store.mediaPath(entry.avatarURL), size: 36)
                 VStack(alignment: .leading, spacing: 2) {

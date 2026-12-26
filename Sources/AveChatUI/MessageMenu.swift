@@ -14,6 +14,8 @@ import ChatCore
     var shown = false
     /// 被点的那条消息在窗口里的位置：菜单开着时给它铺一层很浅的底
     var band: CGRect?
+    /// 「转发」展开的那一列
+    let sub = SubmenuState()
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var items: [MenuItem] = []
     /// 菜单占的地方（窗口坐标，左上角为原点）：点在这外面就收起
@@ -23,6 +25,7 @@ import ChatCore
 
     func attach(_ app: AppModel) {
         detach(); self.app = app
+        sub.onOver = { [weak self] in self?.hot = MenuAction.forward.rawValue }
         monitors = [
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in MainActor.assumeIsolated { self?.key(e) ?? false } ? nil : e },
             NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] e in MainActor.assumeIsolated { self?.mouse(e) }; return e },
@@ -45,11 +48,12 @@ import ChatCore
     func detach() {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
         observers.forEach(NotificationCenter.default.removeObserver); observers = []
+        sub.reset()
     }
 
     /// 打开（或换到另一条消息上）：状态归零，重新放一次出现的动画
     func open(_ t: MenuTarget, calm: Bool) {
-        hot = nil; expanded = false; confirming = nil
+        hot = nil; expanded = false; confirming = nil; sub.reset()
         band = MenuAnchor.rowFrame(t.row, at: t.point, in: MenuAnchor.window)
         shown = calm
         if !calm { DispatchQueue.main.async { withAnimation(Motion.pop) { self.shown = true } } }
@@ -70,12 +74,25 @@ import ChatCore
         if it.needsConfirm, confirming != it.action { confirming = it.action; hot = it.id; return }
         close(); MenuActions.run(it.action, t, app)
     }
+    /// 子菜单里点了一个会话，或者「更多…」（打开转发面板）
+    func forward(_ id: String) {
+        guard let app, let t = app.ui.menu else { return }
+        close()
+        if id == SubmenuState.more { MenuActions.run(.forward, t, app) } else { ForwardTargets.send(t.message, to: id, app) }
+    }
     func react(_ emoji: String) {
         guard let app, let t = app.ui.menu else { return }
+        // 鼠标点的：就是点着的那个表情所在的地方
+        if !app.local.myReactions(t.chat, t.message.seq).contains(emoji) { EmojiFlight.shared.aim(t.chat, t.message.seq, emoji, from: spot(t), in: MenuAnchor.window) }
         close(); MenuActions.react(emoji, chat: t.chat, seq: t.message.seq, app)
     }
+    private func spot(_ t: MenuTarget) -> NSPoint {
+        if let e = NSApp.currentEvent, e.type == .leftMouseUp || e.type == .leftMouseDown, e.window === MenuAnchor.window { return e.locationInWindow }
+        return NSPoint(x: t.point.x, y: (MenuAnchor.window?.contentView?.bounds.height ?? 0) - t.point.y)
+    }
     func hover(_ it: MenuItem, _ inside: Bool) {
-        if inside { hot = it.id } else if hot == it.id { hot = nil }
+        // 子菜单开着时「转发」一直亮着：看得出这一列是从哪里展开的
+        if inside { hot = it.id; sub.hovered(forward: it.action == .forward) } else { sub.left(); if hot == it.id, !(sub.open && it.action == .forward) { hot = nil } }
         if confirming != nil, hot != confirming?.rawValue { confirming = nil }
     }
     /// 上下键：在能用的项之间走，到头了绕回去
@@ -83,6 +100,7 @@ import ChatCore
         let live = items.filter { $0.blocked == nil }
         guard !live.isEmpty else { return }
         if expanded { expanded = false }
+        sub.close()
         let i = live.firstIndex { $0.id == hot }
         hot = live[i.map { ($0 + d + live.count) % live.count } ?? (d > 0 ? 0 : live.count - 1)].id
         if confirming?.rawValue != hot { confirming = nil }
@@ -105,6 +123,12 @@ import ChatCore
         let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
         switch e.keyCode {
         case 53: close(); return true
+        // 停在子菜单里：上下在它里面走，左键退回来
+        case 125 where sub.hot != nil: sub.move(1); return true
+        case 126 where sub.hot != nil: sub.move(-1); return true
+        case 36 where sub.hot != nil, 76 where sub.hot != nil: if let id = sub.hot { forward(id) }; return true
+        case 123 where flags.isEmpty: sub.close(); return true
+        case 124 where flags.isEmpty: if hot == MenuAction.forward.rawValue { sub.show(first: true) }; return true
         case 125: move(1); return true
         case 126: move(-1); return true
         case 36, 76: if let it = items.first(where: { $0.id == hot }) { activate(it) }; return true
@@ -159,7 +183,13 @@ struct MessageMenuLayer: View {
         let place = MenuLayout.place(point: t.point, in: size, bar: whole ? MenuMetrics.bar(emoji.count) : .zero, panel: MenuMetrics.panel(items, footerLines: foot.map { $0.local == nil ? 1 : 2 } ?? 0))
         let grid = MenuLayout.fit(CGRect(origin: place.bar.origin, size: MenuMetrics.grid), in: size)
         let mine = app.local.myReactions(t.chat, t.message.seq)
-        let _ = s.sync(items: items, frames: s.expanded ? [grid] : whole ? [place.bar, place.panel] : [place.panel])
+        let at = items.firstIndex { $0.action == .forward }.flatMap { ForwardTargets.can(t.message, app) ? $0 : nil }
+        let side = at.map { i in
+            let l = ForwardTargets.sections(app, current: t.chat), n = l.reduce(0) { $0 + $1.chats.count }
+            return (list: l, place: SubmenuMetrics.place(SubmenuMetrics.line(i, items, panel: place.panel), size: SubmenuMetrics.size(rows: n, sections: l.count), in: size))
+        }
+        let _ = s.sub.sync(side?.list)
+        let _ = s.sync(items: items, frames: s.expanded ? [grid] : (whole ? [place.bar, place.panel] : [place.panel]) + (s.sub.open ? side.map { [$0.place.rect] } ?? [] : []))
         ZStack(alignment: .topLeading) {
             // 挡住下面的东西：点菜单外面只是收起，不会顺手点到别的按钮
             Color.black.opacity(0.001).contentShape(.rect).onTapGesture { s.close() }
@@ -174,6 +204,12 @@ struct MessageMenuLayer: View {
                     }
                     .frame(width: at.width, height: at.height, alignment: .topLeading).clipShape(.rect(cornerRadius: s.expanded ? 20 : at.height / 2, style: .continuous))
                     .popPanel(s.expanded ? 20 : at.height / 2).offset(x: at.minX, y: at.minY) }
+                    if s.sub.open, !s.expanded, let side {
+                        let r = side.place.rect
+                        ForwardSubmenu(sections: side.list, s: s.sub, pick: s.forward).frame(width: r.width, height: r.height)
+                            // 从「转发」那一行的边上长出来
+                            .grows(from: UnitPoint(x: side.place.left ? 1 : 0, y: 0.06)).offset(x: r.minX, y: r.minY).transition(PanelGrow.transition)
+                    }
                     if !s.expanded { MenuPanel(items: items, foot: foot, s: s).frame(width: place.panel.width, height: place.panel.height).offset(x: place.panel.minX, y: place.panel.minY).transition(.opacity) }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -246,7 +282,7 @@ private struct MenuPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
                 if i > 0, items[i - 1].group != it.group { rule }
-                MenuRow(item: it, hot: s.hot == it.id, confirming: s.confirming == it.action) { s.activate(it) }.onHover { s.hover(it, $0) }
+                MenuRow(item: it, hot: s.hot == it.id, confirming: s.confirming == it.action, opens: it.action == .forward && s.sub.can) { s.activate(it) }.onHover { s.hover(it, $0) }
             }
             // 图标那一格、和字的间距跟上面的菜单项一样，竖着看才对得齐
             if let foot { rule
@@ -266,6 +302,8 @@ private struct MenuPanel: View {
 
 private struct MenuRow: View {
     let item: MenuItem, hot: Bool, confirming: Bool
+    /// 右边有一列能展开
+    var opens = false
     let action: () -> Void
     var body: some View {
         let off = item.blocked != nil
@@ -281,6 +319,7 @@ private struct MenuRow: View {
                 Text(confirming ? item.confirmTitle : item.title).font(.system(size: 13.5, weight: confirming ? .semibold : .regular)).foregroundStyle(tone).lineLimit(1)
                 Spacer(minLength: 6)
                 if confirming { EmptyView() }
+                else if opens { Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(quiet ?? Theme.faint).help("停一会儿展开；直接点打开转发面板") }
                 else if !item.note.isEmpty { Text(item.note).font(.system(size: 12)).foregroundStyle(quiet ?? Theme.muted) }
                 else {
                     if item.mark != .real { let t = item.mark == .local ? Tag.local : Tag.demo; if lit { Tag(text: t.text, tone: .white, fill: .black.opacity(0.2)) } else { t.onGlass } }

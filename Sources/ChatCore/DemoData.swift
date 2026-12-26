@@ -19,7 +19,7 @@ struct DemoBuilder {
 
     private static func whos(_ keys: String) -> [Int] { keys.split(separator: " ").compactMap { DemoCast.byKey[String($0)] } }
     init(_ id: String, _ name: String, members: Int, role: String = "Member", owner: String = "我", admins: String = "", people: String = "", avatar: Bool = true) {
-        g = DemoGroup(id: id, name: name, avatar: avatar ? "\(DemoMsg.media)/avatar-\(id.suffix(2))-\(DemoCast.initial(name))_96x96.png" : "", members: members, role: role,
+        g = DemoGroup(id: id, name: name, avatar: avatar ? "\(DemoMsg.media)/avatar-\(id.suffix(2))-\(DemoCast.initial(name))_\(DemoCast.pixels(id)).png" : "", members: members, role: role,
                       owner: DemoCast.byKey[owner] ?? 0, admins: Self.whos(admins), people: Self.whos(people))
         rng = DemoRNG(id)
         for k in "\(owner) \(admins) \(people)".split(separator: " ") where DemoCast.byKey[String(k)] == nil { problems.append("\(name)：没有「\(k)」这个人") }
@@ -239,7 +239,7 @@ enum DemoData {
         let t = now - 3 * hour
         let nested = DemoMsg.relay("更早的聊天记录", [DemoMsg.relayItem(who("Zed"), at: t - 5400, [DemoMsg.text("先看 4 小时级别，再看 15 分钟找位置")]), DemoMsg.relayItem(who("Nova"), at: t - 5300, [DemoMsg.text("记下了")])])
         let rich: [String: [J]] = [
-            "shot": [DemoMsg.image("shot-points", 1280, 800)], "poster": [DemoMsg.image("poster-ama", 720, 1280)], "mini": [DemoMsg.image("photo-cup", 180, 120)],
+            "shot": [DemoMsg.image("shot-points", 1280, 800)], "poster": [DemoMsg.image("poster-ama", 720, 1280), DemoMsg.text("周五晚八点语音房，主题是新人怎么看 K 线，最后留二十分钟答疑")], "mini": [DemoMsg.image("photo-cup", 180, 120)],
             "video": [DemoMsg.video("clip-tour", 360, 640, seconds: 16)], "voice": [DemoMsg.sound("voice-kai", seconds: 7)], "file": [DemoMsg.file("demo-guide.pdf", name: "新手指引.pdf", size: 482_113)],
             "packet": [DemoMsg.redPacket("新朋友多多提问，恭喜发财", from: who("老周"), expires: now + day)],
             "claim1": [DemoMsg.packetNotice("claimed_by", by: who("Mia酱"))], "claim2": [DemoMsg.packetNotice("claimed_by_finished", by: who("林小满"))],
@@ -610,7 +610,7 @@ enum DemoData {
             我: 带我一个
             柚子茶: 好，周六早上八点地铁口见
             +4h 大熊: {sticker}
-            """#, rich: ["photo": [DemoMsg.image("photo-sunset", 1280, 800)], "sticker": [DemoMsg.ownSticker("ok")]])
+            """#, rich: ["photo": [DemoMsg.image("photo-sunset", 1280, 800), DemoMsg.image("photo-sunset-tower", 720, 1080), DemoMsg.image("photo-sunset-lake", 1000, 1000), DemoMsg.image("photo-sunset-street", 1200, 800)], "sticker": [DemoMsg.ownSticker("ok")]])
         return b
     }
 

@@ -118,7 +118,7 @@ enum RichText {
                 a.font = .system(size: max(11, size - 1.5), design: .monospaced); a.backgroundColor = Theme.accent.opacity(0.13)
                 out += a
             case let .mention(s, me):
-                var a = AttributedString(s); a.foregroundColor = Theme.accentInk; a.font = .system(size: size, weight: .medium)
+                var a = AttributedString(s); a.foregroundColor = Theme.accentInk; a.font = TextFace.font(size).weight(.medium)
                 if me { a.backgroundColor = Theme.accent.opacity(0.16) }
                 out += a
             }
@@ -139,7 +139,7 @@ enum RichText {
     }
     /// 排好的富文本（网址、合约地址做成能点的链接）。算一次记住
     static func make(_ s: String, nicks: @autoclosure () -> [String] = [], me: [String] = [], atAll: Bool = false, version: Int = 0) -> AttributedString {
-        let key = "\(Theme.accentName)\u{1}\(Theme.textSize)\u{1}\(atAll)\u{1}\(version)\u{1}\(me.joined(separator: "\u{2}"))\u{1}\(s)" as NSString
+        let key = "\(Theme.accentName)\u{1}\(Theme.textSize)\u{1}\(TextFace.now)\u{1}\(atAll)\u{1}\(version)\u{1}\(me.joined(separator: "\u{2}"))\u{1}\(s)" as NSString
         if let hit = cache.object(forKey: key) { return hit.v }
         let a = attributed(cached(s, nicks: nicks(), me: me, atAll: atAll, version: version), size: Theme.textSize)
         cache.setObject(Box(a), forKey: key); return a
@@ -227,7 +227,7 @@ extension Text {
         else if #available(macOS 15, *) { plainBody().pointerStyle(.horizontalText) }
         else { plainBody().onContinuousHover { if case .active = $0 { NSCursor.iBeam.set() } else { NSCursor.arrow.set() } } }
     }
-    private func plainBody() -> some View { font(.system(size: Theme.textSize)).lineSpacing(2).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
+    private func plainBody() -> some View { font(TextFace.font(Theme.textSize)).lineSpacing(2).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
 }
 
 /// 记在一段字上的标记：这是第几个网址 / 地址 / @

@@ -35,15 +35,13 @@ enum ComposerKeys {
 /// 外面要往输入框的光标处插字（表情、@某人、常用话术）时用：直接对着 NSTextView 改，光标和撤销都是对的
 @MainActor final class ComposerProxy {
     weak var view: ComposerTextView?
-    /// 输入框要重建（见 ComposerBar.renew）时先记下来：新的框照着摆好，不然光标会跳到末尾，还会把焦点从别的框抢过来
-    var carry: (range: NSRange, focused: Bool)?
-    func keep() { if let v = view { carry = (v.selectedRange(), v.window?.firstResponder === v) } }
     func focus() { view?.takeFocus() }
     /// 插到光标处（有选中的就替换掉）。回 false：输入框还没建好或正在拼字，调用的人自己看着办
     @discardableResult func insert(_ s: String) -> Bool { guard let v = view else { return false }; return replace(v.selectedRange(), with: s) }
-    @discardableResult func replace(_ r: NSRange, with s: String) -> Bool {
+    /// focus：改完把光标还给输入框。听写时不要：人可能正在别的框里打字
+    @discardableResult func replace(_ r: NSRange, with s: String, focus takes: Bool = true) -> Bool {
         guard let v = view, !v.hasMarkedText(), NSMaxRange(r) <= (v.string as NSString).length else { return false }
-        v.insertText(s, replacementRange: r); focus(); return true
+        v.insertText(s, replacementRange: r); if takes { focus() }; return true
     }
 }
 
@@ -67,6 +65,8 @@ struct ComposerField: NSViewRepresentable {
     var onImages: ([PendingImage]) -> Void = { _ in }
     /// 输入法正在拼字（这时草稿还是空的，但「发消息…」的占位字要先让开）
     var onComposing: (Bool) -> Void = { _ in }
+    /// 拼写检查、打 :) 换表情。都默认关
+    var spell = false, swaps = false
     static let minHeight: CGFloat = 24
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -79,6 +79,7 @@ struct ComposerField: NSViewRepresentable {
         tv.isVerticallyResizable = true; tv.autoresizingMask = [.width]; tv.textContainer?.widthTracksTextView = true
         // 不写的话文字框最高只到刚建出来时那么高：字比框多时框里滚不动，后面的行看不到
         tv.minSize = .zero; tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isContinuousSpellCheckingEnabled = spell; tv.swaps = swaps
         tv.setAccessibilityLabel("回复内容")
         tv.onImages = { [weak c = context.coordinator] in c?.parent.onImages($0) }
         tv.onMarked = { [weak c = context.coordinator, weak tv] in if let tv { c?.changed(tv) } }
@@ -87,14 +88,6 @@ struct ComposerField: NSViewRepresentable {
         // 滚动条盖在字上、不占地方（和消息列表一样）：接着鼠标时系统默认单独留 15 点，写到好几行时字会突然变窄。插拔鼠标时系统会改回去，听着通知再设一次
         scroll.scrollerStyle = .overlay; context.coordinator.scroll = scroll
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.overlayScroller), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
-        if let c = proxy?.carry {
-            proxy?.carry = nil; tv.string = text
-            let n = (text as NSString).length, at = min(c.range.location, n)
-            tv.setSelectedRange(NSRange(location: at, length: min(c.range.length, n - at)))
-            // 这一次不是有人要焦点：原来就在框里的才还给它
-            context.coordinator.focusTick = focusTick; if c.focused { tv.takeFocus() }
-        }
-        // 放在最后：上面摆字、摆光标都在界面更新途中，这时报给外面会改到状态
         tv.delegate = context.coordinator
         return box
     }
@@ -103,6 +96,8 @@ struct ComposerField: NSViewRepresentable {
         guard let tv = scroll.documentView as? ComposerTextView else { return }
         context.coordinator.parent = self
         proxy?.view = tv
+        if tv.isContinuousSpellCheckingEnabled != spell { tv.isContinuousSpellCheckingEnabled = spell }
+        tv.swaps = swaps
         // 拼字期间不从外面改字，否则会打断输入法
         if tv.string != text, !tv.hasMarkedText() { tv.string = text; tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0)); scroll.showCaret() }
         if context.coordinator.focusTick != focusTick { context.coordinator.focusTick = focusTick; tv.takeFocus() }
@@ -185,6 +180,24 @@ final class ComposerTextView: NSTextView {
     required init?(coder: NSCoder) { super.init(coder: coder) }
     /// NSTextView 不持有外面建的 storage，这里留一份
     private var keep: NSTextStorage?
+
+    /// 打字符脸换表情
+    var swaps = false
+    /// 只在人真的打了一个空格、换行时看一眼。撤销、粘贴、程序插进来的都不看：换完按 ⌘Z 不会又被换回去
+    override func insertText(_ s: Any, replacementRange: NSRange) {
+        super.insertText(s, replacementRange: replacementRange)
+        guard swaps, let c = s as? String, c == " " || c == "\n", !hasMarkedText(), selectedRange().length == 0 else { return }
+        guard let f = Emoticon.find(in: string, before: selectedRange().location - 1) else { return }
+        // 晚一拍、单独算一步：和刚打的那个空格挤在同一下里，⌘Z 会把空格也一起撤掉
+        breakUndoCoalescing()
+        DispatchQueue.main.async { [weak self] in self?.swap(f) }
+    }
+    private func swap(_ f: (range: NSRange, emoji: String)) {
+        let caret = selectedRange()
+        guard !hasMarkedText(), caret.length == 0, caret.location > NSMaxRange(f.range), let now = Emoticon.find(in: string, before: NSMaxRange(f.range)), now.range == f.range else { return }
+        super.insertText(f.emoji, replacementRange: f.range); breakUndoCoalescing()
+        setSelectedRange(NSRange(location: caret.location + (f.emoji as NSString).length - f.range.length, length: 0))
+    }
 
     /// 露着的就是滚动区那一整块。系统还会减掉外框没长到的部分：外框长高的那 0.2 秒里每一帧都算「又露出来一条」，每一帧都补画一遍字
     override var visibleRect: NSRect {
@@ -311,12 +324,17 @@ struct ComposerBar: View, Equatable {
     @State private var caret = 0
     @State private var composing = false
     @Environment(\.colorScheme) private var scheme
-    /// 输入框是高高的一块时切换深浅色，系统的玻璃不会跟着换（见 glassFollowsLook）：重建一次；面板收起。一行高的时候没有这个毛病，不动它
+    /// 输入框是高高的一块时切换深浅色，系统的玻璃不会跟着换（见 glassFollowsLook）：只重建垫在后面的那组玻璃。
+    /// 输入框自己不动：重建的话撤销记录会清掉，⌘Z 退不回去
     @State private var renewed = 0
-    /// 该重建时正在拼字：先不打断输入法，拼完再补
-    @State private var stale = false
     @State private var hotkeys = ComposerHotkeys()
     @State private var hovering = EmojiHover()
+    /// 指着发送键说的那一句（字数超了）
+    @State private var note: String?
+    /// 发送前的链接预览
+    @State private var glance = LinkGlance()
+    private var hears: Bool { Dictation.shared.hearing(gid) }
+    private var linkLine: LinkGlance.Line? { glance.targets.isEmpty ? nil : app.previews.card(glance.targets).map { LinkGlance.line($0.preview) } }
     /// 表情联想里选着第几个；按 Esc 收掉的那一次从第几个字开始
     @State private var emojiPick = 0
     @State private var emojiClosedAt: Int?
@@ -342,7 +360,7 @@ struct ComposerBar: View, Equatable {
         Group { if canWrite { writable } else { readOnly } }
             .padding(.horizontal, 12).padding(.top, ComposerGrow.top).padding(.bottom, ComposerGrow.bottom)
             .onAppear { hotkeys.attach(app, chat: gid) }
-            .onDisappear { draft.panel = nil; hotkeys.detach() }
+            .onDisappear { draft.panel = nil; hotkeys.detach(); Dictation.shared.stop(gid) }
             // 菜单里的「发送图片…」（⌘O）
             .onReceive(NotificationCenter.default.publisher(for: .chatAttach)) { _ in
                 guard store.selected == gid else { return }
@@ -368,13 +386,13 @@ struct ComposerBar: View, Equatable {
     private var writable: some View {
         let left = ChatStore.maxText - text.unicodeScalars.count
         let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let nothing = blank && draft.images.isEmpty, ready = !nothing && left >= 0
+        let nothing = blank && draft.images.isEmpty, ready = !nothing && left >= 0, link = linkLine, hears = hears
         // 整块最高到聊天区的一半，面板浮在上面、不占地方（都在 ComposerStage 里算）
         return ComposerStage {
           // 玻璃整组垫在内容后面：放进同一个 GlassGroup 的话，系统把几块玻璃画在最上面，没包在玻璃里的字和按钮会被盖成一团影子（离屏画的图看不出来）
           HStack(alignment: .bottom, spacing: Self.gap) {
               keyHole
-              inputBox(left, on: !nothing, ready: ready)
+              inputBox(left, on: !nothing, ready: ready, link: link, hears: hears).tip($note, tail: SendKey.inset + SendKey.size.width / 2, stale: left >= 0)
               if nothing { keyHole }
           }
           .background {
@@ -383,22 +401,23 @@ struct ComposerBar: View, Equatable {
                 AttachKey(on: draft.panel == .attach) { toggle(.attach) }.equatable()
                 // 不把内容包进去：系统的玻璃变大变小时，会按半路上的大小一帧帧重排包在里面的东西，几千字的草稿就要跟着折二十几遍
                 Color.clear.glass(RoundedRectangle(cornerRadius: Self.side / 2, style: .continuous)).glassID("box", in: space)
-                if nothing { MicKey { app.demoOnly("语音输入") }.equatable().glassID("mic", in: space).transition(.scale(scale: Motion.scale(0.5)).combined(with: .opacity).animation(ComposerMotion.merge)) }
+                if nothing { MicKey(on: hears) { dictate() }.equatable().glassID("mic", in: space).transition(.scale(scale: Motion.scale(0.5)).combined(with: .opacity).animation(ComposerMotion.merge)) }
               }
-            }
+            }.id(renewed)
           }
           // 值没变的那些次（绝大多数敲键）不带动画。拼字期间草稿不变，框不会半路变宽
           .animation(ComposerMotion.width, value: nothing)
-          .animation(ComposerMotion.height, value: BoxShape(lines: grown, quoted: store.quotes[gid] != nil, pictures: !draft.images.isEmpty))
-          .id(renewed)
+          .animation(ComposerMotion.height, value: BoxShape(lines: grown, quoted: store.quotes[gid] != nil, pictures: !draft.images.isEmpty, linked: link != nil, hearing: hears))
           panels
         }
         .onChange(of: scheme) {
             guard GlassLook.native else { return }
             draft.panel = nil
-            if app.ui.composerHeight > Self.side + ComposerGrow.top + ComposerGrow.bottom + 8 { if composing { stale = true } else { renew() } }
+            if app.ui.composerHeight > Self.side + ComposerGrow.top + ComposerGrow.bottom + 8 { renewed += 1 }
         }
-        .onChange(of: composing) { _, on in if !on, stale { renew() } }
+        .task(id: LinkGlance.Draft(text: text)) { await glance.typed(text, app.previews) }
+        // 前一个候选确定没有：接着问下一个
+        .onChange(of: app.previews.current(glance.targets)) { app.previews.look(glance.targets) }
         .task(id: query?.keyword) { await lookUp(query?.keyword) }
         .onChange(of: query?.keyword) { pick = 0 }
         .onChange(of: MentionQuery.find(in: text, caret: caret)?.range.location) { _, at in if at != dismissedAt { dismissedAt = nil } }
@@ -409,18 +428,20 @@ struct ComposerBar: View, Equatable {
     }
 
     /// 让框变高变矮的几样。换了一条引用、多放一张图都不会变高，不在里面
-    private struct BoxShape: Equatable { var lines: Int, quoted: Bool, pictures: Bool }
+    private struct BoxShape: Equatable { var lines: Int, quoted: Bool, pictures: Bool, linked: Bool, hearing: Bool }
 
-    private func inputBox(_ left: Int, on: Bool, ready: Bool) -> some View {
+    private func inputBox(_ left: Int, on: Bool, ready: Bool, link: LinkGlance.Line?, hears: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !draft.images.isEmpty { PendingStrip(draft: draft, images: draft.images, limit: store.imageMax).transition(ComposerMotion.fade) }
+            if !draft.images.isEmpty { PendingStrip(draft: draft, images: draft.images, limit: store.imageMax, open: { PhotoDesk.show(app) }).transition(ComposerMotion.fade) }
             if let q = store.quotes[gid] { QuoteBar(quote: q, chat: gid) { store.quotes[gid] = nil }.equatable().transition(ComposerMotion.fade) }
+            if let link { LinkStrip(line: link) { glance.close() }.transition(ComposerMotion.fade) }
+            if hears { DictationStrip(asking: Dictation.shared.state == .asking) { Dictation.shared.stop(gid) }.transition(ComposerMotion.fade) }
             HStack(alignment: .bottom, spacing: 0) {
                 ZStack(alignment: .topLeading) {
                     if text.isEmpty, !composing { Text("发消息…").font(.system(size: 14)).foregroundStyle(scheme == .dark ? Theme.muted : Theme.faint).lineLimit(1).padding(.top, 3).allowsHitTesting(false) }
                     ComposerField(text: Binding(get: { store.drafts[gid] ?? "" }, set: { store.drafts[gid] = $0 }), grown: $grown, focusTick: app.ui.focusTick,
                                   onSend: send, onEscape: { store.quotes[gid] = nil }, sendWithEnter: app.settings.sendWithEnter, proxy: proxy,
-                                  onCaret: { if caret != $0 { caret = $0 } }, onKey: key, onImages: { draft.add($0, app: app) }, onComposing: { composing = $0 })
+                                  onCaret: { if caret != $0 { caret = $0 } }, onKey: key, onImages: { draft.add($0, app: app); PhotoDesk.show(app) }, onComposing: { composing = $0 }, spell: app.settings.flag(ComposerSend.spell), swaps: app.settings.flag(Emoticon.key))
                 }.padding(.vertical, (Self.side - ComposerField.minHeight) / 2)
                 if left < 100 { LeftNote(left: left).equatable().transition(.opacity.animation(Motion.row)) }
                 TuckKey(icon: "text.bubble", help: "常用话术（仅本机）", shown: text.isEmpty, active: draft.panel == .quick) { toggle(.quick) }.equatable().padding(.bottom, 5)
@@ -431,15 +452,13 @@ struct ComposerBar: View, Equatable {
         }
         .frame(minHeight: Self.side)
         .overlay(alignment: .bottomTrailing) {
-            SendKey(on: on, ready: ready, tip: app.settings.sendWithEnter ? "发送（回车；Shift + 回车换行）" : "发送（⌘ 回车；回车换行）", act: send).equatable().padding(SendKey.inset)
+            SendKey(on: on, ready: ready, tip: app.settings.sendWithEnter ? "发送（回车；Shift + 回车换行）" : "发送（⌘ 回车；回车换行）", act: send, over: left < 0).equatable().padding(SendKey.inset)
         }
         // 一行字时正好是胶囊；带引用条或写了好几行时是同样圆角的圆角框。外框还没长到的地方先不露出来：新的一行、引用条都是跟着外框一点点露出来的
         .clipShape(RoundedRectangle(cornerRadius: Self.side / 2, style: .continuous))
     }
     /// 两边圆键的位置：键本身是玻璃，画在后面那一组里，点击也落到那里
     private var keyHole: some View { Color.clear.frame(width: Self.side, height: Self.side).allowsHitTesting(false).accessibilityHidden(true) }
-
-    private func renew() { stale = false; proxy.keep(); renewed += 1 }
 
     // ---- 浮在输入区上面的面板 ----
     @ViewBuilder private var panels: some View {
@@ -452,7 +471,7 @@ struct ComposerBar: View, Equatable {
                 .padding(.leading, Self.side + 8).frame(maxWidth: .infinity, alignment: .leading).transition(EmojiSuggestBar.transition).zIndex(-1)
         } else if let p = draft.panel {
             switch p {
-            case .attach: AttachMenu(onImages: pickImages, onQuick: { draft.panel = .quick }, onDemo: { draft.panel = nil; app.demoOnly($0) }).frame(maxWidth: .infinity, alignment: .leading).transition(PanelGrow.transition)
+            case .attach: AttachMenu(onImages: pickImages, onQuick: { draft.panel = .quick }, onVoice: { draft.panel = nil; dictate() }, onDemo: { draft.panel = nil; app.demoOnly($0) }).frame(maxWidth: .infinity, alignment: .leading).transition(PanelGrow.transition)
             case .emoji: EmojiPicker(onPick: insert, onClose: { draft.panel = nil; proxy.focus() }, onUse: { hovering.pin() }, onHover: { hovering.panel($0, draft) }).padding(.trailing, Self.side + 8).frame(maxWidth: .infinity, alignment: .trailing).transition(PanelGrow.transition).layoutValue(key: PanelTall.self, value: true)
             case .quick: QuickReplyPanel(current: text) { fill($0) }.padding(.trailing, Self.side + 8).frame(maxWidth: .infinity, alignment: .trailing).transition(PanelGrow.transition)
             }
@@ -535,25 +554,29 @@ struct ComposerBar: View, Equatable {
             case .up, .down: break
             }
         }
+        if k == .escape, hears { Dictation.shared.stop(gid); return true }
         if k == .escape, draft.panel != nil { draft.panel = nil; return true }
         return false
     }
 
-    // ---- 图片 ----
-    private func pickImages() {
-        draft.panel = nil
-        // 截图检查全程在后台，不开文件面板
-        if app.probing { app.toast("选图片（截图检查中，不真的打开）"); return }
-        let p = NSOpenPanel()
-        p.allowedContentTypes = [.image]; p.allowsMultipleSelection = true; p.canChooseDirectories = false
-        p.message = "选要发的图片（一次最多 \(PendingImage.maxCount) 张）"; p.prompt = "选好了"
-        let done: (NSApplication.ModalResponse) -> Void = { [draft, app] r in
-            guard r == .OK else { return }
-            let urls = Array(p.urls.prefix(PendingImage.maxCount * 2))
-            draft.add(urls.compactMap(PendingImage.make(file:)), tried: p.urls.count, app: app)
+    // ---- 语音输入 ----
+    /// 点话筒：听到的写在光标那里。截图检查时不碰麦克风
+    private func dictate() {
+        if app.probing, !Dictation.shared.staged, !Dictation.shared.hearing(gid) { app.toast("语音输入（截图检查中，不真的打开麦克风）"); return }
+        // 正在拼字、选着一段：从选中的那段后面写起，不替换它
+        let field = proxy, r = field.view?.selectedRange() ?? NSRange(location: (text as NSString).length, length: 0)
+        var spot = DictationSpot(at: NSMaxRange(r))
+        Task {
+            await Dictation.shared.toggle(gid, app) { s, done in
+                guard let v = field.view, !v.hasMarkedText(), let put = spot.hear(s, done: done, in: v.string) else { return false }
+                return put.range.length == 0 && put.text.isEmpty || field.replace(put.range, with: put.text, focus: false)
+            }
         }
-        if let w = NSApp.keyWindow ?? NSApp.mainWindow { p.beginSheetModal(for: w, completionHandler: done) } else { done(p.runModal()) }
+        proxy.focus()
     }
+
+    // ---- 图片 ----
+    private func pickImages() { draft.panel = nil; ImagePick.open(draft, app) { PhotoDesk.show(app) } }
     /// 截图检查用（setting:probe.images=3）：放几张现画的图进待发区。不碰剪贴板，也不开文件面板
     private func probeImages(_ n: String?) {
         guard app.probing, let n = n.flatMap(Int.init), n > 0 else { return }
@@ -562,21 +585,9 @@ struct ComposerBar: View, Equatable {
 
     // ---- 发送 ----
     private func send() {
-        guard store.canWrite, store.selected == gid else { return }
-        let body = text.trimmingCharacters(in: .whitespacesAndNewlines), images = draft.images
-        guard !body.isEmpty || !images.isEmpty else { return }
-        let over = body.unicodeScalars.count - ChatStore.maxText
-        guard over <= 0 else { app.toast("一条最多 \(ChatStore.maxText) 个字，现在超了 \(over) 个"); return }
-        // 只算还留在正文里的 @
-        let at = draft.mentions.resolve(body)
-        let named = draft.mentions.saved
-        draft.mentions = MentionBook(); draft.panel = nil; dismissedAt = nil
-        if images.isEmpty { Task { await store.send(at: at.ids, atAll: at.atAll, mentions: named) }; return }
-        // 有图：正文和引用先收下来（不等压图，免得这期间换了群发错地方），图片一张张压好发出去，正文跟在最后
-        let quote = store.quotes[gid]
-        store.drafts[gid] = ""; store.quotes[gid] = nil; draft.images = []; store.draftBox?.flush()
-        let chat = gid, model = app, tail = body.isEmpty ? nil : ImageSend.Tail(text: body, quote: quote, at: at.ids, atAll: at.atAll, mentions: named)
-        Task { await ImageSend.run(images, to: chat, model, tail: tail) }
+        let left = ChatStore.maxText - text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+        if left < 0 { note = ComposerSend.tooLong(-left); return }
+        note = nil; Dictation.shared.stop(gid); if ComposerSend.go(gid, draft, app, from: proxy.view) { dismissedAt = nil }
     }
 }
 

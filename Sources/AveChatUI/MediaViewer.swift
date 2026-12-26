@@ -11,7 +11,7 @@ import ChatCore
         guard let chat = chat ?? store.selected, let c = store.conversations[chat] else { return [] }
         let line = Timeline(), hidden = app.local.data.hiddenMessages[chat] ?? []
         var out: [Viewing] = []
-        for m in c.messages where !m.recalled && !hidden.contains(m.seq) {
+        for m in c.held where !m.recalled && !hidden.contains(m.seq) {
             for (i, p) in m.pieces.enumerated() {
                 func add(_ thumb: String, _ full: String?, _ w: Double, _ h: Double) {
                     guard let full else { return }
@@ -111,6 +111,10 @@ enum MediaSave {
         case .locate:
             ViewerStage.shared.closePlainly(app)
             RowPanelState.shared.close(); app.ui.tab = .chats; app.ui.closePages(); app.jump(to: v.from.seq, in: v.from.chat)
+        case .forward:
+            // 选会话的面板画在主窗口里；能不能发由它那边的只读检查管
+            ViewerStage.shared.closePlainly(app)
+            RowPanelState.shared.close(); MenuActions.forward(v.from.chat, v.from.seq, app)
         case .copy: copy(v, app)
         case .save: save(v, app, video: video)
         case .saveAs: saveAs(v, app, video: video, window: window)

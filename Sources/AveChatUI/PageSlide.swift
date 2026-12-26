@@ -6,8 +6,8 @@ import ChatCore
 @MainActor enum Motion {
     /// 测试里用：不看这台电脑的系统设置
     static var forced: Bool?
-    /// 系统设置里开了「减弱动态效果」：所有滑动都直接到位
-    static var reduced: Bool { forced ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// 系统设置里开了「减弱动态效果」，或者我们自己的「省电」开着：所有滑动都直接到位
+    static var reduced: Bool { forced ?? (PowerSave.on || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
 }
 
 /// 整页盖上来多少（0 完全在右边外面，1 盖满）随时间怎么走。用不回弹的弹簧：先快后慢，
@@ -259,15 +259,17 @@ struct SlideSpring {
 private final class PlainView: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
 
 /// 放进 SwiftUI 里用。下面那层和每一页各是一块独立的 SwiftUI 内容：各自更新，动画期间谁也不用跟着重算
+/// single：窗口窄、只放得下一栏。最底下那层换成列表，聊天（设置、通讯录的一页）自己也是盖上来的一页
 struct SlideStage: View {
     @Environment(AppModel.self) private var app
+    var single = false
     var body: some View {
         let ui = app.ui
-        SlideHost(app: app, pages: ui.pages.map(\.key))
+        SlideHost(app: app, pages: (single && ui.frame.detail ? [SlideHost.detail] : []) + ui.pages.map(\.key), single: single)
             // Esc 只在真的盖着的时候听：正在滑出去的页面不能再吃掉一次 Esc。上面还开着大图时先归大图
             .background { if !ui.pages.isEmpty { Color.clear.modifier(EscCatcher(pass: { ui.viewer != nil || PageFocus.typingBeside($0.window) }) { ui.escape() }) } }
             // 换到别的会话就收起来；会话列表里右键「查看群资料」是一边换过去一边打开的，那一页要留住
-            .onChange(of: app.store.selected) { _, id in if ui.info == nil || ui.info != id { ui.closePages() } }
+            .onChange(of: app.store.selected) { _, id in if !(single && id == nil), ui.info == nil || ui.info != id { ui.closePages() } }
             .onChange(of: ui.contact) { ui.closePages() }
     }
 }
@@ -277,23 +279,26 @@ struct SlideStage: View {
 /// 不用 isHidden 藏起来（试过）：藏着的时候来一条消息，表格就把看得见的行全拆掉，返回、一抓住往右拖时都要当场重建，会顿一下
 private struct Uncovered: ViewModifier {
     @Environment(AppModel.self) private var app
-    /// 自己是第几层：0 是聊天 / 通讯录 / 设置，往上每盖一页加一
+    /// 自己是第几层：0 是聊天 / 通讯录 / 设置（单栏时是列表），往上每盖一页加一
     let depth: Int
     func body(content: Content) -> some View {
         let ui = app.ui
-        content.allowsHitTesting(ui.pages.count == depth && ui.viewer == nil && ui.menu == nil && ui.sheet == nil && RowPanelState.shared.stack.isEmpty && ConfirmCenter.shared.current == nil)
+        content.allowsHitTesting(ui.covers == depth && ui.viewer == nil && ui.menu == nil && ui.sheet == nil && RowPanelState.shared.stack.isEmpty && ConfirmCenter.shared.current == nil)
     }
 }
 private struct SlideHost: NSViewRepresentable {
-    let app: AppModel, pages: [String]
+    let app: AppModel, pages: [String], single: Bool
+    /// 单栏时聊天（设置、通讯录的一页）自己那一层
+    static let detail = "#detail"
     /// 盖着时要听的两样：触控板返回、键盘焦点
-    @MainActor final class Ears { let swipe = SwipeListener(), focus = PageFocus(); func stop() { swipe.stop(); focus.stop() } }
+    @MainActor final class Ears { let swipe = SwipeListener(), focus = PageFocus(); var tab = Tab.chats; func stop() { swipe.stop(); focus.stop() } }
     func makeCoordinator() -> Ears { Ears() }
     func makeNSView(context: Context) -> SlideView {
-        let app = app
+        let app = app, single = single
         func slide(_ below: NSView, _ depth: Int) -> SlideView {
             SlideView(below: below) { key in
-                let page = CoverPage(key: key), v = CoverPageView(page: page, level: depth, folders: app.local.data.folders, chats: FolderEditPage.order(page, app))
+                if key == Self.detail { return slide(host(DetailArea().modifier(Uncovered(depth: depth + 1))), depth + 1) }
+                let page = CoverPage(key: key), v = CoverPageView(page: page, level: depth - (single && app.ui.frame.detail ? 1 : 0), folders: app.local.data.folders, chats: FolderEditPage.order(page, app))
                 return slide(host(v.modifier(Uncovered(depth: depth + 1))), depth + 1)
             }
         }
@@ -303,6 +308,8 @@ private struct SlideHost: NSViewRepresentable {
             h.sizingOptions = []; h.safeAreaRegions = []
             return h
         }
+        // 单栏时底下是会话列表，不空搭
+        if single { return slide(host(ListSide().modifier(Uncovered(depth: 0))), 0) }
         let v = slide(host(DetailArea().modifier(Uncovered(depth: 0))), 0)
         if !Self.warmed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak v] in MainActor.assumeIsolated { Self.warm(v, app) } } }
         return v
@@ -310,14 +317,17 @@ private struct SlideHost: NSViewRepresentable {
     private static var warmed = false
     /// 刚启动、还没人动手时，把资料页空搭一次再扔掉。每种视图系统头一回搭都要现查类型、备玻璃，第一次点开时这些全挤在起步那一下里；查过的系统自己记着，往后就快了
     private static func warm(_ v: SlideView?, _ app: AppModel) {
-        guard !warmed, let v, v.window != nil, v.target == nil else { return }
+        guard !warmed, !app.lock.locked, let v, v.window != nil, v.target == nil else { return }
         // 挑一个别人：自己那一页少几个钮
         warmed = true; v.rehearse(CoverPage.person(app.store.people.keys.first { $0 != app.store.me } ?? "-").key)
     }
     func updateNSView(_ v: SlideView, context: Context) {
         // 页面刚建出来就盖着（换主色会整页重建）：直接摆好
-        v.follow(stack: pages, animated: v.window != nil)
-        if !pages.isEmpty { context.coordinator.swipe.start(v, app.ui); context.coordinator.focus.start(v) } else { context.coordinator.stop() }
+        // 单栏时用快捷键换到通讯录、设置：聊天那一页直接收掉。滑出去的话，里面已经换成了新的一页，会闪过一张空的
+        let ears = context.coordinator, hop = single && ears.tab != app.ui.tab
+        ears.tab = app.ui.tab
+        v.follow(stack: pages, animated: v.window != nil && !hop)
+        if !pages.isEmpty { context.coordinator.swipe.start(v, app.ui, single: single); context.coordinator.focus.start(v) } else { context.coordinator.stop() }
     }
     /// 给多大就多大。不写的话，每敲一个字系统都要把整块聊天区的约束过一遍来问「想要多大」，打字时最大的一块开销就在这
     func sizeThatFits(_ p: ProposedViewSize, nsView: SlideView, context: Context) -> CGSize? { p.replacingUnspecifiedDimensions(by: CGSize(width: 600, height: 600)) }
@@ -346,10 +356,11 @@ private struct CoverPageView: View {
 
 /// 左上角的圆形返回按钮：群资料、个人资料、聊天分组页、编辑页都用它
 struct PageBack: View {
+    @Environment(AppModel.self) private var app
     let action: () -> Void
     var body: some View {
         // 双击的第二下不算：第一下已经退了一层，第二下会落在刚露出来、位置正好一样的下一个返回钮上
         IconButton(icon: "chevron.left", help: "返回（Esc）", size: 36, look: .glass, glyph: 15) { if AppModel.clicks(NSApp.currentEvent) != 2 { action() } }
-            .accessibilityLabel("返回").padding(.leading, 12).padding(.top, 8)
+            .accessibilityLabel("返回").padding(.leading, 12 + (app.ui.frame.single ? AppShell.lights : 0)).padding(.top, 8)
     }
 }

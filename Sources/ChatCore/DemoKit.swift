@@ -69,7 +69,9 @@ enum DemoCast {
         }
     }
     static func initial(_ name: String) -> String { String(format: "u%04x", (name.unicodeScalars.first { CharacterSet.alphanumerics.contains($0) } ?? "?").value) }
-    static func face(_ id: String, _ name: String) -> String { "\(DemoMsg.media)/face-\(id)-\(initial(name))_96x96.png" }
+    static func face(_ id: String, _ name: String) -> String { "\(DemoMsg.media)/face-\(id)-\(initial(name))_\(pixels(id)).png" }
+    /// 头像多大。一个人、一个群给大图：资料页往下拉展开头像，图要够大才行，都是小图就试不出来
+    static func pixels(_ id: String) -> String { id == people[0].id || id.hasSuffix("H8") ? "640x640" : "96x96" }
 
     // ---- 凑人数的群成员：名字按序号现拼，几千人也不用存 ----
     private static let stems = ["晚风", "北岛", "南山", "木木", "可乐", "西瓜", "小鹿", "星河", "阿树", "团子", "十一", "初九", "半夏", "青柠", "海盐", "薄荷", "松果", "云朵", "板凳", "年糕",
