@@ -1,18 +1,29 @@
 #!/bin/sh
-# 打成 .app（临时签名，只能在本机用）。
+# 打成 .app（临时签名：没有苹果开发者证书，拿到别的电脑上第一次打开要手动放行）。
 #   ./scripts/build-app.sh            调试版 → build/dev/Ave 群聊.app（默认用演示数据，不碰正式站；和测试共用 .build/dev）
 #   ./scripts/build-app.sh release    正式版 → build/Ave 群聊.app（默认连正式站、只读）
-# JOBS=3 可以限制同时编译的任务数
+# JOBS=3 可以限制同时编译的任务数。ARCHS='arm64 x86_64' 打通用版（Apple 芯片和 Intel 都能用），不写就是这台电脑的芯片
+# 要发给别人的安装包用 ./scripts/make-dmg.sh
 set -e
 cd "$(dirname "$0")/.."
 C="${1:-debug}"
 if [ "$C" = release ]; then OUT="${OUT_DIR:-build}"; set -- -c release; else OUT=build/dev; set -- --scratch-path .build/dev; fi
 [ -n "$JOBS" ] && set -- "$@" -j "$JOBS"
-swift build "$@" --product AveChat
-BIN=$(swift build "$@" --show-bin-path)
+if [ -n "$ARCHS" ]; then
+  # 每种芯片各编一份，后面再拼到一起
+  for A in $ARCHS; do
+    T="$A-apple-macosx14.0"; S="${SCRATCH:-.build}/$A"
+    swift build "$@" --scratch-path "$S" --triple "$T" --product AveChat
+    BIN=$(swift build "$@" --scratch-path "$S" --triple "$T" --show-bin-path); BINS="$BINS $BIN/AveChat"
+  done
+else
+  swift build "$@" --product AveChat
+  BIN=$(swift build "$@" --show-bin-path); BINS=
+fi
 APP="$OUT/Ave 群聊.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/AveChat" "$APP/Contents/MacOS/AveChat"
+if [ -n "$BINS" ]; then lipo -create $BINS -output "$APP/Contents/MacOS/AveChat"; else cp "$BIN/AveChat" "$APP/Contents/MacOS/AveChat"; fi
+cp packaging/AppIcon.icns "$APP/Contents/Resources/"
 rm -rf "$APP/Contents/Resources/AveChatMac_AveChatUI.bundle"
 cp -R "$BIN/AveChatMac_AveChatUI.bundle" "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<'P'
@@ -24,8 +35,9 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleDisplayName</key><string>Ave 群聊</string>
 <key>CFBundleExecutable</key><string>AveChat</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
