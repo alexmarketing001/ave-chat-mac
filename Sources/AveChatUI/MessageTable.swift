@@ -300,8 +300,11 @@ extension EnvironmentValues { var rowExtra: Int { get { self[RowExtraKey.self] }
     private var revealed = 0
     func reveal(_ more: CGFloat, below: CGFloat = 0, until end: CFTimeInterval) {
         revealed += 1; let now = revealed
-        table.ahead = more; table.behind = below; table.needsLayout = true
-        table.prepareContent(in: scroll.contentView.bounds); table.layoutSubtreeIfNeeded()
+        // 没有要提前搭的（输入框长一行时多半是这样）就不当场排：晚一点露出来的行由 didAdd 接上动画
+        if more > 0 || below > 0 || table.ahead != 0 || table.behind != 0 {
+            table.ahead = more; table.behind = below; table.needsLayout = true
+            table.prepareContent(in: scroll.contentView.bounds); table.layoutSubtreeIfNeeded()
+        }
         // 连着来时只有最后一次收尾：前一次的到点了，后一次还在走
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, end - clock()) + 0.03) { [weak self] in MainActor.assumeIsolated { if let self, self.revealed == now { self.unreveal() } } }
     }

@@ -300,7 +300,9 @@ enum ComposerPanel: Equatable { case attach, emoji, quick }
 }
 
 /// 聊天区最下面的输入区：左边附件、中间输入框（上面可以带引用条、待发的图，里面右侧是表情，有字时还有发送）、右边语音
-struct ComposerBar: View {
+struct ComposerBar: View, Equatable {
+    /// 聊天区重画时（列表滚到底、量出高度……）这里用到的没变就整块跳过
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.group.id == b.group.id && a.group.isDirect == b.group.isDirect && a.group.memberCount == b.group.memberCount && a.group.role == b.group.role && a.draft === b.draft }
     @Environment(AppModel.self) private var app
     let group: ChatGroup
     let draft: ComposerDraft

@@ -41,7 +41,8 @@ import ChatCore
     /// 还没看到的新消息从哪条开始。离开会话时交给 ChatStore 记着
     var unseenFrom: Int? { ahead.first }
     /// 滚动时要不要算「看得见哪一段」：没有东西等着看就不算
-    var wants: Bool { !ready || !ahead.isEmpty || below != 0 || !failed.isEmpty || failedAway || store?.hasMentions(chat) == true }
+    /// 直接看存着的值，不记成「画的时候读过」：列表是在聊天区更新的当中问的，记下来的话这几个数一变，整个聊天区都要重画
+    var wants: Bool { !_ready || !ahead.isEmpty || _below != 0 || !failed.isEmpty || _failedAway || store?.hasMentions(chat) == true }
     /// 列表报告：现在看得见的是这一段（序号）；atEnd = 已经在最底下
     func look(_ r: ClosedRange<Int>?, atEnd: Bool) {
         if attended() {

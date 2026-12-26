@@ -29,6 +29,8 @@ import ChatCore
     public var extra: [String: String] { didSet { put("extra", extra) } }
     public func flag(_ k: String, _ fallback: Bool = false) -> Bool { extra[k].map { $0 == "1" } ?? fallback }
     public func setFlag(_ k: String, _ v: Bool) { extra[k] = v ? "1" : "0" }
+    /// 只给下次启动用、没有界面照着它画的（停在哪个会话）：照样存，但不通知。extra 是一整个字典，通知一声，读过任何一个开关的视图都要重画一遍
+    func jot(_ k: String, _ v: String) { _extra[k] = v }
     /// 分组放在会话列表上面（一排标签），不放最左边一栏
     public var foldersOnTop: Bool { get { flag("foldersOnTop") } set { setFlag("foldersOnTop", newValue) } }
     /// 会话列表每一行带上它所在的分组名

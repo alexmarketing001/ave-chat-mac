@@ -112,7 +112,7 @@ public struct AppHooks: ViewModifier {
             restored = ObjectIdentifier(store)
             if let id = SettingsLogic.restoreTarget(enabled: set.flag("reopenLast", true), last: set.extra[key], selected: now, groups: store.groups.map(\.id)) { Task { await store.open(id) }; return }
         }
-        if set.extra[key] != now { set.extra[key] = now }
+        if set.extra[key] != now { set.jot(key, now) }
     }
 
     /// 全局的 Esc 和回车：只管主窗口，面板开着、输入法正在拼字时不插手

@@ -149,6 +149,8 @@ struct SlideSpring {
         if let p = p as? SlideView { p.depth = depth + 1; p.follow(stack: rest, animated: false) }
         addSubview(edge, positioned: .below, relativeTo: p)
     }
+    /// 空搭一页就扔：不放进窗口，谁也看不见
+    func rehearse(_ uid: String) { let p = make(uid); p.frame = bounds; p.layoutSubtreeIfNeeded() }
     private func run(from: Double, to end: Double, speed: Double) {
         turn += 1; let now = turn
         held = nil; spring = SlideSpring(from: from, to: end, start: clock() + 0.01, speed: speed)
@@ -301,7 +303,16 @@ private struct SlideHost: NSViewRepresentable {
             h.sizingOptions = []; h.safeAreaRegions = []
             return h
         }
-        return slide(host(DetailArea().modifier(Uncovered(depth: 0))), 0)
+        let v = slide(host(DetailArea().modifier(Uncovered(depth: 0))), 0)
+        if !Self.warmed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak v] in MainActor.assumeIsolated { Self.warm(v, app) } } }
+        return v
+    }
+    private static var warmed = false
+    /// 刚启动、还没人动手时，把资料页空搭一次再扔掉。每种视图系统头一回搭都要现查类型、备玻璃，第一次点开时这些全挤在起步那一下里；查过的系统自己记着，往后就快了
+    private static func warm(_ v: SlideView?, _ app: AppModel) {
+        guard !warmed, let v, v.window != nil, v.target == nil else { return }
+        // 挑一个别人：自己那一页少几个钮
+        warmed = true; v.rehearse(CoverPage.person(app.store.people.keys.first { $0 != app.store.me } ?? "-").key)
     }
     func updateNSView(_ v: SlideView, context: Context) {
         // 页面刚建出来就盖着（换主色会整页重建）：直接摆好

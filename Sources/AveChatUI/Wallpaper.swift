@@ -7,8 +7,10 @@ import AppKit
 struct ChatWallpaper: View, Equatable {
     /// pattern / gradient / plain
     let style: String
+    /// 只要这一段高度里的图案（上下两头那两条用，见 ChatEdges）；不给就是全部
+    var rows: ClosedRange<CGFloat>? = nil
     @Environment(\.colorScheme) private var scheme
-    nonisolated static func == (a: ChatWallpaper, b: ChatWallpaper) -> Bool { a.style == b.style }
+    nonisolated static func == (a: ChatWallpaper, b: ChatWallpaper) -> Bool { a.style == b.style && a.rows == b.rows }
 
     var body: some View {
         let dark = scheme == .dark
@@ -22,7 +24,7 @@ struct ChatWallpaper: View, Equatable {
                 RadialGradient(colors: [Theme.accent.opacity(dark ? 0.16 : 0.12), .clear], center: .topTrailing, startRadius: 0, endRadius: 620)
             default:
                 LinearGradient(colors: [Theme.wallInk.opacity(dark ? 0.10 : 0.09), .clear, Theme.good.opacity(dark ? 0.05 : 0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Canvas(rendersAsynchronously: false) { ctx, size in WallpaperArt.draw(&ctx, size, ink: Theme.wallInk.opacity(dark ? 0.20 : 0.17)) }
+                Canvas(rendersAsynchronously: false) { ctx, size in WallpaperArt.draw(&ctx, size, rows: rows, ink: Theme.wallInk.opacity(dark ? 0.20 : 0.17)) }
                     // 画成一张图贴上去：上面的消息怎么滚都不用重算线条
                     .drawingGroup()
             }
@@ -90,13 +92,15 @@ enum WallpaperArt {
         (8, 58, 58, 0, 1), (9, 122, 58, 0, 0.8), (8, 176, 120, 0, 1), (9, 54, 122, 20, 0.8), (8, 118, 180, 0, 1), (9, 184, 182, 0, 0.8), (8, 236, 60, 0, 1), (9, 2, 176, 0, 0.8),
     ]
 
-    static func draw(_ ctx: inout GraphicsContext, _ size: CGSize, ink: Color) {
+    static func draw(_ ctx: inout GraphicsContext, _ size: CGSize, rows: ClosedRange<CGFloat>? = nil, ink: Color) {
         let shade = GraphicsContext.Shading.color(ink)
         var y: CGFloat = 0
         while y < size.height + 24 {
             var x: CGFloat = 0
             while x < size.width + 24 {
                 for m in marks {
+                    // 一个符号连线宽、转角最远到中心外 20 点
+                    if let rows, y + m.y + 20 < rows.lowerBound || y + m.y - 20 > rows.upperBound { continue }
                     var c = ctx
                     c.translateBy(x: x + m.x, y: y + m.y); c.rotate(by: .degrees(m.turn)); c.scaleBy(x: m.scale, y: m.scale); c.translateBy(x: -12, y: -12)
                     c.stroke(shapes[m.shape], with: shade, style: StrokeStyle(lineWidth: 1.35 / m.scale, lineCap: .round, lineJoin: .round))

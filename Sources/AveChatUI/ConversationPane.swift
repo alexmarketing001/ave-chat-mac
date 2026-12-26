@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import ChatCore
 
-/// 右边的聊天区。从下往上叠：聊天背景 → 消息列表（铺满）→ 浮着的顶栏一列（顶栏、搜索条、置顶条、断线提示）和输入区。
+/// 右边的聊天区。从下往上叠：聊天背景（在 DetailArea 里，换会话时不重建）→ 消息列表（铺满）→ 浮着的顶栏一列（顶栏、搜索条、置顶条、断线提示）和输入区。
 /// 顶栏和输入区是盖在消息上面的：消息从它们下面滚过去，所以列表的头尾各垫一行空白让开位置
 struct ConversationPane: View {
     // 没写 private 的几样，消息列表那一半（ConversationList.swift）也要用
@@ -19,8 +19,9 @@ struct ConversationPane: View {
     @State private var barHeights: [Bool: CGFloat] = [:]
     @State private var moreOpen = false
     @State private var dropping: DropSight?
-    @State private var width: CGFloat = 700
-    @State private var height: CGFloat = 700
+    /// 从上一个会话量到的起步，不然每换一次会话都要为它再画一遍
+    @State private var width = ConversationLayout.size.width
+    @State private var height = ConversationLayout.size.height
     @Namespace private var space
     init(group: ChatGroup) {
         self.group = group
@@ -38,7 +39,6 @@ struct ConversationPane: View {
         let draft = ComposerMemory.draft(group.id, store: store)
         let (rows, ends) = RowGroups.shared.rows(group.id, app: app)
         ZStack {
-            ChatWallpaper(style: app.settings.wallpaper).equatable()
             content(rows, ends, c)
             ChatEdges(style: app.settings.wallpaper, top: topInset, bottom: bottomInset).equatable()
             // 顶栏里带着「更多」的菜单，菜单开着时要盖在最上面
@@ -51,7 +51,7 @@ struct ConversationPane: View {
         }
         .animation(Motion.pop, value: moreOpen)
         .animation(Motion.pop, value: draft.panel)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; height = $0.height }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; height = $0.height; ConversationLayout.size = $0 }
         .onDrop(of: ConversationDrop.types, delegate: ConversationDrop(sight: $dropping, height: height - max(0, bottomInset - ComposerGrow.top), canWrite: store.canWrite) { drop($0, $1, into: draft) })
         .clipped()
     }
@@ -81,7 +81,7 @@ struct ConversationPane: View {
     @ViewBuilder private func bottom(_ draft: ComposerDraft) -> some View {
         // 换的那一下两块都在。玻璃分组放在输入区自己里面，不套在这外面，原因见 PaneBottom
         PaneBottom {
-            if app.ui.selecting { measured(SelectionBar(chat: group.id), true).transition(ConversationLayout.swap) } else { measured(ComposerBar(group: group, draft: draft), false).transition(ConversationLayout.swap) }
+            if app.ui.selecting { measured(SelectionBar(chat: group.id), true).transition(ConversationLayout.swap) } else { measured(ComposerBar(group: group, draft: draft).equatable(), false).transition(ConversationLayout.swap) }
         }
         .animation(Motion.pop, value: app.ui.selecting)
         // 动画没走完就又换回去时，回来的还是原来那一块，高没变就不会再报一次：用记着的
@@ -162,16 +162,31 @@ private struct ChatEdges: View, Equatable {
     private static let reach: CGFloat = 24, out: CGFloat = 10
     nonisolated static func == (a: Self, b: Self) -> Bool { a.style == b.style && a.top == b.top && a.bottom == b.bottom }
     var body: some View {
-        ChatWallpaper(style: style).mask {
+        GeometryReader { g in
             VStack(spacing: 0) {
-                Color.black.frame(height: max(0, top + Self.out - Self.reach))
-                LinearGradient(gradient: .eased(.black), startPoint: .bottom, endPoint: .top).frame(height: Self.reach)
+                Strip(style: style, pane: g.size, height: max(Self.reach, top + Self.out), top: true).equatable()
                 Spacer(minLength: 0)
-                LinearGradient(gradient: .eased(.black), startPoint: .top, endPoint: .bottom).frame(height: Self.reach)
                 // bottom 里有输入区上面空着的那一截
-                Color.black.frame(height: max(0, bottom - ComposerGrow.top + Self.out - Self.reach))
+                Strip(style: style, pane: g.size, height: max(Self.reach, bottom - ComposerGrow.top + Self.out), top: false).equatable()
             }
-        }.drawingGroup().allowsHitTesting(false).accessibilityHidden(true)
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+    /// 一头的那一条。只画这么高的一条，不是整块画好再裁：整块的话每个会话要多占一张和聊天区一样大的图，输入框每长一行还要全部重画
+    private struct Strip: View, Equatable {
+        let style: String, pane: CGSize, height: CGFloat, top: Bool
+        nonisolated static func == (a: Self, b: Self) -> Bool { a.style == b.style && a.pane == b.pane && a.height == b.height && a.top == b.top }
+        var body: some View {
+            let from = top ? 0 : pane.height - height
+            ChatWallpaper(style: style, rows: from...(from + height)).frame(width: pane.width, height: pane.height).offset(y: -from)
+                .frame(width: pane.width, height: height, alignment: .top).clipped()
+                .mask {
+                    VStack(spacing: 0) {
+                        if top { Color.black }
+                        LinearGradient(gradient: .eased(.black), startPoint: top ? .bottom : .top, endPoint: top ? .top : .bottom).frame(height: ChatEdges.reach)
+                        if !top { Color.black }
+                    }
+                }.drawingGroup()
+        }
     }
 }
 
@@ -179,6 +194,8 @@ enum ConversationLayout {
     enum Edge { case top, bottom }
     /// 每个会话上次量到的顶栏、输入区高度
     @MainActor static var insets: [String: (top: CGFloat, bottom: CGFloat)] = [:]
+    /// 聊天区上次量到的大小
+    @MainActor static var size = CGSize(width: 700, height: 700)
     /// 窗口最上面属于标题栏的高度（窗口没有标题栏，但系统仍然把这一条当标题栏区域）
     static let titleBar: CGFloat = 32
     /// 菜单、列表：从挨着按钮的那个角长出来，收起时只淡掉。自己带 .grows 的面板用 PanelGrow.transition

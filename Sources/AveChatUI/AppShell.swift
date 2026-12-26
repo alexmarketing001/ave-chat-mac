@@ -13,7 +13,8 @@ public struct RootView: View {
         pages
         .id("\(set.accent)-\(set.textSize)")
         .environment(app).environment(\.imageLoader, app.loader).probeLook()
-        .frame(minWidth: 920, minHeight: 560)
+        // 最大也写上：不写的话系统每次问「窗口最小能多小」都要把整个界面量一遍，输入框长高时每一帧都问
+        .frame(minWidth: 920, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity)
         .background { if Backstage.on { BackstageHook() } }
         .ignoresSafeArea()
         .onChange(of: set.appearance, initial: true) { _, a in Self.look(a) }
@@ -127,7 +128,12 @@ struct DetailArea: View {
         switch app.ui.tab {
         case .chats:
             if let g = app.store.group(app.store.selected) {
-                ConversationPane(group: g).id(g.id)
+                // 背景放在聊天区外面：换会话时聊天区整块重建，背景和是哪个会话无关，不跟着重画。
+                // 窗口改过大小的，下一次换会话时重建一次：按旧大小画的那一张系统会一直留着，十来 MB
+                ZStack {
+                    ChatWallpaper(style: app.settings.wallpaper).equatable().id("\(ConversationLayout.size)")
+                    ConversationPane(group: g).id(g.id)
+                }
             } else { EmptyNote(icon: "bubble.left.and.bubble.right", title: "选一个会话开始聊天", detail: app.store.groups.isEmpty ? "你的 App 账号还没有加入任何群" : "").background(Theme.wall) }
         case .contacts: ContactDetail()
         case .settings: SettingsDetail()
