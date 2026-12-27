@@ -23,6 +23,8 @@ fi
 APP="$OUT/Ave 群聊.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 if [ -n "$BINS" ]; then lipo -create $BINS -output "$APP/Contents/MacOS/AveChat"; else cp "$BIN/AveChat" "$APP/Contents/MacOS/AveChat"; fi
+# 正式版去掉调试信息：里面记着每个源文件在自己电脑上的文件夹（带用户名），不发给别人
+if [ "$C" = release ]; then strip -S "$APP/Contents/MacOS/AveChat" 2>/dev/null; ! strings - "$APP/Contents/MacOS/AveChat" | grep -q '/U[s]ers/' || { echo "程序里还带着自己电脑的文件夹"; exit 1; }; fi
 cp packaging/AppIcon.icns "$APP/Contents/Resources/"
 rm -rf "$APP/Contents/Resources/AveChatMac_AveChatUI.bundle"
 cp -R "$BIN/AveChatMac_AveChatUI.bundle" "$APP/Contents/Resources/"

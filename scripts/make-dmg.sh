@@ -12,7 +12,7 @@ swift packaging/dmg-art.swift "$TMP/bg.tiff"
 pack() {
   ARCHS="$1" OUT_DIR="build/$2" ./scripts/build-app.sh release
   APP="build/$2/$NAME.app"
-  if strings "$APP/Contents/MacOS/AveChat" | grep -q "^/U[s]ers/"; then echo "程序里带着这台电脑的文件夹名，先查一下"; exit 1; fi
+  if strings - "$APP/Contents/MacOS/AveChat" | grep -q "/U[s]ers/"; then echo "程序里带着这台电脑的文件夹名，先查一下"; exit 1; fi
   R="$TMP/$2"; mkdir -p "$R/.background"; cp -R "$APP" "$R/"; ln -s /Applications "$R/Applications"; cp "$TMP/bg.tiff" "$R/.background/"
   hdiutil create -quiet -volname "$NAME" -srcfolder "$R" -fs HFS+ -format UDRW -size "$(( $(du -sm "$R" | cut -f1) + 20 ))m" "$TMP/$2.dmg"
   # -nobrowse：不出现在访达里，也不弹窗口
