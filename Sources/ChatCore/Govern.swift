@@ -1,6 +1,6 @@
 import Foundation
 
-// 群管理的三件事：撤回别人的消息、禁言、解除禁言。都是真的写到群里，受「允许发送」那个开关管。
+// 群管理的三件事：撤回别人的消息、禁言、解除禁言。都是真的写到群里，和发消息过同一道检查（canWrite）。
 // 应用里「静音」「免打扰」是只在本机不提醒，和这里的禁言是两回事，所以这边一律叫 silence
 
 /// 禁言多久：接口只有这四档
@@ -66,7 +66,7 @@ public struct GovernAsk: Equatable, Sendable {
 }
 
 extension ChatStore {
-    static let readOnlyGovern = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能用"
+    static let readOnlyGovern = "现在不能用"
     /// 问几次还没有结果就先放下
     static let governTries = 4
 
@@ -151,7 +151,7 @@ extension ChatStore {
                 ask.again = true
             }
             guard me == who else { return .failed("登录的账号已经换了") }
-            guard canWrite else { return .waiting } // 等的时候关了「允许发送」：一个请求也不再发
+            guard canWrite else { return .waiting } // 等的时候锁上了：一个请求也不再发
             do {
                 let pending = try await send(ask)
                 guard me == who else { return .failed("登录的账号已经换了") }

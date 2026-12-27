@@ -127,7 +127,7 @@ private final class SlowStub: URLProtocol, @unchecked Sendable {
         await until { SlowStub.texts.count == 1 }; s.allowSend = false; s.drafts["g1"] = "后来写的"; d.images = late; SlowStub.held = false; await job.value
         #expect(SlowStub.texts == ["（图）"] && d.images == Array(all[1...]) + late && s.drafts["g1"] == "@小周 看图\n后来写的")
         #expect(s.quotes["g1"]?.seq == 3 && d.mentions.resolve("@小周 看图").ids == ["u1"])
-        #expect(app.ui.toast == "「允许发送」关了，2 张图片和后面的文字没有发出去，已放回输入框" && SendLine.shared.left == 0)
+        #expect(app.ui.toast == "现在不能发，2 张图片和后面的文字没有发出去，已放回输入框" && SendLine.shared.left == 0)
     }
     @Test func 几张图发到一半登录过期_正文记在原来那个账号的草稿里() async {
         let app = await ComposerStand.ready(), s = await store(), box = DraftBox(file: nil); s.draftBox = box; box.belongs(to: "me"); app.store = s
@@ -160,7 +160,7 @@ private final class SlowStub: URLProtocol, @unchecked Sendable {
         SlowStub.reset(); SlowStub.held = true
         let two = Task { await ImageSend.run(all, to: "g1", app, tail: words) }; await until { SlowStub.texts.count == 1 }
         let q = s.conversations["g1"]!.outgoing.suffix(5).map(\.id); s.cancel(q[2]); s.cancel(q[4]); s.allowSend = false; SlowStub.held = false; await two.value
-        #expect(SlowStub.texts == ["（图）"] && d.images == [all[1], all[3]] && s.drafts["g1"] == nil && app.ui.toast == "「允许发送」关了，2 张图片没有发出去，已放回输入框" && s.sending == 0, "\(app.ui.toast ?? "")")
+        #expect(SlowStub.texts == ["（图）"] && d.images == [all[1], all[3]] && s.drafts["g1"] == nil && app.ui.toast == "现在不能发，2 张图片没有发出去，已放回输入框" && s.sending == 0, "\(app.ui.toast ?? "")")
     }
     @Test func 正在传的那张取消了_后面的接着发() async {
         let app = await ComposerStand.ready(); defer { DemoBackend.uploadSeconds = 0 }; let tail = ImageSend.Tail(text: "看图", quote: nil, at: [], atAll: false, mentions: .init())

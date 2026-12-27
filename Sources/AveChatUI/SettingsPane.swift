@@ -64,7 +64,7 @@ struct SettingsList: View {
         let set = app.settings
         switch id {
         case "notifications": return NotifySettings.summary(set)
-        case "privacy": return app.demo ? "演示不受限" : set.allowSend ? "可以发送" : "只读"
+        case "privacy": return ""
         case "data": return app.demo ? "演示数据" : "正式站"
         case "appearance": return SettingsLogic.appearanceName(set.appearance)
         case "folders": return app.local.data.folders.isEmpty ? "" : "\(app.local.data.folders.count)"
@@ -130,9 +130,8 @@ private struct PageEntry: View {
     static func long(_ app: AppModel) -> String {
         if app.demo { return "演示数据：都是编的，只在这台电脑上，不联网，不影响正式站" }
         let base = app.store.api.base
-        return base.isLocal ? "本机假服务器 \(base.url.host ?? "")，开发调试用" : "正式站 \(base.url.host ?? "")，和网页版同一个账号，默认只读"
+        return base.isLocal ? "本机假服务器 \(base.url.host ?? "")，开发调试用" : "正式站 \(base.url.host ?? "")，和网页版同一个账号"
     }
-    static func write(_ app: AppModel) -> String { app.demo ? "演示数据不受限" : app.store.canWrite ? "可以发送、撤回和禁言" : "只读" }
 }
 
 /// 一组快捷键：一张白卡

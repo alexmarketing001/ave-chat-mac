@@ -23,10 +23,4 @@ import Testing
         #expect(a.runs.compactMap(\.link).map(\.absoluteString) == ["https://example.com/a"])
         #expect(AveLogo.image != nil)
     }
-    @Test func 只读条上的话跟着同步已读的开关() {
-        // 「允许发送」关、「同步已读」开：看过的消息会在服务器上标成已读，不能再写「不会改未读数」
-        #expect(ComposerBar.readOnlyNote(markRead: false).contains("不会改未读数"))
-        #expect(!ComposerBar.readOnlyNote(markRead: true).contains("不会改未读数") && ComposerBar.readOnlyNote(markRead: true).contains("已读会同步到服务器"))
-        for on in [false, true] { #expect(ComposerBar.readOnlyNote(markRead: on).contains("只读") && ComposerBar.readOnlyNote(markRead: on).contains("不会发消息")) }
-    }
 }

@@ -79,7 +79,7 @@ extension 接口 {
             #expect(!s.knowsSilence(of: "b", in: "g"), "不知道成没成，原来记的「没有」不算数了")
         }
     }
-    @MainActor @Test func 等结果时关了允许发送就不再问() async throws {
+    @MainActor @Test func 等结果时锁上了就不再问() async throws {
         let s = await store([Self.later]); s.governWait = 0.2
         async let r = s.silence("b", name: "乙", in: "g", span: .day)
         try await Task.sleep(for: .seconds(0.08)); s.allowSend = false
@@ -88,7 +88,7 @@ extension 接口 {
     @MainActor @Test func 只读和没开着时一个请求也不发() async throws {
         let s = await store([Self.yes], write: false)
         guard case let .failed(why) = await s.silence("b", name: "乙", in: "g", span: .day) else { Issue.record("只读不该成"); return }
-        #expect(why.contains("只读") && Self.asks.isEmpty)
+        #expect(why.hasPrefix("现在不能") && Self.asks.isEmpty)
         let off = await store([Self.yes], groups: PAGE.replacingOccurrences(of: #""govern":true,"#, with: ""))
         #expect(!off.governs("g") && !off.canSilence("b", in: "g"))
         guard case .failed = await off.unsilence("b", name: "乙", in: "g") else { Issue.record("没开着不该成"); return }

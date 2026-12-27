@@ -37,7 +37,6 @@ private struct SheetContent: View {
         case let .reactions(chat, seq): ReactionsSheet(chat: chat, seq: seq)
         case .about: AboutPanel()
         case let .photos(chat): PhotoSheet(chat: chat)
-        case let .passcode(step): PassPanel(step: step)
         case let .silence(chat, uid, name): SilenceSheet(chat: chat, uid: uid, name: name)
         }
     }
@@ -94,14 +93,15 @@ private struct ShortcutsPanel: View {
     }
 }
 
-/// 关于：标志、版本、一段说明、三类功能的图例
+/// 关于：内容和设置里那一页一样
 private struct AboutPanel: View {
     @Environment(AppModel.self) private var app
+    @State private var party = Party()
     var body: some View {
         VStack(spacing: 0) {
             SheetHead(title: "关于")
-            SheetBody { VStack(alignment: .leading, spacing: 18) { AboutBody(compact: true) }.padding(.horizontal, 22).padding(.bottom, 24) }
-        }.sheetWidth(app.ui.frame.single ? 430 : 520).sheetBase()
+            SheetBody { VStack(alignment: .leading, spacing: 18) { AboutBody(compact: true, party: party) }.padding(.horizontal, 22).padding(.bottom, 24) }
+        }.partyStage(party).sheetWidth(app.ui.frame.single ? 430 : 540).sheetBase()
     }
 }
 

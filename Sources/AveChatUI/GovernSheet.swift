@@ -6,7 +6,7 @@ enum SilenceMenu: Equatable { case unknown, off, on }
 
 /// 群管理的入口：撤回别人的消息、禁言、解除禁言。发请求在 ChatCore/Govern.swift，这里只管问和说
 @MainActor enum GovernActions {
-    nonisolated static let readOnly = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能用"
+    nonisolated static let readOnly = "现在不能用"
 
     /// 空 = 这个人不能禁言，不放这一项
     static func menu(_ uid: String, in gid: String, role: String? = nil, _ app: AppModel) -> SilenceMenu? {

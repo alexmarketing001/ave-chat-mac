@@ -102,13 +102,13 @@ extension ListActions {
     }
     static func pin(_ id: String, _ app: AppModel) { let was = app.local.isPinned(id); app.local.togglePin(id); app.localOnly(was ? "取消置顶" : "置顶") }
     static func unread(_ id: String, _ app: AppModel) { app.local.data.unreadMarks.insert(id); app.localOnly("标为未读") }
-    /// 本机的标记先去掉；没开「同步已读」时只在这台电脑上算，说清楚（往不往服务器写由数据层那道检查管）
+    /// 本机的标记先去掉；不能写已读时只在这台电脑上算，说清楚（往不往服务器写由数据层那道检查管）
     static func read(_ id: String, _ app: AppModel) {
         let store = app.store, n = store.group(id).map { store.unread($0) } ?? 0
         app.local.data.unreadMarks.remove(id); store.clearMentions(id)
         guard n > 0 else { return }
         Task { await store.markRead(id) }
-        if !store.canMarkRead { app.toast("已在这台电脑上标为已读（没开「同步已读」，App 里的未读数不变）") }
+        if !store.canMarkRead { app.toast("已在这台电脑上标为已读（App 里的未读数不变）") }
     }
 }
 

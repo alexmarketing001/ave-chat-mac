@@ -4,7 +4,7 @@ import Testing
 @testable import ChatCore
 @testable import AveChatUI
 
-// 第二批复查出来的几处。数据全是编的；话筒、指纹用假的，窗口都不显示出来
+// 第二批复查出来的几处。数据全是编的；话筒用假的，窗口都不显示出来
 
 @MainActor private func ready() async -> AppModel { setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1); let app = AppModel(); await app.store.start(); return app }
 private func msg(_ seq: Int, _ text: String, image: Bool = false) -> ChatMessage {
@@ -26,40 +26,14 @@ private func msg(_ seq: Int, _ text: String, image: Bool = false) -> ChatMessage
     func close() { w.contentView = nil }
 }
 
-@MainActor @Suite(.serialized) struct 睡一觉再醒 {
-    private final class Clock { var t = Date(timeIntervalSince1970: 1_000_000), idle = 0.0 }
-    private func made() async -> (PassLock, Clock) {
-        let c = Clock(), l = PassLock(vault: MemoryPassVault(), settings: AppSettings(nil), rounds: 1000); l.now = { c.t }; l.idle = { c.idle }; l.listens = true
-        #expect(await l.put("2468")); return (l, c)
-    }
-    private func post(_ n: Notification.Name) { NSWorkspace.shared.notificationCenter.post(name: n, object: nil) }
-    /// 应用一直在最前面。睡 slept 秒，醒来的那一下动了键盘鼠标
-    private func nap(_ l: PassLock, _ c: Clock, rested: Double, slept: Double) { c.idle = rested; post(NSWorkspace.willSleepNotification); c.t += slept; c.idle = 1; post(NSWorkspace.didWakeNotification) }
-
-    @Test func 在最前面睡过去_够久就锁() async {
-        let (l, c) = await made(); defer { l.unwatch() }
-        nap(l, c, rested: 0, slept: 3 * 3600); #expect(l.locked)
-    }
-    @Test func 睡之前没动的那几分钟也算() async {
-        let (l, c) = await made(); defer { l.unwatch() }
-        nap(l, c, rested: 200, slept: 101); #expect(l.locked)
-    }
-    @Test func 睡得不够久不锁_醒来动过就从头算() async {
-        let (l, c) = await made(); defer { l.unwatch() }
-        nap(l, c, rested: 0, slept: 200); #expect(!l.locked)
-        // 醒了一直没人动：睡的那 200 秒接着算
-        c.t += 99; c.idle = 100; l.tick(); #expect(!l.locked); c.t += 2; c.idle = 102; l.tick(); #expect(l.locked)
-        await l.unlock("2468"); c.idle = 0
-        nap(l, c, rested: 0, slept: 200); c.t += 150; c.idle = 10; l.tick(); #expect(!l.locked, "醒来以后动过，只看最后一次动到现在"); c.t += 280; c.idle = 290; l.tick(); #expect(!l.locked)
-        c.t += 10; c.idle = 300; l.tick(); #expect(l.locked)
-    }
-    @Test func 选了不自动_睡多久都不锁() async {
-        let (l, c) = await made(); defer { l.unwatch() }
-        l.after = 0; nap(l, c, rested: 0, slept: 1e6); #expect(!l.locked)
-    }
-}
-
 @MainActor @Suite(.serialized) struct 听写条看不见了 {
+    @Test func 电脑锁屏_话筒也关() async {
+        let app = await ready(), d = Dictation(), e = StagedDictation(); d.make = { e }
+        #expect(d.screenLocked.rawValue == "com.apple.screenIsLocked"); d.screenLocked = Notification.Name("ai.ave.chat.test.\(UUID().uuidString)")
+        await d.toggle("g", app) { _, _ in true }; #expect(d.state == .on)
+        DistributedNotificationCenter.default().postNotificationName(d.screenLocked, object: nil, userInfo: nil, deliverImmediately: true)
+        #expect(await ComposerStand.until { d.state == .off } && e.stopped == 1)
+    }
     @Test(arguments: [NSWindow.didMiniaturizeNotification, NSApplication.didHideNotification]) func 窗口收起来_话筒也关(note: Notification.Name) async {
         let app = await ready(), d = Dictation(), e = StagedDictation(); d.make = { e }
         await d.toggle("g", app) { _, _ in true }; #expect(d.state == .on)
@@ -109,16 +83,6 @@ private func msg(_ seq: Int, _ text: String, image: Bool = false) -> ChatMessage
     }
 }
 
-@MainActor @Suite(.serialized) struct 退出并清空 {
-    @Test func 背景照片_转发记录_都不留() async throws {
-        let app = await ready(), id = try #require(app.store.groups.first?.id)
-        await WallpaperPhoto.use(try #require(ProbePictures.one), app); ForwardTargets.used([id], app)
-        let style = app.settings.wallpaper; #expect(WallpaperPhoto.shared.image(style) != nil && app.settings.extra[ForwardTargets.recentKey] != nil)
-        await app.eraseAll()
-        #expect(app.settings.wallpaper == "pattern" && app.settings.extra[WallpaperPhoto.idKey] == nil && app.settings.extra[ForwardTargets.recentKey] == nil)
-        #expect(WallpaperPhoto.shared.image(style) == nil, "内存里那张也不留")
-    }
-}
 @MainActor private enum ProbePictures { static var one: Data? { Probe.sample(0)?.data } }
 
 @MainActor @Suite(.serialized) struct 窄窗口里改图 {

@@ -21,10 +21,8 @@ public struct RootView: View {
         .task(id: ObjectIdentifier(store)) { app.sync(); watching(store); await store.start(); Probe.run(app) }
         .onChange(of: app.ui.tab, initial: true) { watching(store) }
         .onChange(of: app.ui.frame.hidesDetail) { watching(store) }
-        .onChange(of: app.lock.locked) { watching(store) }
         .onChange(of: app.ui.pages.isEmpty && app.ui.viewer == nil) { watching(store) }
         .onChange(of: store.phase) { _, p in entered(p) }
-        .onChange(of: set.allowSend) { app.sync() }.onChange(of: set.allowRead) { app.sync() }
         .onReceive(NotificationCenter.default.publisher(for: .chatCommand)) { n in AppCommands.run(n.object as? String ?? "", app) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in watching(store) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in watching(store) }
@@ -33,12 +31,12 @@ public struct RootView: View {
         .onChange(of: store.toast) { _, t in if let t { app.ui.toast = t; store.toast = nil } }
     }
     /// 没登录、没连上、登录后的三种页面，加上各页共用的面板。单独拿出来：和 body 那一长串写在一起编译器算不动
-    @ViewBuilder private var pages: some View { LockGate(lock: app.lock) { inside } }
+    @ViewBuilder private var pages: some View { FillLayout { inside } }
     @ViewBuilder private var inside: some View {
         let store = app.store
         Group {
             switch store.phase {
-            // 钥匙串还没读到：不知道有没有登录，只转圈，不画主界面的架子（那是 ShellGate 的事）
+            // 还没看过存着的登录：不知道有没有登录，只转圈，不画主界面的架子（那是 ShellGate 的事）
             case .checking: ZStack { if !store.known { Spinner(size: .page) } }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
             case let .loggedOut(reason):
                 LoginView(reason: reason)
@@ -46,7 +44,7 @@ public struct RootView: View {
                     .overlay(alignment: .bottom) { if let t = app.ui.toast { ToastView(text: t).padding(.bottom, 28) } }
             case let .notice(title, detail):
                 NoticeView(title: title, detail: detail)
-                    // 退出登录会清掉钥匙串里的会话：先问一句（登录页、主界面各自挂了这一层，这一页也要有）
+                    // 退出登录会清掉存着的登录：先问一句（登录页、主界面各自挂了这一层，这一页也要有）
                     .overlay { ConfirmLayer() }
             case .ready: AppShell()
             }
@@ -67,16 +65,25 @@ public struct RootView: View {
     /// 以前应用在最前就一律算在看，窗口收起来、停在通讯录或设置页时，新消息也被标成已读
     private func watching(_ s: ChatStore) {
         // 消息列表只有聊天页才在屏幕上；单栏停在列表上时也不在
-        s.viewing = app.ui.tab == .chats && !app.ui.frame.hidesDetail && !app.lock.locked
+        s.viewing = app.ui.tab == .chats && !app.ui.frame.hidesDetail
         s.covered = !app.ui.pages.isEmpty || app.ui.viewer != nil
         // 截图检查时窗口可能被挡住：当作在前台，照样取消息
         if app.probing { return }
         // 看大图时主窗口被自己的大图窗口盖着：人还在用，不算收起来
         let shown = ViewerStage.covering || NSApp.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
-        s.window = Self.pace(shown: shown, active: NSApp.isActive && !app.lock.locked)
+        s.window = Self.pace(shown: shown, active: NSApp.isActive)
     }
     /// 主窗口看不见（收起、最小化、全被挡住）= hidden；看得见但应用不在最前 = visible；都满足才是 active
     static func pace(shown: Bool, active: Bool) -> PollPace.Window { !shown ? .hidden : active ? .active : .visible }
+}
+
+/// 给多大就填多大，几层叠着。和 ZStack 的差别是不去问里面要多大：窗口每排一次版都会从最外面问起，
+/// 用 ZStack 的话，敲一个字也要把整个界面的大小、对齐多量两遍
+struct FillLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions(by: CGSize(width: 1180, height: 780)) }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { for v in subviews { v.place(at: CGPoint(x: b.midX, y: b.midY), anchor: .center, proposal: ProposedViewSize(b.size)) } }
+    func explicitAlignment(of guide: HorizontalAlignment, in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
 }
 
 struct AppShell: View {

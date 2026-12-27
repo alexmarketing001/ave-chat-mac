@@ -5,7 +5,7 @@ import ChatCore
 /// 点了转发以后先等 3 秒，到点才真的发：这 3 秒里能撤销。右键菜单的子菜单、转发面板都走这里，同时只等一批。
 /// - 又转发了一次：前一批不再等，马上发出去
 /// - 退出应用：等着的也算没发完，照样先问（见 QuitAsk）；确认框开着时不发，等人选完
-/// - 换了账号、换了数据源、关了「允许发送」：不发，并说一声
+/// - 换了账号、换了数据源、发不了了：不发，并说一声
 @MainActor @Observable final class ForwardLater {
     static let shared = ForwardLater()
     /// 等多久（秒）
@@ -35,7 +35,7 @@ import ChatCore
     /// 排上一批。count：转发的是几条消息（只用来写那句话）。回 false = 现在不能发，已经提示过了
     @discardableResult func start(_ parts: [ForwardLogic.Part], count: Int, to chats: [String], _ app: AppModel, wait: Double = stay) -> Bool {
         guard !parts.isEmpty, !chats.isEmpty else { return false }
-        guard MenuActions.canWrite(app) else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能转发"); return false }
+        guard MenuActions.canWrite(app) else { app.toast("现在不能转发"); return false }
         if let old = job { fire(old, app) }
         let store = app.store, hold = line.hold(parts.count * chats.count)
         ticks += 1
@@ -61,7 +61,7 @@ import ChatCore
     static func stopped(_ store: ChatStore, _ me: String, _ app: AppModel) -> String? {
         if app.store !== store { return "换了数据源" }
         if store.me != me { return store.me.isEmpty ? "已经退出登录" : "换了账号" }
-        return MenuActions.canWrite(app) ? nil : "「允许发送」关了"
+        return MenuActions.canWrite(app) ? nil : "现在不能发"
     }
 
     private func fire(_ j: Job, _ app: AppModel) {

@@ -37,7 +37,7 @@ import Speech
     /// 点话筒：没在听就开始，在听就停。into：把听到的写进输入框，回假 = 写不进去了（人自己动过了那段字）
     func toggle(_ id: String, _ app: AppModel, into: @escaping (String, Bool) -> Bool) async {
         if state != .off { stop(); return }
-        guard MenuActions.canWrite(app) else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能写"); return }
+        guard MenuActions.canWrite(app) else { app.toast("现在不能写"); return }
         round += 1; let now = round, e = make()
         state = .asking; chat = id; level = 0; engine = e
         let block = await e.ready()
@@ -58,14 +58,20 @@ import Speech
         guard state != .off, id == nil || id == chat else { return }
         round += 1; quiet?.cancel(); quiet = nil; engine?.stop(); engine = nil; state = .off; chat = nil; level = 0
         heardWindow.forEach(NotificationCenter.default.removeObserver); heardWindow = []
+        if let l = heardLock { DistributedNotificationCenter.default().removeObserver(l) }; heardLock = nil
     }
     /// 听着的时候才挂：窗口收进程序坞、整个应用藏起来，听写条就看不见了，不能还开着话筒往里写。
     /// 盖上整页、大图、换标签页见 AppShell，关窗口（其实是收起来）见 AppLifecycle.hideMainWindow
     @ObservationIgnored private var heardWindow: [NSObjectProtocol] = []
+    /// 电脑锁屏了也停：人已经走开
+    @ObservationIgnored private var heardLock: NSObjectProtocol?
+    /// 测试里换成别的名字：这个通知全电脑的应用都听得到，不能真发
+    @ObservationIgnored var screenLocked = Notification.Name("com.apple.screenIsLocked")
     private func hearWindow() {
         heardWindow = [NSWindow.didMiniaturizeNotification, NSApplication.didHideNotification].map {
             NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
         }
+        heardLock = DistributedNotificationCenter.default().addObserver(forName: screenLocked, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
     }
     private func wait(_ now: Int) {
         quiet?.cancel(); let s = patience

@@ -63,7 +63,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     /// 顶栏第二行、左下角的小圆钮都看这一个：等网络、连不上服务器、正在补
     public var linkState: LinkState { link.down ? .waiting : refused ? .connecting : catching ? .updating : .fine }
     public var disconnected: Bool { link.down || refused }
-    /// 手里有登录信息、正拿着它进去。钥匙串还没读到时是假的：没登录的人不该看到主界面的架子
+    /// 手里有登录信息、正拿着它进去。没存着登录时是假的：没登录的人不该看到主界面的架子
     public private(set) var known = false
     /// 停在「没有连上」那一页
     private var shutOut = false
@@ -106,7 +106,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     @ObservationIgnored private var looking: (id: String, from: Int?)?
     /// 未读比取到的一页还多：更早、还没取到的那些从哪条开始。只影响重启后算几条未读。看到最底下、或者标为已读才去掉：往上取到了不等于看到了
     @ObservationIgnored private var gap: [String: Int] = [:]
-    /// 告诉过服务器读到第几条。和「本机看到哪」分开：平时只读、后来才打开「同步已读」的，本机早就看过了，服务器还不知道
+    /// 告诉过服务器读到第几条。和「本机看到哪」分开：以前不同步已读、换成现在这版的，本机早就看过了，服务器还不知道
     public private(set) var told: [String: Int] = [:]
     /// 手动标为已读时到了第几条：那之前的，离开时不再记成没看到
     public private(set) var forgotten: [String: Int] = [:]
@@ -137,7 +137,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
     /// 一次性提示
     public var toast: String?
-    /// 连正式站时默认只读。两个开关由设置页控制、由用户自己打开；本机演示数据不受限
+    /// 能不能往正式站写。应用里一直是开的；用真实账号出截图、换下来不用的那一套由 AppModel 关掉。这里默认关着：测试里不小心连到正式站也什么都发不出去
     public var allowSend = false
     public var allowRead = false
     public var canWrite: Bool { api.base.isLocal || allowSend }
@@ -215,25 +215,20 @@ public struct Person: Identifiable, Equatable, Sendable {
     // ---- 登录 ----
     public func start() async {
         known = false; shutOut = false
-        switch vault.read() {
-        case let .token(t): vaultShut = false; known = true; api.setToken(t); await enter()
-        case .none: vaultShut = false; phase = .loggedOut(nil)
-        case let .blocked(locked):
-            vaultShut = true; resumes = locked
-            phase = .notice(title: "还没读到登录信息", detail: "登录还在，只是系统钥匙串没有放行。" + (locked ? "电脑解锁后会自己接着登录" : "点「再试一次」") + "，系统问起时输入电脑的登录密码，选「始终允许」。")
-        }
+        guard let t = vault.load() else { phase = .loggedOut(nil); return }
+        known = true; api.setToken(t); await enter()
     }
-    /// 钥匙串没让读，停在说明页上。resumes：是因为锁着屏，解锁后自己再读一次就行
-    @ObservationIgnored private var vaultShut = false
-    @ObservationIgnored private var resumes = false
-    /// 电脑解锁了、窗口回到前面：因为锁屏没读到登录信息的，这时再读一次。问过没放行的不反复弹
-    public func resume() async { guard vaultShut, resumes else { return }; resumes = false; phase = .checking; await start() }
-    public func signedIn(token: String) async { vault.save(token); api.setToken(token); vaultShut = false; known = true; draftBox?.belongs(to: ""); phase = .checking; await enter() }
+    public func signedIn(token: String) async {
+        let kept = vault.save(token)
+        api.setToken(token); known = true; draftBox?.belongs(to: ""); phase = .checking; await enter()
+        if !kept { toast = "登录没能存到这台电脑上，下次打开要重新登录" }
+    }
     public func signOut() async {
         // 先记下是谁：等服务器回话的工夫里，轮询可能先收到「登录过期」把账号清掉，那时再问就不知道该删谁的草稿了。
         // 停在「没有连上」那一页时这里是空的：由 DraftBox 照上次进来的那个账号删
         let who = me
-        await api.logout(); draftBox?.forget(who); drop(reason: nil)
+        // 先删本机存着的登录，再告诉服务器：网络卡着不回时直接退出应用，下次打开也不会还登录着
+        vault.clear(); await api.logout(); draftBox?.forget(who); drop(reason: nil)
     }
     /// 换数据源时停掉轮询（不动服务器上的会话）。网回来了也不再管
     public func stop() { halt(); later?.cancel(); later = nil; chase?.cancel(); chase = nil; link.back = { _ in } }
@@ -281,7 +276,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
     private func firstPage(_ id: String?) async -> MessagePage? { guard let id else { return nil }; return try? await api.messages(id, .latest(limit: Self.page)) }
     public func retryEnter() async { later?.cancel(); later = nil; chase?.cancel(); chase = nil; await enterAgain() }
-    private func enterAgain() async { phase = .checking; if vaultShut { await start() } else { await enter() } }
+    private func enterAgain() async { phase = .checking; await enter() }
 
     /// 退出、过期、停用：会话和手里的消息都清掉
     func drop(reason: String?) {
@@ -306,7 +301,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     public func unread(_ g: ChatGroup) -> Int {
         // 开着的群只有真的在看（应用在前台、停在聊天页）才不算未读：没在看时来的新消息照样亮角标
         if g.id == selected, viewing, !covered, window == .active { return 0 }
-        // 没开「同步已读」时服务器的未读数是累计的：本机看过的那部分要扣掉
+        // 不能写已读时服务器的未读数是累计的：本机看过的那部分要扣掉
         guard let read = readSeq[g.id], g.lastSeq > 0 else { return g.unread }
         return g.lastSeq <= read ? 0 : min(g.unread, g.lastSeq - read)
     }
@@ -337,7 +332,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         // 轮询跑得动时由它说了算：群列表通、消息不通的话，两边一起管，顶栏会来回跳
         do { apply(try await api.groups()); if phase == .ready { if !polls { through() }; mend(); warmUp() } } catch ChatError.unauthorized { drop(reason: "登录已失效，请重新登录") } catch { if !polls { fellShort() } }
     }
-    /// 标成看过。没开「同步已读」时只在这台电脑上算，不告诉服务器
+    /// 标成看过。不能写已读时只在这台电脑上算，不告诉服务器
     public func markRead(_ id: String) async {
         clearMentions(id)
         guard let g = group(id) else { return }
@@ -345,7 +340,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         if new { readSeq[id] = g.lastSeq }
         if new || owes(g) { await tell(id, g.lastSeq) }
     }
-    /// 本机看过了、服务器还当没读：打开「同步已读」之前看的，或者上次没发成功
+    /// 本机看过了、服务器还当没读：以前不同步已读时看的，或者上次没发成功
     public func owes(_ g: ChatGroup) -> Bool { canMarkRead && g.unread > 0 && g.lastSeq > (told[g.id] ?? 0) }
     private func tell(_ id: String, _ seq: Int) async {
         let before = told[id]
@@ -524,7 +519,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         c.error = nil; c.loaded = true; c.lastNewAt = Date()
         c.outgoing = settled(c.outgoing, c.messages, in: id)
         line(&c, id)
-        // 上次退出前没看完的，服务器那边可能已经没有未读了（开着「同步已读」）：分界线照样画在没看到的那条上面
+        // 上次退出前没看完的，服务器那边可能已经没有未读了（已读是同步的）：分界线照样画在没看到的那条上面
         if first, id == selected, c.unreadAfter == nil, let from = unseen[id] {
             if c.hasOlder, let top = c.messages.first?.seq, from < top { gap[id] = from }
             mark(&c, id, from: from)
@@ -889,7 +884,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     private func reached(_ id: String) -> Int { max(conversations[id]?.newest.last?.seq ?? 0, group(id)?.lastSeq ?? 0) }
     private func deliver(_ it: Outgoing, in id: String, wait: Bool) async -> SendResult {
         // 所有发送只有这一个出口：只读时一律不发（包括失败消息的「重发」）
-        guard canWrite else { update(it.id, in: id) { $0.state = .failed("现在是只读，没有发出去") }; toast = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发"; return .failed }
+        guard canWrite else { update(it.id, in: id) { $0.state = .failed("没有发出去") }; toast = "现在不能发"; return .failed }
         let mine = login; var got: SendResult; let watch = it.image == nil ? nil : watched(it.id)
         do {
             let label = group(id)?.name ?? ""
@@ -941,7 +936,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     }
     /// 撤回自己发的一条（7 天内）。回 true = 撤回了
     @discardableResult public func recall(_ m: ChatMessage, in id: String) async -> Bool {
-        guard canWrite else { toast = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能撤回"; return false }
+        guard canWrite else { toast = "现在不能撤回"; return false }
         do {
             try await api.recall(id, seq: m.seq, text: m.summary)
             markRecalled(m.seq, in: id)

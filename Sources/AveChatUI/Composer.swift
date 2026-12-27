@@ -283,7 +283,7 @@ enum ComposerPanel: Equatable { case attach, emoji, quick }
 
     /// tried：本来想加几张（有的不是图片、有的太大，没变成 PendingImage）
     func add(_ new: [PendingImage], tried: Int? = nil, app: AppModel) {
-        guard app.store.canWrite else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发图片"); return }
+        guard app.store.canWrite else { app.toast("现在不能发图片"); return }
         let merged = PendingImage.merge(images, new)
         images = merged.list
         let bad = max(0, (tried ?? new.count) - new.count)
@@ -354,34 +354,16 @@ struct ComposerBar: View, Equatable {
     static let gap: CGFloat = 8
     @Namespace private var space
 
-    /// 截图检查时用 setting:probe.readonly=1 摆出只读的样子（演示数据本身永远能写）
-    // 真实账号出截图时把正常的输入区摆出来（不显示只读条）；数据层仍然锁着，按了发送也发不出去
-    private var canWrite: Bool { (store.canWrite && !(app.probing && app.settings.flag("probe.readonly"))) || app.realShots }
-
     var body: some View {
-        Group { if canWrite { writable } else { readOnly } }
+        writable
             .padding(.horizontal, 12).padding(.top, ComposerGrow.top).padding(.bottom, ComposerGrow.bottom)
             .onAppear { hotkeys.attach(app, chat: gid) }
             .onDisappear { draft.panel = nil; hotkeys.detach(); Dictation.shared.stop(gid) }
             // 菜单里的「发送图片…」（⌘O）
             .onReceive(NotificationCenter.default.publisher(for: .chatAttach)) { _ in
                 guard store.selected == gid else { return }
-                if store.canWrite { pickImages() } else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能发图片") }
+                if store.canWrite { pickImages() } else { app.toast("现在不能发图片") }
             }
-    }
-
-    // ---- 只读 ----
-    /// 只读条上那句话。「允许发送」和「同步已读」是两个开关：发送关着、已读开着时，看过的消息照样会在服务器上标成已读，不能再说「不会改未读数」
-    static func readOnlyNote(markRead: Bool) -> String { markRead ? "现在是只读：只看消息，不会发消息（已读会同步到服务器）" : "现在是只读：只看消息，不会发消息，也不会改未读数" }
-    /// 演示数据本身两样都能做，只读的样子是截图检查摆出来的：那时按两个开关都关着算，要看另一句用 setting:probe.markread=1
-    private var marksRead: Bool { store.canWrite ? app.settings.flag("probe.markread") : store.canMarkRead }
-    private var readOnly: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.muted)
-            Text(Self.readOnlyNote(markRead: marksRead)).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
-            Spacer(minLength: 8)
-            Button { app.ui.tab = .settings; app.ui.settingsPage = "privacy" } label: { Text("去设置里打开").font(.system(size: 13, weight: .regular)).foregroundStyle(.white).lineLimit(1).fixedSize().padding(.horizontal, 13).frame(height: 28).background(Theme.accentSolid, in: .capsule).contentShape(.capsule) }.buttonStyle(.plain)
-        }.padding(.leading, 16).padding(.trailing, 6).frame(height: Self.side).glass(Capsule())
     }
 
     // ---- 能写 ----

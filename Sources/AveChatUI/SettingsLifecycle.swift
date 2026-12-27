@@ -76,7 +76,6 @@ public struct AppHooks: ViewModifier {
         self.reopen = reopen
         guard self.app !== app else { return }
         self.app = app
-        SettingsActions.dropDemoWrites(app)
         ViewerStage.shared.attach(app)
         CopyMenu.shared.watch()
         // 注意不能写成 self?.key(e) ?? e：key 回 nil 的意思是「这一下用掉了」，那样写会又把按键放回去，
@@ -120,7 +119,6 @@ public struct AppHooks: ViewModifier {
     /// 全局的 Esc 和回车：只管主窗口，面板开着、输入法正在拼字时不插手
     private func key(_ e: NSEvent) -> NSEvent? {
         if ViewerStage.shared.eats(e) { return nil }
-        if let app, app.lock.locked { return Self.whileLocked(e) }
         if e.keyCode == 36 || e.keyCode == 76 { return enter(e) }
         if let c = AppChords.command(e.keyCode, e.charactersIgnoringModifiers ?? "", e.modifierFlags) { return chord(c, e) }
         guard e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return e }
@@ -156,14 +154,6 @@ public struct AppHooks: ViewModifier {
     }
     /// 会话预览开着、列表里有一行滑开着、正拿着一个会话：各有各的监听，这一下 Esc 归它们，不越过去退出多选、换回「全部」
     static func listTakesEsc(menu: Bool) -> Bool { !menu && ChatPeek.shared.chat != nil || RowReveal.shared.resting || ChatCarry.shared.id != nil }
-    /// 锁着时：按键只给密码框。确认框（忘记密码）问着时，回车是确认、Esc 是取消；别的快捷键一概不做
-    static func whileLocked(_ e: NSEvent) -> NSEvent? {
-        let ask = ConfirmCenter.shared
-        if ask.current != nil {
-            switch e.keyCode { case 53: ask.cancel(); return nil; case 36, 76: ask.enter(e); return nil; default: return e.modifierFlags.contains(.command) ? e : nil }
-        }
-        return e
-    }
     /// 焦点在空着的聊天输入框里，而且没有引用、没开表情那些面板：Esc 对它没有用处
     static func blank(_ text: NSTextView?, _ app: AppModel) -> Bool {
         guard let text, !text.isFieldEditor, text.string.isEmpty, let id = app.store.selected else { return false }
@@ -173,7 +163,7 @@ public struct AppHooks: ViewModifier {
     private func chord(_ c: String, _ e: NSEvent) -> NSEvent? {
         guard let app, app.store.phase == .ready, app.ui.menu == nil, let w = e.window, w === Self.mainWindow, w.attachedSheet == nil else { return e }
         guard e.timestamp != MenuCenter.shared.handledKey, (w.firstResponder as? NSTextView)?.hasMarkedText() != true else { return e }
-        guard AppCommands.allowed(c, ready: true, sheet: app.ui.sheet, asking: ConfirmCenter.shared.current != nil, locked: app.lock.locked) else { return e }
+        guard AppCommands.allowed(c, ready: true, sheet: app.ui.sheet, asking: ConfirmCenter.shared.current != nil) else { return e }
         MenuCenter.shared.handledKey = e.timestamp
         AppCommands.run(c, app); return nil
     }
@@ -220,8 +210,6 @@ final class CloseInterceptor: NSObject, NSWindowDelegate {
         case "debug-set":
             let kv = arg.split(separator: "=", maxSplits: 1).map(String.init), v = kv.count > 1 ? kv[1] : "", s = app.settings
             switch kv[0] {
-            case "allowSend": s.allowSend = v == "1"
-            case "allowRead": s.allowRead = v == "1"
             case "menuBarIcon": s.menuBarIcon = v == "1"
             case "inAppBanner": s.inAppBanner = v == "1"
             case "largeEmoji": s.largeEmoji = v == "1"

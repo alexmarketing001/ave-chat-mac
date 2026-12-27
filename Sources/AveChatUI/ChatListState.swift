@@ -140,8 +140,8 @@ extension AppModel {
         if marks { local.data.unreadMarks = [] }
         Task {
             await store.markAllRead()
-            // 没开「同步已读」时只在这台电脑上算：说清楚，免得以为 App 里也清掉了
-            toast(store.canMarkRead ? "一键已读：所有会话都标为已读了" : "一键已读：只在这台电脑上生效（没开「同步已读」，App 里的未读数不变）")
+            // 不能写已读时只在这台电脑上算：说清楚，免得以为 App 里也清掉了
+            toast(store.canMarkRead ? "一键已读：所有会话都标为已读了" : "一键已读：只在这台电脑上生效（App 里的未读数不变）")
         }
     }
 }

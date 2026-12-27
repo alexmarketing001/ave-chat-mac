@@ -57,7 +57,7 @@ import SwiftUI
     }
     @Test func 只读时不开始() async {
         let app = await ComposerStand.ready(), e = StagedDictation(), d = made(e); app.settings.setFlag("probe.readonly", true)
-        await d.toggle("g", app) { _, _ in true }; #expect(d.state == .off && e.started == 0 && app.ui.toast?.contains("只读") == true)
+        await d.toggle("g", app) { _, _ in true }; #expect(d.state == .off && e.started == 0 && app.ui.toast?.contains("现在不能") == true)
     }
     @Test func 挑系统语言里能在本机识别的() {
         #expect(LiveDictation.pick(["fr-FR", "en-US"]) { $0 == "en-US" || $0 == "zh-CN" } == "en-US")

@@ -17,10 +17,6 @@ import ChatCore
     public var compactList: Bool { didSet { put("compactList", compactList) } }
     /// true：回车发送、Shift+回车换行；false：⌘回车发送
     public var sendWithEnter: Bool { didSet { put("sendWithEnter", sendWithEnter) } }
-    /// 连正式站时能不能发消息、撤回。默认关，只能由用户在设置页自己打开
-    public var allowSend: Bool { didSet { put("allowSend", allowSend) } }
-    /// 连正式站时看过的消息要不要告诉服务器（会改掉 App 里的未读数）。默认关
-    public var allowRead: Bool { didSet { put("allowRead", allowRead) } }
     public var menuBarIcon: Bool { didSet { put("menuBarIcon", menuBarIcon) } }
     public var largeEmoji: Bool { didSet { put("largeEmoji", largeEmoji) } }
     /// 别的群来新消息时，窗口里弹一条提示（不是系统通知）
@@ -40,7 +36,7 @@ import ChatCore
         self.d = d
         func g<T>(_ k: String, _ v: T) -> T { d?.object(forKey: "set." + k) as? T ?? v }
         appearance = g("appearance", "auto"); accent = g("accent", "indigo"); wallpaper = g("wallpaper", "pattern"); textSize = g("textSize", 14.0)
-        compactList = g("compactList", false); sendWithEnter = g("sendWithEnter", true); allowSend = g("allowSend", false); allowRead = g("allowRead", false)
+        compactList = g("compactList", false); sendWithEnter = g("sendWithEnter", true);
         menuBarIcon = g("menuBarIcon", false); largeEmoji = g("largeEmoji", true); inAppBanner = g("inAppBanner", true); extra = g("extra", [:])
     }
 }
@@ -74,8 +70,6 @@ public enum SheetKind: Identifiable, Equatable {
     case forward(chat: String, seqs: [Int]), newChat, shortcuts, reactions(chat: String, seq: Int), about
     /// 发图前的预览窗
     case photos(chat: String)
-    /// 密码锁的设、改、关（见 PassPanels.swift）
-    case passcode(PassStep)
     /// 禁言一个人。name：不认识这个人时用的名字
     case silence(chat: String, uid: String, name: String)
     public var id: String { "\(self)" }
@@ -256,8 +250,6 @@ public enum DemoUpload {
     public private(set) var demo: Bool
     public let settings: AppSettings
     public let ui = UIState()
-    /// 密码锁（见 PassLock.swift）。跟着应用走，不跟着数据源：换成演示数据也照样锁着
-    let lock: PassLock
     /// 截图检查中：设置和本机状态都只放内存
     public let probing: Bool
     /// 截图检查连的是正式站（本人账号的真实画面）：只看不写，发送、已读、退出登录一律不放行
@@ -271,7 +263,7 @@ public enum DemoUpload {
         settings = AppSettings(probing ? nil : .standard)
         // 截图检查从一开始就按要的深浅色来（和真的用起来一样）：玻璃按刚出来时的底色取样，先浅后深会带着旧颜色好几秒
         if probing, let l = env["AVE_CHAT_LOOK"] { settings.appearance = l }
-        // 截图检查默认只用演示数据。AVE_CHAT_REAL=1 是给「用本人账号的真实画面出截图」用的：连正式站，但写开关锁死为关、不能退出登录
+        // 截图检查默认只用演示数据。AVE_CHAT_REAL=1 是给「用本人账号的真实画面出截图」用的：连正式站，但什么都发不出去、不能退出登录
         var real = probing && env["AVE_CHAT_REAL"] == "1"
         var demo = (probing && !real) || env["AVE_CHAT_DEMO"] == "1"
         #if DEBUG
@@ -281,9 +273,6 @@ public enum DemoUpload {
         #endif
         if demo { real = false }
         realShots = real
-        // 出截图时设置页照「已经打开发送」的样子显示（只在内存里）；数据层在 sync() 里仍然锁着，什么都发不出去
-        if real { settings.allowSend = true }
-        lock = Self.makeLock(settings, probing: probing)
         let made = Self.make(demo: demo, memoryOnly: probing)
         store = made.0; local = made.1; loader = made.2; self.demo = demo
         // 截图检查时 AVE_CHAT_PREVIEW=live：聊天还是演示数据，推文和网页去取真的（出介绍图用；代币要登录后由服务器代查，这里没有）
@@ -301,7 +290,6 @@ public enum DemoUpload {
         // 语音的倍速接着上次的
         VoicePlayer.shared.remember(in: settings)
         ui.frame.load(settings)
-        hangLock()
         sync()
         #if DEBUG
         // 写了但不合规：说清楚现在用的是演示数据，免得以为连的是本机的 mock/server.mjs
@@ -319,12 +307,12 @@ public enum DemoUpload {
             local.othersReactions = DemoBackend.demoReactions
             return linked(ChatStore(api: api, vault: MemoryVault("demo")), local, ImageLoader(api: api))
         }
-        // 默认连正式站（默认只读）；AVE_CHAT_BASE 只认本机地址，给 mock/server.mjs 用
+        // 默认连正式站；AVE_CHAT_BASE 只认本机地址，给 mock/server.mjs 用
         let base = env["AVE_CHAT_BASE"].flatMap(ServerBase.init) ?? .production
         let api = ChatAPI(base: base)
         let preset = base.isLocal ? env["AVE_CHAT_SESSION"].flatMap { $0.isEmpty ? nil : $0 } : nil
         // 只有真的用起来才听系统的网络：截图检查、本机假服务器都当一直有网
-        let store = ChatStore(api: api, vault: base.isLocal ? MemoryVault(preset) : KeychainVault(account: base.url.host ?? ""), link: memoryOnly || base.isLocal ? nil : LinkWatch(SystemLink()))
+        let store = ChatStore(api: api, vault: base.isLocal ? MemoryVault(preset) : FileVault(file: dir.appendingPathComponent("session-\(base.url.host ?? "x")")), link: memoryOnly || base.isLocal ? nil : LinkWatch(SystemLink()))
         if !memoryOnly, !base.isLocal {
             store.readBook = ReadBook(file: dir.appendingPathComponent("read-\(base.url.host ?? "x").json"))
             store.draftBox = DraftBox(file: dir.appendingPathComponent("drafts-\(base.url.host ?? "x").json"))
@@ -343,8 +331,6 @@ public enum DemoUpload {
     /// 在演示数据和正式站之间切换：整套状态换新的
     public func switchMode(demo: Bool) {
         guard demo != self.demo else { return }
-        // 连正式站一律从只读开始：演示里打开过的两个写开关不带过去，要用得到正式站后自己再开
-        if !demo { settings.allowSend = false; settings.allowRead = false }
         // 换下来的那一套不许再发：界面里已经看不到它了
         store.allowSend = false; store.allowRead = false; store.stop(); flush()
         let made = Self.make(demo: demo, memoryOnly: probing)
@@ -357,9 +343,10 @@ public enum DemoUpload {
         RowHeightCache.clear()
         sync()
     }
-    /// 把设置里的两个开关交给数据层
+    /// 发送、撤回、禁言、已读：一直开着。只有截图检查连着正式站时锁死，怎么切过去的都一样
     public func sync() {
-        store.allowSend = settings.allowSend && !realShots; store.allowRead = settings.allowRead && !realShots
+        let open = !realShots && (demo || !probing || store.api.base.isLocal)
+        store.allowSend = open; store.allowRead = open
         store.startWith = settings.flag("reopenLast", true) ? settings.extra[demo ? "lastChat.demo" : "lastChat"] : nil
     }
 
@@ -379,7 +366,7 @@ public enum DemoUpload {
     /// 纯演示、还没有接口的功能
     public func demoOnly(_ what: String) { ui.toast = "\(what)：演示功能，要有接口后才能真的用" }
     public func reply(to m: ChatMessage, in chat: String) {
-        guard store.canWrite || realShots else { toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能回复"); return }
+        guard store.canWrite || realShots else { toast("现在不能回复"); return }
         store.quotes[chat] = Quote(seq: m.seq, name: m.name, summary: m.summary); ui.focusTick += 1
     }
     /// 截图检查时不动系统剪贴板（各处的提示照常显示）

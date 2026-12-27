@@ -17,7 +17,6 @@ import ChatCore
         owner = app.store; ids = app.settings.extra[Self.key(app)].map { $0.split(separator: "\n").map(String.init) } ?? []
     }
     /// 清掉本机数据时用
-    func wipe() { ids = [] }
     func note(_ id: String) { if ids.first != id { ids = Self.adding(id, to: ids) } }
     func save(_ app: AppModel) {
         guard owner === app.store else { return }

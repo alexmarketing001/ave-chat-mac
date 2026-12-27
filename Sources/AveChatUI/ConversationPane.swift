@@ -52,7 +52,7 @@ struct ConversationPane: View {
         .animation(Motion.pop, value: moreOpen)
         .animation(Motion.pop, value: draft.panel)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; height = $0.height; ConversationLayout.size = $0 }
-        .onDrop(of: ConversationDrop.types, delegate: ConversationDrop(sight: $dropping, height: height - max(0, bottomInset - ComposerGrow.top), canWrite: store.canWrite) { drop($0, $1, into: draft) })
+        .onDrop(of: ConversationDrop.types, delegate: ConversationDrop(sight: $dropping, height: height - max(0, bottomInset - ComposerGrow.top)) { drop($0, $1, into: draft) })
         .clipped()
     }
 
@@ -132,7 +132,6 @@ struct ConversationPane: View {
         case "pending": return DropSight(kind: .images, zone: .pending)
         case "send": return DropSight(kind: .images, zone: .send)
         case "other": return DropSight(kind: .other)
-        case "readonly": return DropSight(kind: .readOnly)
         default: return nil
         }
     }

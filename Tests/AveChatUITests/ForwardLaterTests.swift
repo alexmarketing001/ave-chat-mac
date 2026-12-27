@@ -61,13 +61,13 @@ private final class NoteStub: URLProtocol, @unchecked Sendable {
         #expect(NoteStub.texts == ["甲"] && l.item?.text.contains("示例乙") == true && line.left == 1)
         l.undo(a)
     }
-    @Test func 关了允许发送_到点不发_说清楚() async {
+    @Test func 不能发了_到点不发_说清楚() async {
         let a = await app(), l = later()
         l.start([.text("甲")], count: 1, to: ["g2"], a, wait: 0.1); a.store.allowSend = false
         await until { l.item == nil }
-        #expect(NoteStub.texts.isEmpty && line.left == 0 && a.ui.toast == "「允许发送」关了，刚才的转发没有发出去")
+        #expect(NoteStub.texts.isEmpty && line.left == 0 && a.ui.toast == "现在不能发，刚才的转发没有发出去")
         // 只读时一开始就不排
-        #expect(!l.start([.text("乙")], count: 1, to: ["g2"], a) && l.item == nil && a.ui.toast?.contains("只读") == true)
+        #expect(!l.start([.text("乙")], count: 1, to: ["g2"], a) && l.item == nil && a.ui.toast?.contains("现在不能") == true)
     }
     @Test func 换了数据源_退出登录_不发也不悄悄丢() async {
         let a = await app(), l = later()

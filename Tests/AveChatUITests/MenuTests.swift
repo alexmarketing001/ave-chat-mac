@@ -49,7 +49,7 @@ private extension ForwardLogic {
         func recall(_ c: MenuContext, _ msg: ChatMessage = m) -> MenuItem { MenuBuilder.items(msg, mine: true, c).first { $0.action == .recall }! }
         #expect(recall(ctx()).blocked == nil)
         let readOnly = recall(ctx(canWrite: false))
-        #expect(readOnly.blocked?.contains("只读") == true && readOnly.note == "只读")
+        #expect(readOnly.blocked?.hasPrefix("现在不能") == true && readOnly.note == "不能发")
         let old = message(2, [text("很早")], sender: "me", at: now - MenuBuilder.recallWindow - 1)
         #expect(recall(ctx(), old).blocked?.contains("7 天") == true)
         // 两个原因都占：先说改不了的那个
@@ -390,7 +390,7 @@ private extension ForwardLogic {
         store.stop()
     }
     @Test func 只读时一条都不发() async {
-        // 正式站地址 + 没开「允许发送」= 只读。请求全部交给进程里的假服务器，保证什么都不会真的发出去
+        // 正式站地址 + 数据层锁着 = 只读。请求全部交给进程里的假服务器，保证什么都不会真的发出去
         let store = ChatStore(api: ChatAPI(base: .production, protocols: [DemoBackend.self]), vault: MemoryVault())
         #expect(!store.canWrite)
         let r = await MenuActions.forward(["你好"], to: ["a", "b"], store: store)
@@ -507,7 +507,7 @@ private extension ForwardLogic {
         // 上下键跳过不可用的项
         for _ in items { s.move(1); #expect(s.hot != MenuAction.recall.rawValue) }
         s.activate(try #require(items.first { $0.action == .recall }))
-        #expect(app.ui.menu == nil && app.ui.toast?.contains("只读") == true)
+        #expect(app.ui.menu == nil && app.ui.toast?.contains("现在不能") == true)
         #expect(app.store.conversations[chat]?.messages.first { $0.seq == mine.seq }?.recalled == false)
     }
     private func press(_ chars: String, code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {

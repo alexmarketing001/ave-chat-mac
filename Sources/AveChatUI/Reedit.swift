@@ -17,7 +17,7 @@ import ChatCore
     /// 回 true：撤回了，原文放回去了。store 平时不用给（测试里各用各的演示数据）
     @discardableResult static func run(_ m: ChatMessage, in chat: String, _ app: AppModel, store given: ChatStore? = nil) async -> Bool {
         let store = given ?? app.store, who = store.me
-        guard MenuActions.canWrite(app), store.canWrite else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能撤回"); return false }
+        guard MenuActions.canWrite(app), store.canWrite else { app.toast("现在不能撤回"); return false }
         let had = store.quotes[chat] != nil
         Dust.shared.expect(chat, [m.seq])
         if await store.recall(m, in: chat) { await restore(m, in: chat, who, store, app); done(m, had, app); return true }

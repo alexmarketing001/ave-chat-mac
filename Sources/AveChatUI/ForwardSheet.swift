@@ -27,8 +27,7 @@ struct ForwardSheet: View {
         let ms = messages
         VStack(spacing: 0) {
             SheetHead(title: "转发")
-            if !app.store.canWrite && !app.realShots { readOnly }
-            else if ms.isEmpty { EmptyNote(icon: "arrowshape.turn.up.right", title: "要转发的消息不在了", detail: "可能已经被撤回，或者在本机删掉了") }
+            if ms.isEmpty { EmptyNote(icon: "arrowshape.turn.up.right", title: "要转发的消息不在了", detail: "可能已经被撤回，或者在本机删掉了") }
             else {
                 preview(ms).padding(.horizontal, 16)
                 search.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
@@ -39,16 +38,6 @@ struct ForwardSheet: View {
         }
         .sheetWidth(440).sheetHeight(600).sheetBase()
         .onAppear { searching = true }
-    }
-
-    /// 连正式站默认只读：不让选、不让发，说明原因并给去设置的入口
-    private var readOnly: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "lock").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.faint)
-            Text("现在是只读，不能转发").font(.system(size: 14.5, weight: .medium)).foregroundStyle(Theme.text)
-            Text("连正式站时默认只看不发。到「设置 › 隐私与安全」打开「允许发送」以后，转发才会真的发到群里。").font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 300)
-            PushButton(title: "去设置里打开", kind: .main) { close(); app.ui.tab = .settings; app.ui.settingsPage = "privacy" }.padding(.top, 6)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func preview(_ ms: [ChatMessage]) -> some View {

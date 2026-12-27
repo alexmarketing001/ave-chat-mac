@@ -39,14 +39,11 @@ enum SettingsIndex {
         .init(page: "notifications", title: "macOS 系统通知", section: "系统通知", words: "通知中心 权限"),
         .init(page: "notifications", title: "免打扰的会话", section: "免打扰", words: "静音 屏蔽 mute"),
         .init(page: "notifications", title: "恢复默认", words: "重置 通知"),
-        .init(page: "privacy", title: "允许发送、撤回和禁言", section: "对正式站的写操作", words: "只读 发不了 权限 群管理"),
-        .init(page: "privacy", title: "把已读同步到服务器", section: "对正式站的写操作", words: "已读 未读 只读"),
         // 设了密码以后下面的几行会变，落在这一整段上，设没设都找得到
-        .init(page: "privacy", title: "密码锁", kind: .section, words: "锁屏 上锁 自动锁 触控 指纹 touch id 修改密码 忘记密码"),
         .init(page: "privacy", title: "代币卡片", section: "链接预览", words: "合约 地址 价格 市值 币"),
         .init(page: "privacy", title: "链接预览", section: "链接预览", words: "推文 网页 推特 twitter x"),
         .init(page: "privacy", title: "登录状态", section: "登录", words: "账号"),
-        .init(page: "privacy", title: "登录保存在哪", section: "登录", words: "钥匙串 密码 keychain"),
+        .init(page: "privacy", title: "登录保存在哪", section: "登录", words: "密码 本机 文件"),
         .init(page: "privacy", title: "多久过期", section: "登录", words: "会话 重新登录"),
         .init(page: "privacy", title: "退出登录", section: "登录", words: "登出 注销 换账号 logout"),
         .init(page: "privacy", title: "保存的位置", section: "本机数据", words: "文件夹 路径 访达"),
@@ -64,9 +61,9 @@ enum SettingsIndex {
         .init(page: "folders", title: "分组栏位置", kind: .section, words: "左边 上面 标签栏"),
         .init(page: "account", title: "显示名", section: "账号", words: "昵称 名字 头像"),
         .init(page: "account", title: "App 账号", section: "账号", words: "id 复制 uid"),
-        .init(page: "about", title: "三类功能", kind: .section, words: "仅本机 演示 真功能 标签"),
+        .init(page: "about", title: "界面上的小标签", kind: .section, words: "仅本机 演示 三类功能"),
     ]
-    private static let pageWords = ["general": "常用 基本", "notifications": "提醒 消息", "privacy": "安全 权限 登录", "data": "缓存 存储 清理", "appearance": "主题 皮肤 颜色 夜间", "folders": "文件夹 分类", "shortcuts": "键盘 热键 按键", "about": "版本 版本号 说明", "account": "个人 头像 昵称"]
+    private static let pageWords = ["general": "常用 基本", "notifications": "提醒 消息", "privacy": "安全 权限 登录", "data": "缓存 存储 清理", "appearance": "主题 皮肤 颜色 夜间", "folders": "文件夹 分类", "shortcuts": "键盘 热键 按键", "about": "版本 版本号 说明 作者 github 仓库 烟花 红包", "account": "个人 头像 昵称"]
 
     /// 全部：每一页本身、每一页里的行，加上快捷键一览里的每一条、可以逐类清空的每一类
     static func all(sendWithEnter: Bool) -> [SettingsHit] {

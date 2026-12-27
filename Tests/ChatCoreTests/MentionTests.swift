@@ -230,7 +230,7 @@ extension 接口 {
         let b = await enter(f, canWrite: false, book: ReadBook(file: file)); defer { b.stop() }
         #expect(b.unread(b.group("g2")!) == 0 && b.mentions.isEmpty)
     }
-    @MainActor @Test func 只读时看过的_打开同步已读以后补告诉服务器一次() async {
+    @MainActor @Test func 只读时看过的_能写已读以后补告诉服务器一次() async {
         let book = ReadBook(file: nil), f = Chat(); f.unread = 40
         let a = await enter(f, canWrite: false, book: book); await a.open("g2"); a.watch("g2", unseenFrom: nil); a.caughtUp("g2"); #expect(Self.reads().isEmpty); a.stop()
         // 重启、打开开关：本机早就看过了，服务器还是 40 条

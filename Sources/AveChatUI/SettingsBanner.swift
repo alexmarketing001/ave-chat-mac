@@ -29,10 +29,9 @@ struct BannerItem: Identifiable, Equatable {
     /// 群列表变了就来看一眼。第一次（刚登录、刚换数据源）只记下各群最新到哪儿，不提示
     /// store：测试里换成自己的一份
     func check(_ app: AppModel, _ other: ChatStore? = nil) {
-        guard !app.lock.locked else { return }
         let store = other ?? app.store, now = snaps(store)
         // 发送成功的那一声。换了数据源就是另一个 store，跟着重新挂
-        if store.onSent == nil { store.onSent = { [weak app] in if let app, !app.lock.locked { NotifyBell.shared.sent(app) } } }
+        if store.onSent == nil { store.onSent = { [weak app] in if let app { NotifyBell.shared.sent(app) } } }
         defer { seen = Dictionary(now.map { ($0.id, $0.lastSeq) }) { a, b in max(a, b) } }
         guard watching == ObjectIdentifier(store) else { watching = ObjectIdentifier(store); current = nil; return }
         guard store.phase == .ready else { return }

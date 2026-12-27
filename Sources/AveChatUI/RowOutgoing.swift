@@ -32,13 +32,7 @@ struct OutgoingRow: View {
         .accessibilityElement(children: .contain).accessibilityLabel("我，\(time)，\(item.image == nil ? item.text : "[图片]")，\(stateName)")
     }
 
-    /// 截图检查时用 setting:probe.readonly=1 摆出只读的样子（和输入区同一个开关；演示数据本身永远能写）
-    private var canWrite: Bool { MenuActions.canWrite(app) }
-    /// 只读时「重发」发不出去（数据层会拦下）：换成一句说明加去设置的入口，不让人白点
-    @ViewBuilder private var resend: some View {
-        if canWrite { act("重发", strong: true) { Task { await store.retry(item.id) } } }
-        else { act("现在是只读，去设置里打开「允许发送」才能重发") { app.ui.tab = .settings; app.ui.settingsPage = "privacy" } }
-    }
+    private var resend: some View { act("重发", strong: true) { Task { await store.retry(item.id) } } }
     private var stateName: String { switch item.state { case .sending: return "发送中"; case .sent: return "已发送"; case .failed: return "没有发出去"; case .unknown: return "不确定是否已发出" } }
     private var stamp: Stamp {
         switch item.state {

@@ -43,13 +43,13 @@ struct LoginView: View {
         if app.demo { return "现在是演示数据：不联网，不影响正式站。\n点「用 Lark 登录」会改连正式站 mkt.ave.ai。" }
         let base = store.api.base
         if base.isLocal { return "登录的是本机假服务器 \(base.url.host ?? "")，开发调试用。" }
-        return "登录的是正式站 \(base.url.host ?? "")，和网页版同一个账号。账号密码只进 Lark 的页面；登录后默认只读，要发消息得自己到设置里打开。"
+        return "登录的是正式站 \(base.url.host ?? "")，和网页版同一个账号。账号密码只进 Lark 的页面；登录一次就行，下次打开直接进。"
     }
     private func login() {
         // 演示数据没有真的登录：先确认换到正式站（截图检查时不换）
         if app.demo {
             guard !app.probing else { app.toast("截图检查时只用演示数据，不连正式站"); return }
-            Confirm.ask("连正式站登录？", "会退出演示数据，改连正式站 mkt.ave.ai，再用 Lark 登录。登录后默认只读。", ok: "连正式站") { Self.openWebNext = true; app.switchMode(demo: false) }
+            Confirm.ask("连正式站登录？", "会退出演示数据，改连正式站 mkt.ave.ai，再用 Lark 登录。", ok: "连正式站") { Self.openWebNext = true; app.switchMode(demo: false) }
         } else { web = true }
     }
     private func tryDemo() {
@@ -85,9 +85,6 @@ struct NoticeView: View {
             }
             .padding(.horizontal, 30).padding(.top, 32).padding(.bottom, 26).frame(maxWidth: 372).loginCard()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 锁着屏时打开的：系统那时不能问要不要放行，解锁后自己再读一次登录信息
-        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsUnlocked"))) { _ in Task { await app.store.resume() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await app.store.resume() } }
     }
 }
 
@@ -121,6 +118,11 @@ struct LoginWeb: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
         let parent: LoginWeb; private var finished = false
         init(_ p: LoginWeb) { parent = p }
+        /// 登录页自己会用网页的加密功能，系统默认为它在钥匙串里存一把主密钥，每换一个新版本就要问一次电脑密码。
+        /// 这里换成随手生成的一把，只在内存里：网页存储本来就是一次性的，关掉就没了，用不着留着
+        private let master: NSData = { var g = SystemRandomNumberGenerator(); return Data((0..<16).map { _ in UInt8.random(in: 0...255, using: &g) }) as NSData }()
+        @objc(_webCryptoMasterKeyForWebView:) func masterKey(_ w: WKWebView) -> NSData? { master }
+        @objc(_webCryptoMasterKeyForWebView:completionHandler:) func masterKey(_ w: WKWebView, done: @escaping (NSData?) -> Void) { done(master) }
         func cookiesDidChange(in s: WKHTTPCookieStore) { check(s) }
         func webView(_ w: WKWebView, didFinish n: WKNavigation!) { parent.host = w.url?.host ?? ""; check(w.configuration.websiteDataStore.httpCookieStore) }
         private func check(_ s: WKHTTPCookieStore) {

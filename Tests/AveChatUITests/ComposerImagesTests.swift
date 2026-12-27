@@ -18,7 +18,7 @@ import ChatCore
         #expect(m.apply(Array(l.prefix(2))).map(\.name) == ["0", "1"]); #expect(m.apply(l + pics(1)).count == 5)
     }
     @Test func 拖的是什么_在哪一块() {
-        #expect(DropSight.kind(canWrite: true, image: true) == .images && DropSight.kind(canWrite: true, image: false) == .other && DropSight.kind(canWrite: false, image: true) == .readOnly)
+        #expect(DropSight.kind(image: true) == .images && DropSight.kind(image: false) == .other)
         #expect(DropSight.zone(y: 10, height: 600) == .pending && DropSight.zone(y: 300, height: 600) == .pending && DropSight.zone(y: 310, height: 600) == .send)
         // 提示只盖到 height 为止，再往下是输入区：待发条、引用条、附件键、多选条上松手都只进待发区
         #expect(DropSight.zone(y: 599, height: 600) == .send && DropSight.zone(y: 601, height: 600) == .pending && DropSight.zone(y: 675, height: 621) == .pending)

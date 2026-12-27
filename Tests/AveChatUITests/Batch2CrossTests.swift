@@ -4,7 +4,7 @@ import Testing
 @testable import ChatCore
 @testable import AveChatUI
 
-// 几样功能碰到一起时：看历史和列表、相册和窄窗口、密码锁和听写与菜单、Esc 归谁、转发等着时换会话。数据全是编的
+// 几样功能碰到一起时：看历史和列表、相册和窄窗口、Esc 归谁、转发等着时换会话。数据全是编的
 
 @MainActor private func ready() async -> AppModel { setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1); let app = AppModel(); await app.store.start(); return app }
 private func msg(_ seq: Int, _ text: String, at: Int = 1000) -> ChatMessage {
@@ -50,20 +50,6 @@ private func photos(_ n: Int, text: String? = nil) -> ChatMessage {
     @Test func 缩多少() {
         let s = CGSize(width: 320, height: 240)
         #expect(FitCells.scale(s, in: 400) == 1 && FitCells.scale(s, in: 160) == 0.5 && FitCells.scale(s, in: nil) == 1 && FitCells.scale(s, in: .infinity) == 1 && FitCells.scale(s, in: 0) == 0 && FitCells.scale(.zero, in: 10) == 1)
-    }
-}
-
-@MainActor @Suite(.serialized) struct 锁上以后 {
-    private func locked() async -> AppModel { let a = await ready(); _ = await a.lock.put("2468"); return a }
-    @Test func 话筒关掉() async {
-        let app = await locked(), d = Dictation.shared, fake = StagedDictation(); d.stop(); d.make = { fake }
-        await d.toggle("g", app) { _, _ in true }; #expect(d.hearing("g") && fake.started == 1)
-        app.lock.lock(); #expect(d.state == .off && fake.stopped == 1, "锁着时不能还在听")
-        await app.lock.unlock("2468"); #expect(d.state == .off, "开锁了也不会自己接着听")
-    }
-    @Test func 菜单栏里不列分组名() async {
-        let app = await locked(); #expect(!NumberItems.folders(app).isEmpty)
-        app.lock.lock(); #expect(NumberItems.folders(app).isEmpty); await app.lock.unlock("2468"); #expect(!NumberItems.folders(app).isEmpty)
     }
 }
 

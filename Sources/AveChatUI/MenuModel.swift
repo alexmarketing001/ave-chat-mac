@@ -108,7 +108,7 @@ enum MenuBuilder {
     static func person(_ m: ChatMessage, _ c: MenuContext) -> [MenuItem] {
         guard !m.senderID.isEmpty else { return [] }
         var at = MenuItem(action: .mention, title: "@TA", icon: "at", group: 0)
-        if !c.canWrite { at.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能 @"; at.note = "只读" }
+        if !c.canWrite { at.blocked = "现在不能 @"; at.note = "不能发" }
         return [MenuItem(action: .person, title: "查看资料", icon: "person.crop.circle", group: 0), at,
                 MenuItem(action: .onlyThem, title: "只看 TA 说的", icon: "text.magnifyingglass", group: 0),
                 MenuItem(action: .copyName, title: "复制昵称", icon: "doc.on.doc", group: 1), MenuItem(action: .copyID, title: "复制账号", icon: "number", group: 1)] + silence(c, group: 2)
@@ -118,7 +118,7 @@ enum MenuBuilder {
         guard let s = c.silence else { return [] }
         var out = [MenuItem(action: .silence, title: s == .on ? "改禁言时长…" : "禁言…", icon: "mic.slash", group: group, danger: true)]
         if s != .off { out.append(MenuItem(action: .unsilence, title: "解除禁言", icon: "mic", group: group)) }
-        if !c.canWrite { for i in out.indices { out[i].blocked = GovernActions.readOnly; out[i].note = "只读" } }
+        if !c.canWrite { for i in out.indices { out[i].blocked = GovernActions.readOnly; out[i].note = "不能发" } }
         return out
     }
     /// 还没从群里回来的一条。正在发的不能删：请求已经出去了，删了这一行群里照样会有。还能取消的（没轮到、图没传完）换成「取消发送」
@@ -128,7 +128,7 @@ enum MenuBuilder {
         if bad {
             func resend(_ a: MenuAction, _ title: String, _ icon: String) -> MenuItem {
                 var it = MenuItem(action: a, title: title, icon: icon, group: 0)
-                if !c.canWrite { it.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能重发"; it.note = "只读" }
+                if !c.canWrite { it.blocked = "现在不能重发"; it.note = "不能发" }
                 return it
             }
             out.append(resend(.resend, "重发", "arrow.clockwise"))
@@ -174,14 +174,14 @@ enum MenuBuilder {
         if !mine, c.governs, !m.senderID.isEmpty, m.senderID != "administrator" {
             var it = MenuItem(action: .recallOther, title: "撤回这条消息", icon: "arrow.uturn.backward", group: 4, danger: true)
             if c.now - m.sentAt > recallWindow { it.blocked = "发出去超过 7 天的消息不能撤回"; it.note = "超过 7 天" }
-            else if !c.canWrite { it.blocked = GovernActions.readOnly; it.note = "只读" }
+            else if !c.canWrite { it.blocked = GovernActions.readOnly; it.note = "不能发" }
             out.append(it); out += silence(c, group: 4); last = 5
         }
         if !mine { out.append(MenuItem(action: .report, title: "举报", icon: "exclamationmark.circle", group: last, mark: .demo)) }
         if mine {
             var it = MenuItem(action: .recall, title: "撤回", icon: "arrow.uturn.backward", group: 4, danger: true)
             if c.now - m.sentAt > recallWindow { it.blocked = "发出去超过 7 天的消息不能撤回"; it.note = "超过 7 天" }
-            else if !c.canWrite { it.blocked = "现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能撤回"; it.note = "只读" }
+            else if !c.canWrite { it.blocked = "现在不能撤回"; it.note = "不能发" }
             out.append(it)
             // 整条都是字的才有：图片、卡片撤回以后拿不回来
             if Reedit.fits(m) { it.action = .reedit; it.title = "撤回并重新编辑"; it.icon = "square.and.pencil"; it.danger = false; out.append(it) }
@@ -368,7 +368,7 @@ enum ForwardLogic {
     /// 发完以后的那句提示。半路停下的说清楚发到了哪，那几段没有留下记录，只能重新转发
     static func result(_ r: MenuActions.Forwarded) -> String {
         guard !r.cut.isEmpty else { return result(sent: r.sent, failed: r.failed) }
-        guard r.cut.contains(where: { $0.done > 0 }) || r.sent > 0 else { return "没有转发出去：登录过期了，或者「允许发送」关着" }
+        guard r.cut.contains(where: { $0.done > 0 }) || r.sent > 0 else { return "没有转发出去：登录过期了，或者现在不能发" }
         let some = r.cut.prefix(2).map { "「\($0.name)」" + ($0.done == 0 ? "一段都没发出去" : "只发出去 \($0.done) 段（共 \(r.parts) 段）") }.joined(separator: "，")
         return (r.sent > 0 ? "\(r.sent) 个会话转发出去了；" : "") + some + (r.cut.count > 2 ? "，另有 \(r.cut.count - 2) 个会话也没发完" : "") + "。没发的要重新转发"
     }

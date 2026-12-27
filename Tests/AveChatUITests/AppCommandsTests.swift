@@ -133,15 +133,14 @@ import ChatCore
         }
         // 「正式」那一边指到本机一个不会去连的地址：只建不启动，不联网、不碰钥匙串
         setenv("AVE_CHAT_BASE", "http://127.0.0.1:9", 1)
-        app.settings.allowSend = true; app.settings.allowRead = true
         app.ui.tab = .contacts; app.ui.contact = "demo-2001"; app.ui.chatSearch = "收到"; app.ui.toggle(3); app.ui.sheet = .newChat; app.ui.openInfo("g", "files"); app.ui.infoQuery = "老周"
         list.query = "示例"; menu.noteHidden("g", [1]); menu.pinIndex = ["g": 2]; menu.pinList = "g"; panel.open(.repeats([], chat: "g"))
         app.switchMode(demo: false)
         #expect(!app.demo)
         #expect(app.ui.tab == .chats); #expect(app.ui.contact == nil); #expect(app.ui.chatSearch == nil); #expect(!app.ui.selecting); #expect(app.ui.sheet == nil); #expect(app.ui.pages.isEmpty && app.ui.infoTab == "members" && app.ui.infoQuery.isEmpty)
         #expect(list.query.isEmpty); #expect(menu.undo == nil); #expect(menu.pinIndex.isEmpty); #expect(menu.pinList == nil); #expect(panel.stack.isEmpty)
-        // 连正式站一律从只读开始
-        #expect(!app.settings.allowSend); #expect(!app.settings.allowRead)
+        // 连正式站：发消息、标已读都是默认开着的，不用先去哪打开
+        #expect(app.store.canWrite && app.store.allowSend && app.store.allowRead)
         app.store.stop()
     }
     @Test func 地址写错时回演示数据并说一句() {

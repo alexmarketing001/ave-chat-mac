@@ -317,7 +317,7 @@ private struct SlideHost: NSViewRepresentable {
     private static var warmed = false
     /// 刚启动、还没人动手时，把资料页空搭一次再扔掉。每种视图系统头一回搭都要现查类型、备玻璃，第一次点开时这些全挤在起步那一下里；查过的系统自己记着，往后就快了
     private static func warm(_ v: SlideView?, _ app: AppModel) {
-        guard !warmed, !app.lock.locked, let v, v.window != nil, v.target == nil else { return }
+        guard !warmed, let v, v.window != nil, v.target == nil else { return }
         // 挑一个别人：自己那一页少几个钮
         warmed = true; v.rehearse(CoverPage.person(app.store.people.keys.first { $0 != app.store.me } ?? "-").key)
     }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # 打成 .app（临时签名：没有苹果开发者证书，拿到别的电脑上第一次打开要手动放行）。
 #   ./scripts/build-app.sh            调试版 → build/dev/Ave 群聊.app（默认用演示数据，不碰正式站；和测试共用 .build/dev）
-#   ./scripts/build-app.sh release    正式版 → build/Ave 群聊.app（默认连正式站、只读）
+#   ./scripts/build-app.sh release    正式版 → build/Ave 群聊.app（默认连正式站）
 # JOBS=3 可以限制同时编译的任务数。ARCHS='arm64 x86_64' 打通用版（Apple 芯片和 Intel 都能用），不写就是这台电脑的芯片
 # 要发给别人的安装包用 ./scripts/make-dmg.sh
 set -e
@@ -36,8 +36,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>AveChat</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>0.3.2</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>

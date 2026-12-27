@@ -159,12 +159,6 @@ import ChatCore
         #expect(m(covered: true, composing: true) == .swallow); #expect(m(covered: true, composing: true, plain: false) == .swallow)
         #expect(m(covered: true) == .pass)
     }
-    @Test func 演示里开的写开关不带到正式站() {
-        #expect(SettingsLogic.dropsDemoWrites(demo: false, markedInDemo: true))
-        // 在正式站自己打开的留着；还在演示数据里也不动
-        #expect(!SettingsLogic.dropsDemoWrites(demo: false, markedInDemo: false))
-        #expect(!SettingsLogic.dropsDemoWrites(demo: true, markedInDemo: true))
-    }
 }
 
 @MainActor @Suite(.serialized) struct 命令和菜单栏图标 {
@@ -257,29 +251,6 @@ import ChatCore
         Confirm.ask("示例", "示例说明", ok: "好") { done += 1 }
         ConfirmCenter.shared.accept(); #expect(done == 1); #expect(ConfirmCenter.shared.current == nil)
         ConfirmCenter.shared.accept(); #expect(done == 1)
-    }
-    @Test func 允许发送要先确认() {
-        let app = make()
-        defer { ConfirmCenter.shared.cancel() }
-        #expect(!app.settings.allowSend)
-        SettingsActions.allowSend(app)
-        #expect(!app.settings.allowSend)
-        ConfirmCenter.shared.accept()
-        #expect(app.settings.allowSend)
-        // 是在演示数据里打开的：记一笔，下次启动直接连正式站时靠它关掉
-        #expect(app.settings.extra[SettingsActions.demoWriteKey] == "1")
-        // 还在演示数据里：启动时的检查不动它
-        SettingsActions.dropDemoWrites(app); #expect(app.settings.allowSend)
-    }
-    @Test func 同步已读也要先确认() {
-        let app = make()
-        defer { ConfirmCenter.shared.cancel() }
-        #expect(!app.settings.allowRead)
-        SettingsActions.allowRead(app)
-        #expect(!app.settings.allowRead); #expect(ConfirmCenter.shared.current?.detail.contains("未读数") == true)
-        ConfirmCenter.shared.cancel(); #expect(!app.settings.allowRead)
-        SettingsActions.allowRead(app); ConfirmCenter.shared.accept()
-        #expect(app.settings.allowRead); #expect(app.settings.extra[SettingsActions.demoWriteKey] == "1")
     }
     @Test func 退出登录后界面回到刚进来的样子() async {
         let app = await ready()

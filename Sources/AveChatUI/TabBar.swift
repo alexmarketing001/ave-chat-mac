@@ -77,7 +77,7 @@ struct TabBar: View {
     }
     /// 藏在右键里、一下子清掉所有未读：先问一句
     static func askReadAll(_ app: AppModel) {
-        Confirm.ask("全部标为已读？", app.store.canMarkRead ? "所有会话的未读数都会清掉，App 里也一样。" : "只在这台电脑上清掉。没开「同步已读」，App 里的未读数不变。", ok: "全部已读") { app.markAllReadFromList() }
+        Confirm.ask("全部标为已读？", app.store.canMarkRead ? "所有会话的未读数都会清掉，App 里也一样。" : "只在这台电脑上清掉，App 里的未读数不变。", ok: "全部已读") { app.markAllReadFromList() }
     }
 }
 

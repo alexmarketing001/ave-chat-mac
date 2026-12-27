@@ -32,7 +32,7 @@ import ChatCore
     }
     static func sections(_ app: AppModel, current: String) -> [Section] { sections(app.store.groups, recent: recent(app.settings, me: app.store.me), pinned: app.local.data.pinnedChats, current: current) }
 
-    /// 能不能展开：只读时不展开，点「转发」照旧打开面板，那里写着为什么、去哪打开；整条只有视频的转不了
+    /// 能不能展开：只读时不展开，点「转发」照旧打开面板，那里写着为什么；整条只有视频的转不了
     static func can(_ m: ChatMessage, _ app: AppModel) -> Bool { MenuActions.canWrite(app) && !ForwardLogic.onlyVideo(m) && !m.recalled }
     /// 点了一个会话：照上次的「显示原发送人」，等 3 秒再真的发
     static func send(_ m: ChatMessage, to id: String, _ app: AppModel) {

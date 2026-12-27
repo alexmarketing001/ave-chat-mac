@@ -75,7 +75,7 @@ enum ReplyPick: Equatable {
         case let .page(d): NotificationCenter.default.post(name: .chatPage, object: d)
         case .focus: app.ui.focusTick += 1
         case let .reply(up):
-            guard app.store.canWrite || app.realShots else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能回复"); return }
+            guard app.store.canWrite || app.realShots else { app.toast("现在不能回复"); return }
             let messages = app.store.conversations[chat]?.messages ?? []
             switch ReplyPick.step(from: app.store.quotes[chat]?.seq, up: up, in: ReplyPick.list(messages, hidden: app.local.data.hiddenMessages[chat] ?? [])) {
             case .stay: break

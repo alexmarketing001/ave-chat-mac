@@ -14,7 +14,7 @@ public struct ChatCommands: Commands {
     public var body: some Commands {
         CommandGroup(replacing: .appInfo) { item("about") }
         // 「显示」菜单里的「设置」已经占了 ⌘,：这一项不再绑一次
-        CommandGroup(replacing: .appSettings) { item("settings", "设置…", key: false); item("lock") }
+        CommandGroup(replacing: .appSettings) { item("settings", "设置…", key: false) }
         CommandGroup(replacing: .newItem) {}
         CommandMenu("会话") {
             item("search"); item("write"); item("attach")
@@ -45,7 +45,7 @@ private struct CommandItem: View {
     var title: String? = nil
     var key = true
     var body: some View {
-        let s = CommandCatalog.spec(id), off = app.map { !AppCommands.allowed(id, ready: $0.store.phase == .ready, sheet: $0.ui.sheet, asking: ConfirmCenter.shared.current != nil, locked: $0.lock.locked) } ?? false
+        let s = CommandCatalog.spec(id), off = app.map { !AppCommands.allowed(id, ready: $0.store.phase == .ready, sheet: $0.ui.sheet, asking: ConfirmCenter.shared.current != nil) } ?? false
         let b = Button(title ?? s.title) {
             // 这两个面板画在主窗口里：窗口收起来了就先叫回来，不然看不见，下次打开窗口时才突然盖着
             if id == "about" || id == "shortcuts", AppLifecycle.mainWindow.map({ !$0.isVisible || $0.isMiniaturized }) ?? true { AppLifecycle.showMainWindow() }
@@ -73,10 +73,10 @@ private struct StatefulItems: View {
 struct NumberItems: View {
     let app: AppModel
     /// 锁着时连分组名也不列：菜单灰着一样看得见字
-    static func folders(_ app: AppModel) -> [String] { app.lock.locked ? [] : ChatListLogic.folderOrder(app.local.data) }
+    static func folders(_ app: AppModel) -> [String] { ChatListLogic.folderOrder(app.local.data) }
     private func post(_ s: String) { NotificationCenter.default.post(name: .chatCommand, object: s) }
     var body: some View {
-        let off = !AppCommands.allowed("folder:1", ready: app.store.phase == .ready, sheet: app.ui.sheet, asking: ConfirmCenter.shared.current != nil, locked: app.lock.locked)
+        let off = !AppCommands.allowed("folder:1", ready: app.store.phase == .ready, sheet: app.ui.sheet, asking: ConfirmCenter.shared.current != nil)
         let folders = Self.folders(app)
         Menu("切换分组") {
             ForEach(Array(folders.prefix(9).enumerated()), id: \.element) { i, id in
@@ -97,11 +97,9 @@ struct NumberItems: View {
     /// - 退出登录：要已登录；面板开着也行（先收起面板再问）
     /// - 其余都要已登录，而且没有面板开着：面板后面的页面看不到，不能在它后面换页、换会话
     /// - 确认框正问着（asking）：先答完。除了第一类都不做，免得在它后面换页，或者弹出面板把它挡住
-    static func allowed(_ c: String, ready: Bool, sheet: SheetKind?, asking: Bool = false, locked: Bool = false) -> Bool {
-        // 锁着：只留外观和窗口本身的事。换会话、打开设置、退出登录都要先输密码
-        if locked { return ["appearance-next", "appearance:auto", "appearance:light", "appearance:dark", "appearance:night", "window", "hide-window"].contains(c) || c.hasPrefix("debug-") }
+    static func allowed(_ c: String, ready: Bool, sheet: SheetKind?, asking: Bool = false) -> Bool {
         switch c {
-        case "appearance-next", "appearance:auto", "appearance:light", "appearance:dark", "appearance:night", "compact", "window", "hide-window", "lock": return true
+        case "appearance-next", "appearance:auto", "appearance:light", "appearance:dark", "appearance:night", "compact", "window", "hide-window": return true
         case "shortcuts", "about": return !asking && (sheet == nil || sheet == .shortcuts || sheet == .about)
         case "logout", "logout-ask": return !asking && ready
         default: return c.hasPrefix("debug-") || (!asking && ready && sheet == nil)
@@ -111,7 +109,7 @@ struct NumberItems: View {
     /// 菜单、快捷键、菜单栏图标、截图脚本都走这里
     static func run(_ c: String, _ app: AppModel) {
         let store = app.store, ui = app.ui, set = app.settings
-        guard allowed(c, ready: store.phase == .ready, sheet: ui.sheet, asking: ConfirmCenter.shared.current != nil, locked: app.lock.locked) else { return }
+        guard allowed(c, ready: store.phase == .ready, sheet: ui.sheet, asking: ConfirmCenter.shared.current != nil) else { return }
         // 不用登录也能做的
         switch c {
         case "appearance-next": set.appearance = SettingsLogic.nextAppearance(set.appearance); return
@@ -119,10 +117,6 @@ struct NumberItems: View {
         case "compact": set.compactList.toggle(); return
         case "window": AppLifecycle.showMainWindow(); return
         case "hide-window": AppLifecycle.hideMainWindow(); return
-        case "lock":
-            // 还没设密码：带到能设的地方
-            if app.lock.on { app.lock.lock() } else if store.phase == .ready, ui.sheet == nil, ConfirmCenter.shared.current == nil { ui.viewer = nil; ui.tab = .settings; ui.openSettings("privacy"); app.toast("先在这里设一个密码，⌃⌘L 才能锁上") }
-            return
         case "shortcuts": ui.sheet = .shortcuts; return
         case "about": ui.sheet = .about; return
         default: if c.hasPrefix("debug-") { SettingsDebug.run(c, app); return }
@@ -156,7 +150,7 @@ struct NumberItems: View {
         case "settings": ui.tab = .settings
         case "escape": if let t = SettingsLogic.escTarget(menu: ui.menu != nil, profile: !ui.pages.isEmpty, viewer: ui.viewer != nil, selecting: ui.selecting, chatSearch: ui.chatSearch != nil, typing: false, panel: ComposerMemory.opened(app) != nil, listSearch: ui.tab == .chats && (ChatListState.shared.searching || ChatListState.shared.kind != .chats), folder: ui.tab == .chats && app.listFolder != "all") { close(t, app) }
         case "banner-demo": BannerCenter.shared.preview(app)
-        // 退出会清掉钥匙串里的会话：一律先问。确认框画在主窗口里，有面板开着会被挡住，先收起面板
+        // 退出会清掉存着的登录：一律先问。确认框画在主窗口里，有面板开着会被挡住，先收起面板
         case "logout", "logout-ask": ui.sheet = nil; SettingsActions.signOut(app)
         default:
             if c.hasPrefix("folder:"), let n = Int(c.dropFirst("folder:".count)) { app.showFolder(n) }

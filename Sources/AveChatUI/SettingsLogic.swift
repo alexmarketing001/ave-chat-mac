@@ -109,7 +109,6 @@ enum CommandCatalog {
     ]
     static let help: [CommandSpec] = [
         // ⌘L 是「写消息」
-        CommandSpec(id: "lock", title: "锁上", key: .char("l"), mods: [.control, .command]),
         CommandSpec(id: "shortcuts", title: "快捷键一览", key: .char("/")),
         CommandSpec(id: "about", title: "关于 Ave 群聊"),
     ]
@@ -288,7 +287,6 @@ enum SettingsLogic {
         return (confirm || covered) && composing ? .swallow : .pass
     }
     /// 启动时要不要把两个写开关关掉：连的是正式站，而开关是在演示数据里打开的
-    static func dropsDemoWrites(demo: Bool, markedInDemo: Bool) -> Bool { !demo && markedInDemo }
 
     static func nextAppearance(_ a: String) -> String { a == "auto" ? "light" : a == "light" ? "dark" : "auto" }
     static func appearanceName(_ a: String) -> String { a == "light" ? "浅色" : a == "dark" ? "深色" : a == NightHours.mode ? "定时深色" : "跟随系统" }

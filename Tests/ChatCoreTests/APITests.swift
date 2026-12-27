@@ -105,7 +105,20 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         let a = make { _ in (200, #"{"connected":true,"mapped":true,"imUserId":"me","groups":[{"group_id":"g1","name":"甲"},{"group_id":"g2","name":"乙"},{"group_id":"g1","name":"丙"},{"group_id":""}]}"#, [:]) }
         #expect(try await a.groups().groups.map(\.name) == ["甲", "乙"])
     }
-    @MainActor @Test func 关掉允许发送后重发也不发() async {
+    /// 存不上的那种，顺便记下删的时候服务器问过没有
+    private final class BadVault: SessionVault, @unchecked Sendable {
+        var cleared = -1
+        func load() -> String? { nil }
+        func save(_ t: String) -> Bool { false }
+        func clear() { if cleared < 0 { cleared = Stub.seen.filter { $0.url!.path.hasSuffix("logout") }.count } }
+    }
+    @MainActor @Test func 登录没存上要说_退出先删本机的() async {
+        let a = make { r in (200, r.url!.path.hasSuffix("/chat/groups") ? GROUPS : #"{"messages":[],"hasMore":false}"#, [:]) }, v = BadVault()
+        let s = ChatStore(api: a, vault: v); await s.signedIn(token: "tok")
+        #expect(s.phase == .ready && s.toast?.contains("下次打开要重新登录") == true, "这次照样能用")
+        await s.signOut(); #expect(v.cleared == 0 && Stub.seen.contains { $0.url!.path.hasSuffix("logout") }, "先删本机的，再告诉服务器")
+    }
+    @MainActor @Test func 锁上发送后重发也不发() async {
         let a = make { r in r.httpMethod == "POST" ? (403, #"{"ok":false,"error":"被禁言"}"#, [:]) : (200, r.url!.path.hasSuffix("/chat/groups") ? GROUPS : #"{"messages":[],"hasMore":false}"#, [:]) }
         let s = ChatStore(api: a, vault: MemoryVault("tok"), canWrite: true); s.afterSend = []; await s.start()
         let g = s.selected!
@@ -115,14 +128,14 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         s.allowSend = false; s.toast = nil
         await s.retry(item.id)
         #expect(Stub.seen.filter { $0.httpMethod == "POST" && $0.url!.path.hasSuffix("messages") }.count == posts, "只读时重发不出站")
-        #expect(s.conversations[g]?.outgoing.first?.state == .failed("现在是只读，没有发出去") && s.toast?.contains("允许发送") == true, "不是静默失败")
+        #expect(s.conversations[g]?.outgoing.first?.state == .failed("没有发出去") && s.toast == "现在不能发", "不是静默失败")
         // 同样的字再按一次发送走的也是重发那条路：只读时在更前面就拦住了
         s.drafts[g] = "hi"; await s.send()
         #expect(Stub.seen.filter { $0.httpMethod == "POST" && $0.url!.path.hasSuffix("messages") }.count == posts)
         await s.signOut()
     }
     @MainActor @Test func 只读时未读数扣掉本机看过的() async {
-        // 没开「同步已读」：服务器的未读数一直是累计的（甲 37 条）
+        // 不能写已读：服务器的未读数一直是累计的（甲 37 条）
         var more = false
         func groups() -> String { #"{"connected":true,"mapped":true,"imUserId":"me","groups":[{"group_id":"ga","name":"甲","last_message_at":9,"unread_count":\#(more ? 38 : 37),"last_message":{"msg_seq":\#(more ? 101 : 100),"summary":"x"}},{"group_id":"gb","name":"乙","last_message_at":5,"unread_count":2,"last_message":{"msg_seq":3,"summary":"y"}}]}"# }
         let a = make { r in
@@ -361,9 +374,5 @@ private func make(_ h: @escaping (URLRequest) throws -> Stub.Reply) -> ChatAPI {
         #expect(await result { _ in throw URLError(.notConnectedToInternet) } == nil)
         let left = (try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path))?.filter { $0.hasPrefix("AveChatDownload-") } ?? []
         #expect(left.isEmpty, "没成的不留临时文件")
-    }
-    @Test func 钥匙串存取删() {
-        let v = KeychainVault(service: "ai.ave.chat.test.\(UUID().uuidString)", account: "t"); defer { v.clear() }
-        #expect(v.load() == nil); v.save("a"); v.save("b"); #expect(v.load() == "b"); v.clear(); #expect(v.load() == nil)
     }
 }

@@ -23,7 +23,7 @@ private func ctx(_ s: SilenceMenu?, write: Bool = true, governs: Bool = true, no
     }
     @Test func 只读和超过七天点不了() {
         let r = MenuBuilder.items(message(), mine: false, ctx(.on, write: false)).filter { [.recallOther, .silence, .unsilence].contains($0.action) }
-        #expect(r.count == 3 && r.allSatisfy { $0.blocked?.contains("只读") == true && $0.note == "只读" })
+        #expect(r.count == 3 && r.allSatisfy { $0.blocked?.hasPrefix("现在不能") == true && $0.note == "不能发" })
         let old = MenuBuilder.items(message(), mine: false, ctx(.off, now: 1_000_000 + 8 * 86400))
         #expect(old.first { $0.action == .recallOther }?.note == "超过 7 天" && old.first { $0.action == .silence }?.blocked == nil)
     }

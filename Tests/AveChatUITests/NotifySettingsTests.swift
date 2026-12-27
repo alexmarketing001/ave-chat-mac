@@ -19,13 +19,17 @@ import Testing
         set.extra[NotifySettings.sound] = "Glass"
         b.arrived(app); t += 0.9; b.arrived(app); #expect(log() == ["Glass"]); t += 0.2; b.arrived(app); #expect(log() == ["Glass", "Glass"])
         b.preview("Pop", app); b.preview("Ping", app); b.preview("", app); #expect(log().suffix(2) == ["Pop", "Ping"], "试听每次都响，选「无」不响")
+        b.preview("Glass", app); #expect(b.trying == "Glass"); b.preview("Hero", app); #expect(b.trying == "Hero"); b.preview("", app); #expect(b.trying == nil, "图标跟着正在响的那个动")
         set.setFlag(NotifySettings.sent, true); b.sent(app); #expect(log().last == NotifySettings.sentSound)
         set.setFlag(NotifySettings.bounce, true); b.arrived(app); #expect(log().last == "弹")
         set.extra[NotifySettings.sound] = "以后没有了的"; #expect(NotifySettings.chosen(set) == "")
     }
     @Test func 用的都是系统里有的声音() {
-        #expect(NotifySettings.sounds.count == 9 && Set(NotifySettings.sounds.map(\.id)).count == 9 && !NotifySettings.sounds.contains { $0.id == NotifySettings.sentSound })
-        for s in NotifySettings.sounds.map(\.id) + [NotifySettings.sentSound] where !s.isEmpty { #expect(FileManager.default.fileExists(atPath: "/System/Library/Sounds/\(s).aiff"), "\(s)") }
+        #expect(NotifySettings.sounds.count == 12 && Set(NotifySettings.sounds.map(\.id)).count == 12 && !NotifySettings.sounds.contains { $0.id == NotifySettings.sentSound })
+        for s in NotifySettings.sounds.map(\.id) + [NotifySettings.sentSound] where !s.isEmpty { #expect(FileManager.default.fileExists(atPath: "/System/Library/Sounds/\(s).aiff") && NSSound(named: s) != nil, "\(s)") }
+        // 每个都有自己的图标和一句备注，图标系统里真有
+        let l = NotifySettings.sounds; #expect(Set(l.map(\.icon)).count == l.count && Set(l.map(\.name)).count == l.count && Set(l.map(\.note)).count == l.count)
+        for s in l { #expect(NSImage(systemSymbolName: s.icon, accessibilityDescription: nil) != nil, "\(s.icon)"); #expect(!s.note.isEmpty && s.note.count <= 9, "\(s.note)") }
     }
     @Test func 恢复默认_免打扰和别的设置不动() async {
         let app = await ComposerStand.ready(), set = app.settings

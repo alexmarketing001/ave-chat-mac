@@ -8,21 +8,7 @@ import Testing
 // 所以都并进「会话列表回到原处」那个排着队跑的套件，别另开套件。千万别挂 RootView：它会按 AVE_CHAT_DO 跑完就退出进程
 
 @MainActor private func ready() async -> AppModel { setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1); let app = AppModel(); await app.store.start(); return app }
-/// 界面上读得到的字
-@MainActor private func words(_ v: NSView) -> String {
-    var out: [String] = []
-    func walk(_ e: Any?, _ depth: Int) {
-        guard depth < 60, let e = e as? NSAccessibilityProtocol else { return }
-        out += [e.accessibilityLabel(), e.accessibilityValue() as? String, e.accessibilityTitle()].compactMap { $0 }
-        e.accessibilityChildren()?.forEach { walk($0, depth + 1) }
-    }
-    walk(v, 0); return out.joined(separator: "\n")
-}
-
 extension 会话列表回到原处 {
-    private func locked() async -> AppModel {
-        let app = await ready(); #expect(await app.lock.put("1234abcd")); return app
-    }
     @Test func 真的按住竖线拖() async throws {
         let app = await ready(); let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.borderless], backing: .buffered, defer: true); w.isReleasedWhenClosed = false
         let h = NSHostingView(rootView: AppShell().environment(app).environment(\.imageLoader, app.loader)); h.frame = NSRect(x: 0, y: 0, width: 1100, height: 700); w.contentView = h; defer { w.contentView = nil }
@@ -49,18 +35,6 @@ extension 会话列表回到原处 {
         await app.store.open(last.id); await settle(); let here = at(); #expect(here > top + 100)
         h.rootView = Shell(app: app, turn: 1); await settle(); #expect(abs(at() - here) < 1, "\(at()) \(here)")
     }
-    @Test func 窗口里读不到群名和消息() async throws {
-        let app = await locked(), name = try #require(app.store.groups.first?.name)
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780), styleMask: [.borderless], backing: .buffered, defer: true); w.isReleasedWhenClosed = false
-        let h = NSHostingView(rootView: LockGate(lock: app.lock) { AppShell() }.environment(app).environment(\.imageLoader, app.loader)); h.frame = NSRect(x: 0, y: 0, width: 1180, height: 780); w.contentView = h; defer { w.contentView = nil }
-        func settle() async { for _ in 0..<12 { h.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(30)) } }
-        await settle(); let tables = count(h); #expect(tables > 0, "平时主界面在")
-        app.lock.lock(); await settle()
-        #expect(count(h) == 0, "列表、消息表都拆掉了"); #expect(!words(h).contains(name))
-        await app.lock.unlock("1234abcd"); await settle(); #expect(count(h) == tables, "打开以后原样回来")
-    }
-    /// 列表和消息表一共几个滚动区
-    private func count(_ v: NSView) -> Int { (v is NSScrollView ? 1 : 0) + v.subviews.reduce(0) { $0 + count($1) } }
     /// 两种先后都要对：界面先出来、会话后恢复；会话先恢复、界面后出来（真启动是这样，那时窗口已经量过了）
     @Test(arguments: [false, true]) func 窄窗口启动时恢复的会话不会被放下(ready: Bool) async throws {
         setenv("AVE_CHAT_DO", "", 1); setenv("AVE_CHAT_LIVE", "0", 1)

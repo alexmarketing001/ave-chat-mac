@@ -14,7 +14,7 @@ import ChatCore
         let store = app.store, p = store.people[uid]
         guard let gid = Contacts.mentionChat(p, store.groups, current: store.selected) else { app.toast("还没有见到和 TA 共同的群，没法 @"); return }
         app.ui.profile = nil
-        guard store.canWrite else { app.open(gid); app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能 @"); return }
+        guard store.canWrite else { app.open(gid); app.toast("现在不能 @"); return }
         fillMention(uid, nick: p.flatMap { $0.name.isEmpty ? nil : $0.name } ?? uid, in: gid, store: store)
         app.open(gid)
         // 切回聊天页后输入框才出现，等它出来再给焦点
@@ -29,7 +29,7 @@ import ChatCore
     /// 在这个群的成员里 @TA：就填进这个群，不去别的群。正看着这个群就只收资料页；从通讯录看的别的群才换过去
     static func mention(_ m: Member, in gid: String, _ app: AppModel) {
         let store = app.store, here = store.selected == gid && app.ui.tab == .chats
-        guard store.canWrite else { app.toast("现在是只读：到「设置 › 隐私与安全」打开「允许发送」后才能 @"); return }
+        guard store.canWrite else { app.toast("现在不能 @"); return }
         fillMention(m.id, nick: m.name, in: gid, store: store)
         if here { app.ui.closePages(); app.ui.focusTick += 1; return }
         app.open(gid)
@@ -110,7 +110,7 @@ enum MemberAction: CaseIterable, Equatable {
         let d = app.local.data, gov = GovernActions.menu(m.id, in: gid, role: m.role, app), l = items(me: m.id == app.store.me, silence: gov), write = MenuActions.canWrite(app), starred = d.starredPeople.contains(m.id), blocked = d.blockedPeople.contains(m.id)
         ForEach(Array(l.enumerated()), id: \.offset) { i, a in
             if i > 0, l[i - 1].group != a.group { Divider() }
-            Button { a.run(m, in: gid, app) } label: { Label(a.title(remark: !(d.remarks[m.id] ?? "").isEmpty, starred: starred, blocked: blocked, silenced: gov == .on) + (a.group == 3 && !write ? "（现在只读）" : ""), systemImage: a.icon(starred: starred, blocked: blocked)) }
+            Button { a.run(m, in: gid, app) } label: { Label(a.title(remark: !(d.remarks[m.id] ?? "").isEmpty, starred: starred, blocked: blocked, silenced: gov == .on) + (a.group == 3 && !write ? "（现在不能用）" : ""), systemImage: a.icon(starred: starred, blocked: blocked)) }
                 .disabled(a.group == 3 && !write)
         }
     }

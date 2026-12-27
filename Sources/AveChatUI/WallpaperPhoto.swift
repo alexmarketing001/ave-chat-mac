@@ -65,12 +65,6 @@ import UniformTypeIdentifiers
         kept = (id, made.image); shown = nil
         return id
     }
-    /// 图、内存里那张、设置里的编号都不留；正用着它的退回图案
-    func wipe(_ s: AppSettings) {
-        kept = nil; shown = nil; if let folder { drop(in: folder) }
-        if s.extra[Self.idKey] != nil { s.extra[Self.idKey] = nil }
-        if Self.parts(s.wallpaper) != nil { s.wallpaper = "pattern" }
-    }
     private func drop(in folder: URL, but keep: String? = nil) {
         for f in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent.hasPrefix("wallpaper-") && f.pathExtension == "jpg" && f.lastPathComponent != keep { try? FileManager.default.removeItem(at: f) }
     }

@@ -173,7 +173,6 @@ struct ChatRowDrop: ViewModifier {
     }
     static func put(_ providers: [NSItemProvider], into id: String, _ app: AppModel) async {
         let draft = ComposerMemory.draft(id, store: app.store)
-        // 只读：待发区自己会说清楚去哪打开，图不留下
         guard app.store.canWrite else { draft.add([], app: app); return }
         let found = await ConversationLayout.images(from: providers)
         if found.isEmpty { app.toast("拖进来的不是图片。发文件是演示功能，要有接口后才能真的用"); return }

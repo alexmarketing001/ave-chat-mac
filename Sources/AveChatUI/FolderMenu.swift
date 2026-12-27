@@ -39,7 +39,7 @@ struct FolderMenuItems: View {
         app.local.data.unreadMarks.subtract(l)
         Task {
             for c in l { store.clearMentions(c); if let g = store.group(c), store.unread(g) > 0 || store.owes(g) { await store.markRead(c) } }
-            app.toast(store.canMarkRead ? "「\(ChatListLogic.folderName(id, app.local.data))」里的会话都标为已读了" : "已在这台电脑上标为已读（没开「同步已读」，App 里的未读数不变）")
+            app.toast(store.canMarkRead ? "「\(ChatListLogic.folderName(id, app.local.data))」里的会话都标为已读了" : "已在这台电脑上标为已读（App 里的未读数不变）")
         }
     }
     static func muteAll(_ id: String, _ on: Bool, _ app: AppModel) {
