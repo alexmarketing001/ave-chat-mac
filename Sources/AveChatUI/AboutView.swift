@@ -213,7 +213,7 @@ private struct RepoRow: View {
             BrandMark(name: .github, size: 24).foregroundStyle(Theme.text).frame(width: 42, height: 42).background(Theme.chip, in: .rect(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 3) {
                 Button { app.openExternal(AboutText.link) } label: { Text(AboutText.repo).font(.system(size: 14, weight: .medium)).underline(hover).foregroundStyle(Theme.accentInk).lineLimit(1).truncationMode(.middle) }.buttonStyle(.plain).onHover { hover = $0 }
-                Text("代码、安装包、更新说明都在这里。现在只对团队开放，打不开就是还没有权限。").font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(1.5)
+                Text("代码、安装包、更新说明都在这里，谁都能打开看。").font(.system(size: 12)).foregroundStyle(Theme.muted).lineSpacing(1.5)
             }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             PushButton(title: "复制地址", height: 28) { app.copy(AboutText.link.absoluteString); app.toast("仓库地址已复制") }
             PushButton(title: "打开", kind: .main, height: 28, flat: true) { app.openExternal(AboutText.link) }

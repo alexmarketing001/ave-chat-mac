@@ -36,7 +36,7 @@ import ChatCore
 
 /// 菜单项、多选条、快捷键最后都走这里：同一件事只有一种做法
 @MainActor enum MenuActions {
-    static func context(_ t: MenuTarget, _ app: AppModel, now: Date = Date()) -> MenuContext {
+    static func context(_ t: MenuTarget, _ app: AppModel, qr: QRCode? = nil, now: Date = Date()) -> MenuContext {
         let l = app.local, seq = t.message.seq
         var gov: SilenceMenu?
         if case .outgoing = t.kind {} else if !t.mine { gov = GovernActions.menu(t.message.senderID, in: t.chat, role: t.message.role, app) }
@@ -45,7 +45,7 @@ import ChatCore
             return MenuContext(canWrite: canWrite(app), failed: failed(t.chat, app).count, cancels: cancels, silence: gov, now: Int(now.timeIntervalSince1970))
         }
         return MenuContext(canWrite: app.store.canWrite, pinned: l.isPinned(t.chat, seq), saved: l.isSaved(t.chat, seq), selected: app.ui.selection.contains(seq),
-                           reactions: l.reactions(t.chat, seq).reduce(0) { $0 + $1.count }, mineReacted: !l.myReactions(t.chat, seq).isEmpty, picked: TextPicker.live?.picked?.row == "m\(seq)", governs: app.store.governs(t.chat), silence: gov, now: Int(now.timeIntervalSince1970))
+                           reactions: l.reactions(t.chat, seq).reduce(0) { $0 + $1.count }, mineReacted: !l.myReactions(t.chat, seq).isEmpty, picked: TextPicker.live?.picked?.row == "m\(seq)", governs: app.store.governs(t.chat), silence: gov, qr: qr, now: Int(now.timeIntervalSince1970))
     }
 
     /// 截图检查时用 setting:probe.readonly=1 摆出只读的样子（和输入区同一个开关）
@@ -59,7 +59,7 @@ import ChatCore
         case let .message(m, mine, _, _):
             var t = MenuTarget(chat: chat, message: m, mine: mine, point: point)
             if !m.recalled, !m.isTip, !app.ui.selecting, end, !mine, !m.senderID.isEmpty, m.senderID != "administrator", onAvatar(point) { t.kind = .person }
-            else { t.piece = piece(m, chat, point) }
+            else if let (i, r, p) = piece(m, chat, point) { t.piece = i; t.at = .init(point: CGPoint(x: p.x - r.minX, y: r.maxY - p.y), box: r.size) }
             app.ui.menu = t
         case let .outgoing(o, _, _): if !app.ui.selecting { app.ui.menu = .outgoing(o, chat, point) }
         default: break
@@ -73,19 +73,22 @@ import ChatCore
     }
     static func avatar(_ p: CGPoint, in row: CGRect) -> Bool { CGRect(x: row.minX + MessageTableDriver.side, y: row.maxY - RowStyle.avatar, width: RowStyle.avatar, height: RowStyle.avatar).contains(p) }
     /// 鼠标在这条消息的哪张图上。图片自己登记着在屏幕上的位置（看大图从那里飞出来，见 FlightBook）
-    private static func piece(_ m: ChatMessage, _ chat: String, _ point: CGPoint) -> Int? {
+    private static func piece(_ m: ChatMessage, _ chat: String, _ point: CGPoint) -> (Int, CGRect, NSPoint)? {
         guard m.pieces.contains(where: \.isMedia), let w = MenuAnchor.window, let h = w.contentView?.bounds.height else { return nil }
         let p = w.convertPoint(toScreen: NSPoint(x: point.x, y: h - point.y))
-        return m.pieces.indices.first { FlightBook.shared.find(Viewing.spot(chat: chat, seq: m.seq, piece: $0), near: p)?.rect?.contains(p) == true }
+        for i in m.pieces.indices { if let r = FlightBook.shared.find(Viewing.spot(chat: chat, seq: m.seq, piece: i), near: p)?.rect, r.contains(p) { return (i, r, p) } }
+        return nil
     }
 
-    static func run(_ a: MenuAction, _ t: MenuTarget, _ app: AppModel) {
+    static func run(_ a: MenuAction, _ t: MenuTarget, _ app: AppModel, qr: QRCode? = nil) {
         let m = t.message, chat = t.chat
         switch a {
         case .reply: app.reply(to: m, in: chat)
         case .copyPicked: TextPicker.live?.copy()
         case .copyText: app.copy(m.plainText); app.toast("文字已复制")
         case .copyImage: copyImage(m, app)
+        case .openQR: if let qr { QRActions.open(qr, app) }
+        case .copyQR: if let qr { QRActions.copy(qr, app) }
         case .copyLink: if let u = MenuBuilder.links(m).first { app.copy(u); app.toast("链接已复制") }
         case .pin:
             let was = app.local.isPinned(chat, m.seq)

@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreText
 import ImageIO
 import AVFoundation
+import CoreImage
 
 /// 演示数据里的图片、语音、视频、文件：都按地址现做，不带任何素材文件、不联网。
 /// 地址的写法（见 DemoMsg）：图片「名字_宽x高.png」、视频「名字_宽x高_N s.mp4」、语音「名字_Ns.wav」、文件「files/名字」
@@ -325,6 +326,15 @@ enum DemoMedia {
         round(ctx, CGRect(x: u * 1.6, y: H * 0.64 - u * 6.3, width: u * 3.2, height: u * 0.36), u * 0.18, white(0.9))
         round(ctx, CGRect(x: u * 1.6, y: u * 2.4, width: W - u * 3.2, height: u * 3), u * 1.5, white(0.94))
         write(ctx, text[2], x: W / 2, y: u * 3.9, size: u * 1.1, color: rgb(p.1), center: true)
+        // 打卡海报上有个二维码：右键能直接打开
+        if name == "poster-checkin", let q = code("https://www.example.com/checkin") {
+            let box = CGRect(x: u * 1.6, y: u * 6.6, width: u * 7, height: u * 7)
+            round(ctx, box, u * 0.6, white(1)); ctx.saveGState(); ctx.interpolationQuality = .none; ctx.draw(q, in: box.insetBy(dx: u * 0.4, dy: u * 0.4)); ctx.restoreGState()
+        }
+    }
+    private static func code(_ s: String) -> CGImage? {
+        guard let f = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data(s.utf8), "inputCorrectionLevel": "M"]), let o = f.outputImage else { return nil }
+        return CIContext(options: [.useSoftwareRenderer: true]).createCGImage(o, from: o.extent)
     }
     private static func hills(_ ctx: CGContext, _ W: CGFloat, _ H: CGFloat, base: CGFloat, color: CGColor, seed: UInt64) {
         let a = CGFloat(seed % 7) * 0.6, path = CGMutablePath()

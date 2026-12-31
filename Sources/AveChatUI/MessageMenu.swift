@@ -7,6 +7,9 @@ import ChatCore
 @MainActor @Observable final class MenuSession {
     /// 高亮的那一项（鼠标移上去或上下键选中）
     var hot: String?
+    /// 图里认出来的二维码
+    private(set) var qr: QRCode?
+    @ObservationIgnored private var looking: Task<Void, Never>?
     /// 表情条展开成大格子了
     var expanded = false
     /// 等着「再点一次」的那一项
@@ -48,16 +51,35 @@ import ChatCore
     func detach() {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
         observers.forEach(NotificationCenter.default.removeObserver); observers = []
-        sub.reset()
+        sub.reset(); looking?.cancel()
     }
 
     /// 打开（或换到另一条消息上）：状态归零，重新放一次出现的动画
     func open(_ t: MenuTarget, calm: Bool) {
-        hot = nil; expanded = false; confirming = nil; sub.reset()
+        hot = nil; expanded = false; confirming = nil; sub.reset(); find(t)
         band = MenuAnchor.rowFrame(t.row, at: t.point, in: MenuAnchor.window)
         shown = calm
         if !calm { DispatchQueue.main.async { withAnimation(Motion.pop) { self.shown = true } } }
     }
+    /// 认一下鼠标点的那张图里有没有二维码。认过的菜单一出来就有；没认过的通常十几毫秒，跟着菜单一起长出来
+    private func find(_ t: MenuTarget) {
+        looking?.cancel(); qr = app.flatMap { QRActions.ready(t, $0) }
+        guard let app, qr == nil, !QRActions.paths(t, app.store).isEmpty else { return }
+        let from = Date()
+        looking = Task { [weak self] in
+            guard let q = await QRActions.find(t, app) else { return }
+            // 认得晚了，鼠标已经在菜单里：等鼠标离开再加，不然正要点的那一项会突然换成打开别人的网址
+            while let self, !Task.isCancelled, app.ui.menu == t, Date().timeIntervalSince(from) >= 0.2, over() { try? await Task.sleep(for: .seconds(0.1)) }
+            if !Task.isCancelled, app.ui.menu == t { self?.qr = q }
+        }
+    }
+    /// 鼠标在不在菜单里面。菜单的一个角就贴着鼠标，刚好压在边上的不算
+    private func over() -> Bool {
+        guard let w = MenuAnchor.window, let h = w.contentView?.bounds.height else { return false }
+        let p = w.mouseLocationOutsideOfEventStream
+        return Self.holds(frames, CGPoint(x: p.x, y: h - p.y))
+    }
+    static func holds(_ l: [CGRect], _ p: CGPoint) -> Bool { l.contains { $0.insetBy(dx: 3, dy: 3).contains(p) } }
     private func follow() {
         guard let t = app?.ui.menu else { return }
         let now = MenuAnchor.rowFrame(t.row, at: t.point, in: MenuAnchor.window)
@@ -72,7 +94,7 @@ import ChatCore
         guard let app, let t = app.ui.menu else { return }
         if let why = it.blocked { close(); app.toast(why); return }
         if it.needsConfirm, confirming != it.action { confirming = it.action; hot = it.id; return }
-        close(); MenuActions.run(it.action, t, app)
+        let q = qr; close(); MenuActions.run(it.action, t, app, qr: q)
     }
     /// 子菜单里点了一个会话，或者「更多…」（打开转发面板）
     func forward(_ id: String) {
@@ -175,7 +197,7 @@ struct MessageMenuLayer: View {
     }
 
     @ViewBuilder private func content(_ t: MenuTarget, _ size: CGSize) -> some View {
-        let ctx = MenuActions.context(t, app)
+        let ctx = MenuActions.context(t, app, qr: s.qr)
         // 菜单开着的时候那一条可能发成了、没发成：照现在的样子给
         let items = MenuBuilder.items(MenuActions.live(t, app), ctx)
         // 头像上的、没发出去的：没有表情条，下面也没有小字
@@ -317,11 +339,11 @@ private struct MenuRow: View {
                 // 笑脸在深色里系统会自己换成实心的：形状固定按浅色的取（见 IconButton）
                 let mark = Image(systemName: confirming ? "exclamationmark.triangle" : item.icon).font(.system(size: 14)).frame(width: 20)
                 (lit ? Color.white : item.danger ? Theme.crit : Theme.text2).frame(width: 20, height: 18).mask { mark.environment(\.colorScheme, .light) }
-                Text(confirming ? item.confirmTitle : item.title).font(.system(size: 13.5, weight: confirming ? .semibold : .regular)).foregroundStyle(tone).lineLimit(1)
+                Text(confirming ? item.confirmTitle : item.title).font(.system(size: 13.5, weight: confirming ? .semibold : .regular)).foregroundStyle(tone).lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 6)
                 if confirming { EmptyView() }
                 else if opens { Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(quiet ?? Theme.faint).help("停一会儿展开；直接点打开转发面板") }
-                else if !item.note.isEmpty { Text(item.note).font(.system(size: 12)).foregroundStyle(quiet ?? Theme.muted) }
+                else if !item.note.isEmpty { Text(item.note).font(.system(size: 12)).foregroundStyle(quiet ?? Theme.muted).lineLimit(1).truncationMode(.head) }
                 else {
                     if item.mark != .real { let t = item.mark == .local ? Tag.local : Tag.demo; if lit { Tag(text: t.text, tone: .white, fill: .black.opacity(0.2)) } else { t.onGlass } }
                     if !item.shortcut.isEmpty { Text(item.shortcut).font(.system(size: 12.5)).foregroundStyle(quiet ?? Theme.faint) }
@@ -331,7 +353,7 @@ private struct MenuRow: View {
             .background(back, in: .rect(cornerRadius: 11))
             .padding(.horizontal, 5).frame(height: MenuMetrics.row).contentShape(.rect).opacity(off ? 0.45 : 1)
         }
-        .buttonStyle(.plain).help(item.blocked ?? "")
+        .buttonStyle(.plain).help(item.blocked ?? item.hint)
         .accessibilityLabel(item.title + (item.mark == .local ? "，仅本机" : item.mark == .demo ? "，演示" : "") + (off ? "，现在不能用" : ""))
     }
 }

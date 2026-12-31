@@ -231,6 +231,8 @@ import AppKit
         if d.moved { settle(); window?.invalidateCursorRects(for: self); return }
         if !d.inside { if e.clickCount == 1 { blank() } } else if e.clickCount == 2 { double(at: d.at) }
     }
+    /// 点在图上的哪里：0…1，左上角为原点，转过的换回没转之前的
+    func spot(_ p: CGPoint) -> CGPoint? { let r = pose.rect; return r.width > 0 && r.height > 0 && r.contains(p) ? QRCode.unturn(CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height), turns) : nil }
     override func rightMouseDown(with e: NSEvent) { let p = convert(e.locationInWindow, from: nil); if !locked, pose.rect.contains(p) { asked(p) } }
     override func resetCursorRects() { if !locked, pannable { addCursorRect(pose.rect.intersection(bounds), cursor: .openHand) } }
 

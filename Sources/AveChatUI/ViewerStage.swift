@@ -67,6 +67,10 @@ import ChatCore
     /// 菜单里高亮的、等着再点一次的
     var hot: ViewerAction?
     var asking: ViewerAction?
+    /// 这张图里的二维码，和菜单现在对着的那一个
+    fileprivate(set) var codes: [QRCode] = []
+    fileprivate(set) var aim: CGPoint?
+    var qr: QRCode? { QRCode.pick(codes, at: aim) }
     let video = VideoSession()
     init(_ v: Viewing) { item = v }
     var isVideo: Bool { MediaGallery.isVideo(item) }
@@ -138,7 +142,7 @@ import ChatCore
         window = w; model = m; canvas = c; closing = false; plain = false
         c.changed = { [weak self] in self?.copyState() }
         c.blank = { [weak self] in self?.dismiss() }
-        c.asked = { [weak m] p in m?.hot = nil; m?.asking = nil; withAnimation(Motion.pop) { m?.menu = (p, false) } }
+        c.asked = { [weak m, weak c] p in m?.aim = c?.spot(p); m?.hot = nil; m?.asking = nil; withAnimation(Motion.pop) { m?.menu = (p, false) } }
         // 滑过去了才发现那张没了（刚被撤回）：滑回来
         c.paged = { [weak app, weak c] d in if let app, !MediaGallery.move(app, by: d) { c?.comeBack() } }
         c.beside = { [weak self] d in self?.neighbour(d) }
@@ -177,7 +181,7 @@ import ChatCore
         let item = Self.known(v, app), fresh = m.item != item
         // 同一个视频连着发了两遍：画面认的是地址，关了就没人再打开，接着放就是
         if fresh, !(m.isVideo && m.item.full == item.full) { m.video.close() }
-        m.item = item; m.menu = nil; m.slow = false; loading?.cancel()
+        m.item = item; m.menu = nil; m.slow = false; loading?.cancel(); m.codes = []; m.aim = nil; scan(item, m, app)
         if let p = MediaGallery.place(app) {
             m.index = p.index; m.total = p.all.count; m.around = p.all
             near = [:]; for d in [-1, 1] where p.all.indices.contains(p.index + d) { near[d] = p.all[p.index + d] }
@@ -216,6 +220,20 @@ import ChatCore
             m.slow = false
             if let img, let g = self?.cg(img) { c.sharpen(g, size: img.size); m.phase = .ready } else { m.phase = .failed }
             self?.ahead(app)
+        }
+    }
+    private func overMenu() -> Bool {
+        guard let m = model, let at = m.menu, let c = canvas, let w = window else { return false }
+        let r = ViewerMenuSize.place(at.at, ViewerMenuSize.size(ViewerAction.items(m.item, qr: m.qr)), in: c.bounds.size, up: at.up)
+        return MenuSession.holds([r], c.convert(w.mouseLocationOutsideOfEventStream, from: nil))
+    }
+    /// 看着的这张里有没有二维码：打开就认，等点右键时菜单里已经有了。鼠标在开着的菜单里时先不加，免得正要点的那一项突然换掉
+    private func scan(_ v: Viewing, _ m: ViewerModel, _ app: AppModel) {
+        guard !MediaGallery.isVideo(v) else { return }
+        Task { [weak self, weak m] in
+            let l = await QRBook.shared.look(v.full, app.loader) ?? []
+            while !l.isEmpty, let m, m.item == v, self?.overMenu() == true { try? await Task.sleep(for: .seconds(0.1)) }
+            if !l.isEmpty, let m, m.item == v { m.codes = l }
         }
     }
     func retry() { guard let app, let m = model else { return }; app.loader.forget(m.item.full); if let t = m.item.thumb { app.loader.forget(t) }; show(m.item, app) }
@@ -386,7 +404,7 @@ import ChatCore
     /// 菜单开着时：上下选、回车做、Esc 收。带 ⌘ 的照常（⌘C 直接复制）
     private func menuKey(_ e: NSEvent) -> Bool {
         guard let m = model, !e.modifierFlags.contains(.command) else { return false }
-        let l = ViewerAction.items(m.item), i = m.hot.flatMap(l.firstIndex)
+        let l = ViewerAction.items(m.item, qr: m.qr), i = m.hot.flatMap(l.firstIndex)
         switch e.keyCode {
         case 53: shutMenu()
         case 125: m.hot = l[((i ?? -1) + 1) % l.count]; m.asking = nil
@@ -396,10 +414,12 @@ import ChatCore
         }
         return true
     }
+    /// 从「更多」按钮打开菜单：不知道鼠标在图上哪里
+    func unaim() { model?.aim = nil }
     func shutMenu() { withAnimation(.easeOut(duration: 0.1)) { model?.menu = nil }; model?.asking = nil; model?.hot = nil }
     func choose(_ a: ViewerAction) {
         guard let app, let m = model else { return }
         if a.asks, m.asking != a { m.asking = a; m.hot = a; return }
-        shutMenu(); ViewerActions.run(a, m.item, app, video: m.video, window: window)
+        let q = m.qr; shutMenu(); ViewerActions.run(a, m.item, app, video: m.video, window: window, qr: q)
     }
 }

@@ -85,7 +85,7 @@ struct MediaViewer: View {
                 StripButton(icon: "arrowshape.down.fill", title: "存到「下载」", size: 16.5, nudge: CGSize(width: -0.5, height: 0.5)) { stage.choose(.save) }
                 StripButton(icon: "ellipsis", title: "更多", size: 25, nudge: CGSize(width: -0.5, height: 1), lit: m.menu?.up == true) {
                     m.hot = nil; m.asking = nil
-                    withAnimation(Motion.pop) { m.menu = m.menu == nil ? (CGPoint(x: canvas.bounds.width - Self.margin - Self.cell / 2, y: canvas.bounds.height - Self.bottom - Self.cell - 2), true) : nil }
+                    stage.unaim(); withAnimation(Motion.pop) { m.menu = m.menu == nil ? (CGPoint(x: canvas.bounds.width - Self.margin - Self.cell / 2, y: canvas.bounds.height - Self.bottom - Self.cell - 2), true) : nil }
                 }
             }.catchesClicks()
         }
@@ -103,14 +103,14 @@ struct MediaViewer: View {
 
     // ---- 菜单 ----
     @ViewBuilder private func menu(_ at: (at: CGPoint, up: Bool)) -> some View {
-        let m = model, l = ViewerAction.items(m.item), size = ViewerMenuSize.size(l)
+        let m = model, l = ViewerAction.items(m.item, qr: m.qr), size = ViewerMenuSize.size(l)
         let r = ViewerMenuSize.place(at.at, size, in: canvas.bounds.size, up: at.up)
         // 点菜单外面只是收起菜单，不关大图
         Color.clear.contentShape(.rect).gesture(DragGesture(minimumDistance: 0).onEnded { _ in stage.shutMenu() })
         VStack(spacing: 0) {
             ForEach(Array(l.enumerated()), id: \.element) { i, a in
                 if i > 0, l[i - 1].group != a.group { Rectangle().fill(.white.opacity(0.12)).frame(height: 1).padding(.horizontal, 9).frame(height: ViewerMenuSize.rule) }
-                ViewerMenuRow(action: a, video: m.isVideo, hot: m.hot == a, asking: m.asking == a) { stage.choose(a) }
+                ViewerMenuRow(action: a, video: m.isVideo, hot: m.hot == a, asking: m.asking == a, qr: m.qr) { stage.choose(a) }
                     .onHover { h in if h { m.hot = a; if m.asking != a { m.asking = nil } } else if m.hot == a { m.hot = nil } }
             }
         }
@@ -194,20 +194,21 @@ private struct PageArrow: View {
     }
 }
 private struct ViewerMenuRow: View {
-    let action: ViewerAction, video: Bool, hot: Bool, asking: Bool
+    let action: ViewerAction, video: Bool, hot: Bool, asking: Bool, qr: QRCode?
     let run: () -> Void
     var body: some View {
         let bad = action == .hide
         Button(action: run) {
             HStack(spacing: 10) {
                 Image(systemName: action.icon).font(.system(size: 13)).frame(width: 18)
-                Text(asking ? "再点一次，在本机删除" : action.title(video: video)).font(.system(size: 13))
+                Text(asking ? "再点一次，在本机删除" : action.title(video: video)).font(.system(size: 13)).lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 8)
+                if action == .openQR, let q = qr { Text(q.host).font(.system(size: 12)).opacity(0.6).lineLimit(1).truncationMode(.head) }
                 if !action.shortcut.isEmpty { Text(action.shortcut).font(.system(size: 12)).opacity(0.55) }
             }
             .foregroundStyle(bad ? (hot ? .white : Color(red: 1, green: 0.42, blue: 0.4)) : .white)
             .padding(.horizontal, 9).frame(height: ViewerMenuSize.row)
             .background(hot ? (bad ? Theme.crit : Theme.accent) : .clear, in: .rect(cornerRadius: 8, style: .continuous)).contentShape(.rect)
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).help(action == .openQR || action == .copyQR ? String((qr?.text ?? "").prefix(300)) : "")
     }
 }

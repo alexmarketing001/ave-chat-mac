@@ -106,7 +106,7 @@ enum MediaSave {
 
 /// 看大图时能对这一张做的事：按钮、菜单、快捷键都走这里
 @MainActor enum ViewerActions {
-    static func run(_ a: ViewerAction, _ v: Viewing, _ app: AppModel, video: VideoSession?, window: NSWindow?) {
+    static func run(_ a: ViewerAction, _ v: Viewing, _ app: AppModel, video: VideoSession?, window: NSWindow?, qr: QRCode? = nil) {
         switch a {
         case .locate:
             ViewerStage.shared.closePlainly(app)
@@ -116,6 +116,8 @@ enum MediaSave {
             ViewerStage.shared.closePlainly(app)
             RowPanelState.shared.close(); MenuActions.forward(v.from.chat, v.from.seq, app)
         case .copy: copy(v, app)
+        case .openQR: if let qr { QRActions.open(qr, app) }
+        case .copyQR: if let qr { QRActions.copy(qr, app) }
         case .save: save(v, app, video: video)
         case .saveAs: saveAs(v, app, video: video, window: window)
         case .hide:

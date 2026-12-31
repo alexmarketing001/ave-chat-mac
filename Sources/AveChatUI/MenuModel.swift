@@ -12,6 +12,9 @@ public struct MenuTarget: Equatable {
     var kind = Kind.message
     /// 鼠标正在这条消息的第几段上（几张图连着发的时候要知道是哪张）
     var piece: Int? = nil
+    /// 鼠标在那张图的哪里（左上角为原点）、那张图画了多大：一张图里有几个二维码时要知道是哪个
+    var at: Spot? = nil
+    struct Spot: Equatable { var point: CGPoint, box: CGSize }
     /// 消息列表里那一行的名字
     var row: String { if case let .outgoing(o) = kind { return "o\(o.id)" }; return "m\(message.seq)" }
     static func outgoing(_ o: Outgoing, _ chat: String, _ point: CGPoint) -> MenuTarget {
@@ -23,6 +26,8 @@ public struct MenuTarget: Equatable {
 enum MenuAction: String, Equatable, CaseIterable, Sendable {
     case reply, copyPicked, copyText, copyImage, copyLink, pin, forward, select, save, reactions, profile, recall, reedit, hideLocal, report
     case saveMedia
+    // 图里有二维码的
+    case openQR, copyQR
     // 群管理：别人的消息、头像上都有
     case recallOther, silence, unsilence
     // 头像上的
@@ -48,6 +53,8 @@ struct MenuItem: Identifiable, Equatable {
     var danger = false
     /// 行尾的灰色短注（没有快捷键、没有标签时才画）
     var note = ""
+    /// 鼠标停着时说清楚的那句
+    var hint = ""
     /// 现在不能用的原因；nil = 能用
     var blocked: String? = nil
     var id: String { action.rawValue }
@@ -77,6 +84,8 @@ struct MenuContext: Equatable {
     var governs = false
     /// 对着的这个人能不能禁言、现在有没有被禁言；空 = 不能，不放
     var silence: SilenceMenu? = nil
+    /// 鼠标点的那张图里认出来的二维码
+    var qr: QRCode? = nil
     var now: Int
 }
 
@@ -160,6 +169,7 @@ enum MenuBuilder {
         if image(m) != nil { out.append(MenuItem(action: .copyImage, title: "复制图片", icon: "photo.on.rectangle", group: 1, key: hasText ? nil : "c")) }
         if media(m) != nil { out.append(MenuItem(action: .saveMedia, title: "存到「下载」", icon: "square.and.arrow.down", group: 1, key: "s")) }
         if !links(m).isEmpty { out.append(MenuItem(action: .copyLink, title: "复制链接", icon: "link", group: 1)) }
+        if let q = c.qr, media(m) != nil { out += codes(q) }
 
         out.append(MenuItem(action: .pin, title: c.pinned ? "取消置顶" : "置顶", icon: c.pinned ? "pin.slash" : "pin", group: 2, mark: .local))
         out.append(MenuItem(action: .forward, title: "转发", icon: "arrowshape.turn.up.right", group: 2))
@@ -188,6 +198,12 @@ enum MenuBuilder {
         }
         out.append(MenuItem(action: .hideLocal, title: "在本机删除", icon: "trash", group: last, key: "delete", danger: true))
         return out
+    }
+
+    /// 图里有二维码：是网址的能打开，去哪个网站写在行尾；不是网址的只给复制
+    static func codes(_ q: QRCode) -> [MenuItem] {
+        let copy = MenuItem(action: .copyQR, title: "复制二维码内容", icon: "doc.on.doc", group: 1, hint: String(q.text.prefix(300)))
+        return (q.url == nil ? [] : [MenuItem(action: .openQR, title: "在浏览器打开二维码", icon: "qrcode", group: 1, note: q.host, hint: String(q.text.prefix(300)))]) + [copy]
     }
 
     /// 按下 ⌘ + 某个键时对应菜单里的哪一项
@@ -219,14 +235,15 @@ enum MenuEmoji {
 
 /// 尺寸都写死：菜单画出来之前就要知道它多大，才能决定往哪边翻
 enum MenuMetrics {
-    static let width: CGFloat = 232, row: CGFloat = 30, rule: CGFloat = 9, pad: CGFloat = 6
+    /// wide：有「在浏览器打开二维码」时宽一点，行尾的网站才写得下
+    static let width: CGFloat = 232, wide: CGFloat = 290, row: CGFloat = 30, rule: CGFloat = 9, pad: CGFloat = 6
     static let cell: CGFloat = 38, barHeight: CGFloat = 46, more: CGFloat = 28
     static let columns = 8, gridCell: CGFloat = 36, gridHead: CGFloat = 30, gridPad: CGFloat = 10
     static func dividers(_ items: [MenuItem]) -> Int { zip(items, items.dropFirst()).filter { $0.group != $1.group }.count }
     /// 0 = 下面没有小字（头像、没发出去的那种）
     static func footer(lines: Int) -> CGFloat { lines > 1 ? 46 : lines == 1 ? 30 : 0 }
     static func panel(_ items: [MenuItem], footerLines: Int) -> CGSize {
-        CGSize(width: width, height: pad * 2 + CGFloat(items.count) * row + CGFloat(dividers(items) + (footerLines > 0 ? 1 : 0)) * rule + footer(lines: footerLines))
+        CGSize(width: items.contains { $0.action == .openQR } ? wide : width, height: pad * 2 + CGFloat(items.count) * row + CGFloat(dividers(items) + (footerLines > 0 ? 1 : 0)) * rule + footer(lines: footerLines))
     }
     static func bar(_ count: Int) -> CGSize { CGSize(width: CGFloat(count) * cell + more + 8 + 14, height: barHeight) }
     static var grid: CGSize {

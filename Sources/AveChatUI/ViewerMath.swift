@@ -89,12 +89,12 @@ enum ViewerKey: Equatable {
 
 /// 「更多」和右键里的一项。只放点了真的有用的
 enum ViewerAction: String, Equatable, CaseIterable {
-    case locate, forward, copy, save, saveAs, hide
+    case locate, forward, copy, save, saveAs, openQR, copyQR, hide
     var icon: String {
-        switch self { case .locate: "text.bubble"; case .forward: "arrowshape.turn.up.right"; case .copy: "doc.on.doc"; case .save: "arrow.down.to.line"; case .saveAs: "folder"; case .hide: "trash" }
+        switch self { case .locate: "text.bubble"; case .forward: "arrowshape.turn.up.right"; case .copy: "doc.on.doc"; case .save: "arrow.down.to.line"; case .saveAs: "folder"; case .openQR: "qrcode"; case .copyQR: "doc.on.doc"; case .hide: "trash" }
     }
     func title(video: Bool) -> String {
-        switch self { case .locate: "回到这条消息"; case .forward: "转发…"; case .copy: "复制图片"; case .save: "存到「下载」"; case .saveAs: "另存为…"; case .hide: "在本机删除" }
+        switch self { case .locate: "回到这条消息"; case .forward: "转发…"; case .copy: "复制图片"; case .save: "存到「下载」"; case .saveAs: "另存为…"; case .openQR: "在浏览器打开二维码"; case .copyQR: "复制二维码内容"; case .hide: "在本机删除" }
     }
     var shortcut: String { self == .copy ? "⌘C" : self == .saveAs ? "⌘S" : "" }
     /// 分隔线按组画
@@ -102,16 +102,16 @@ enum ViewerAction: String, Equatable, CaseIterable {
     /// 消息会从眼前消失：再点一次才做（和消息的右键菜单一样）
     var asks: Bool { self == .hide }
     /// 「转发」转的是这张图所在的那条消息，和右键菜单里的一样。视频还发不出去，不给；头像、合并转发里的图不在哪条消息里，也没有
-    static func items(_ v: Viewing) -> [ViewerAction] {
+    static func items(_ v: Viewing, qr: QRCode? = nil) -> [ViewerAction] {
         let message = v.from.seq > 0 && !v.from.face
-        return (message ? [.locate] : []) + (message && !MediaGallery.isVideo(v) ? [.forward] : []) + (MediaGallery.isVideo(v) ? [] : [.copy]) + [.save, .saveAs] + (message ? [.hide] : [])
+        return (message ? [.locate] : []) + (message && !MediaGallery.isVideo(v) ? [.forward] : []) + (MediaGallery.isVideo(v) ? [] : [.copy]) + [.save, .saveAs] + (qr == nil ? [] : qr?.url == nil ? [.copyQR] : [.openQR, .copyQR]) + (message ? [.hide] : [])
     }
 }
 
 enum ViewerMenuSize {
-    static let width: CGFloat = 214, row: CGFloat = 30, rule: CGFloat = 9, pad: CGFloat = 6
+    static let width: CGFloat = 214, wide: CGFloat = 290, row: CGFloat = 30, rule: CGFloat = 9, pad: CGFloat = 6
     static func size(_ l: [ViewerAction]) -> CGSize {
-        CGSize(width: width, height: pad * 2 + CGFloat(l.count) * row + CGFloat(zip(l, l.dropFirst()).filter { $0.group != $1.group }.count) * rule)
+        CGSize(width: l.contains(.openQR) ? wide : width, height: pad * 2 + CGFloat(l.count) * row + CGFloat(zip(l, l.dropFirst()).filter { $0.group != $1.group }.count) * rule)
     }
     /// 摆在哪（左上角为原点）。up：贴着「更多」按钮的上沿往上长；否则从鼠标那一点往右下长，放不下就翻过去
     static func place(_ p: CGPoint, _ s: CGSize, in all: CGSize, up: Bool) -> CGRect {
